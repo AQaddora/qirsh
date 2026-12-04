@@ -34,5 +34,15 @@ Raw body per framework:
 - **Flask**: `request.get_data()`.
 - **FastAPI**: `await request.body()` (take `request: Request`, not a Pydantic model).
 
-Fulfil only on `event["type"] == "invoice.paid"` with an idempotent update, e.g.
-`Order.objects.filter(pk=inv["order_id"]).exclude(status="paid").update(status="paid", tx_id=inv["tx_id"])`.
+Fulfil only on `event["type"] == "invoice.paid"`, only if the amount received covers the order, and idempotently:
+
+```python
+from decimal import Decimal
+
+inv = event["data"]["invoice"]
+order = Order.objects.filter(pk=inv["order_id"]).first()
+if order and order.status != "paid":
+    received = Decimal(inv["amount_paid"] or inv["amount"])   # Decimal, never float
+    status = "paid" if received >= order.total else "needs_review"
+    Order.objects.filter(pk=order.pk).exclude(status__in=["paid", "needs_review"]).update(status=status, tx_id=inv["tx_id"])
+```

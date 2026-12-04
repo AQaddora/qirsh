@@ -106,16 +106,17 @@ Events: `invoice.confirming`, `invoice.paid`, `invoice.expired`. Body: `{ id, ty
 The `TronGate-Signature` header looks like `t=<unix>,v1=<hex>`, where `v1 = HMAC_SHA256(WEBHOOK_SECRET, "<t>.<raw body>")`. Verify it on the **raw** body, reject timestamps more than 5 minutes old, and make your handler idempotent.
 
 ```ts
-import { constructWebhookEvent } from "trongate-sdk";
+import { constructWebhookEvent, coversOrderTotal } from "trongate-sdk";
 const event = constructWebhookEvent(rawBody, req.headers["trongate-signature"], process.env.TRONGATE_WEBHOOK_SECRET);
-if (event.type === "invoice.paid") await markPaid(event.data.invoice.order_id);
+const inv = event.data.invoice;
+if (event.type === "invoice.paid" && coversOrderTotal(inv, order.total)) await markPaid(inv.order_id); // idempotent
 ```
 
 Webhooks that fail are retried after 10 s, 30 s, 2 m, 10 m, 30 m, 1 h, 3 h, 6 h, 12 h and 24 h.
 
 ### Node SDK
 
-`sdk/` is a single file with zero dependencies (`npm run build --prefix sdk`): `new TronGate({ baseUrl, apiKey })` provides `.createInvoice()`, `.getInvoice()` and `.listInvoices()`, plus `constructWebhookEvent()` and `verifyWebhookSignature()`. See [`examples/node-store`](examples/node-store) for a full store in about 100 lines.
+`sdk/` is a single file with zero dependencies (`npm run build --prefix sdk`): `new TronGate({ baseUrl, apiKey })` provides `.createInvoice()`, `.getInvoice()` and `.listInvoices()`, plus `constructWebhookEvent()`, `verifyWebhookSignature()` and `coversOrderTotal(invoice, "49.90")`, which checks the amount received using integers. See [`examples/node-store`](examples/node-store) for a full store in about 100 lines.
 
 ## Integrate with a coding agent
 
@@ -157,7 +158,9 @@ See [`.env.example`](.env.example). The main settings:
 - The checkout runs under a strict CSP: no inline scripts and no third-party origins. Invoice IDs carry about 131 bits of entropy, and `metadata` is never shown to the shopper.
 - Redirect URLs must be `http(s)`, and public endpoints are rate-limited.
 
-**Known limitations.** Customers must send the *exact* amount. Some exchange withdrawals subtract fees or round the amount, and those payments show up as *unmatched* in the dashboard for manual handling. Run one instance per database. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+**Reliability.** The watcher keeps a persisted chain cursor. Every transfer to your address is recorded once, including after downtime or during bursts larger than one TronGrid fetch (it catches up over several polls). If an order is re-issued after its invoice expired and the customer then pays the old invoice in time, the webhook still carries the `order_id` and the newer invoice is closed. A second payment for an already-paid invoice is listed as *unmatched* so it can be refunded.
+
+**Known limitations.** Customers must send the *exact* amount. Some exchange withdrawals subtract fees or round the amount, and those payments show up as *unmatched* in the dashboard, where you can *Assign…* them to their invoice. Run one instance per database. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 ## Development
 

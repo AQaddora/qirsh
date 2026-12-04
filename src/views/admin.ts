@@ -84,8 +84,11 @@ export function adminPage(config: Config) {
           <h3>2 · Redirect the customer</h3>
           <p>Send the shopper to <code>checkout_url</code> from the response. The hosted page handles QR codes, TronLink, the countdown and live status.</p>
           <h3>3 · Fulfil the order from the webhook</h3>
-<pre><code>// Verify the TronGate-Signature header, then:
-if (event.type === "invoice.paid") markOrderPaid(event.data.invoice.order_id)</code></pre>
+<pre><code>// Verify the TronGate-Signature header on the raw body, then:
+const inv = event.data.invoice;
+if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount) &gt;= cents(order.total)) {
+  markOrderPaid(inv.order_id); // idempotent: webhooks can be delivered more than once
+}</code></pre>
           <p>Use the SDK in <code>sdk/</code>, or point your coding agent at the skills in <code>skills/</code>.</p>
         </div>
       </div>

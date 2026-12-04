@@ -60,8 +60,14 @@ Event types: `invoice.confirming` (on-chain, not final — don't ship yet), `inv
 
 - Use the **raw** body bytes. Frameworks that parse JSON first (Express `json()`, Next.js `req.json()`, Laravel `$request->all()`) will break the signature — read raw.
 - Respond `2xx` quickly. Non-2xx and timeouts (>10 s) are retried with backoff for ~2 days, so **handlers must be idempotent**: `UPDATE orders SET status='paid' WHERE id=? AND status <> 'paid'`.
-- Look the order up by `data.invoice.order_id` (or the stored invoice id) and **check `data.invoice.amount` equals the order total** before fulfilling.
-- If `data.invoice.settled_manually` is `true`, the merchant assigned an off-amount transfer by hand. `amount_paid` holds what was really received, so compare it to the total (flag underpayments for review instead of shipping automatically).
+- Look the order up by `data.invoice.order_id` (or the stored invoice id). **Before fulfilling, check that the amount received covers the order total**, comparing integer cents rather than strings or floats (`"49.9"` and `"49.90"` are the same price):
+
+  ```
+  received = invoice.amount_paid ?? invoice.amount      // amount_paid is what actually arrived on-chain
+  if cents(received) >= cents(order.total): fulfil
+  else: hold for review                                  // possible after a manual settlement (settled_manually = true)
+  ```
+  The order total can also change after the invoice was created, so this check always applies, not just for manual settlements.
 - Exclude the webhook route from CSRF protection and auth middleware.
 
 ### 3. Thank-you page
@@ -82,10 +88,11 @@ Event types: `invoice.confirming` (on-chain, not final — don't ship yet), `inv
 The repo ships a zero-dependency SDK in `sdk/` (`npm run build --prefix sdk`):
 
 ```ts
-import { TronGate, constructWebhookEvent } from "trongate-sdk";
+import { TronGate, constructWebhookEvent, coversOrderTotal } from "trongate-sdk";
 const tg = new TronGate({ baseUrl: process.env.TRONGATE_URL!, apiKey: process.env.TRONGATE_API_KEY! });
 const invoice = await tg.createInvoice({ amount: "49.90", order_id: order.id });
 const event = constructWebhookEvent(rawBody, req.headers["trongate-signature"], process.env.TRONGATE_WEBHOOK_SECRET!);
+if (event.type === "invoice.paid" && coversOrderTotal(event.data.invoice, order.total)) { /* fulfil */ }
 ```
 
 If the package isn't published to npm in the user's setup, vendor `sdk/src/index.ts` (one file) or use plain `fetch` + the HMAC code from the reference.

@@ -35,11 +35,23 @@ if (!trongate_verify($raw, $_SERVER['HTTP_TRONGATE_SIGNATURE'] ?? null, getenv('
 }
 $event = json_decode($raw, true);
 $inv = $event['data']['invoice'];
-if ($event['type'] === 'invoice.paid') {
-    $stmt = $pdo->prepare("UPDATE orders SET status='paid', tx_id=? WHERE id=? AND status<>'paid'");
-    $stmt->execute([$inv['tx_id'], $inv['order_id']]);
+if ($event['type'] === 'invoice.paid' && $inv['order_id'] !== null) {
+    $order = $pdo->prepare("SELECT total FROM orders WHERE id=?");
+    $order->execute([$inv['order_id']]);
+    $total = $order->fetchColumn();
+    if ($total !== false) {
+        // Compare integer cents; "49.9" and "49.90" are the same price.
+        $covered = trongate_cents($inv['amount_paid'] ?? $inv['amount']) >= trongate_cents((string)$total);
+        $stmt = $pdo->prepare("UPDATE orders SET status=?, tx_id=? WHERE id=? AND status NOT IN ('paid','needs_review')");
+        $stmt->execute([$covered ? 'paid' : 'needs_review', $inv['tx_id'], $inv['order_id']]);
+    }
 }
 http_response_code(200);
+
+function trongate_cents(string $amount): int {
+    [$whole, $frac] = array_pad(explode('.', $amount, 2), 2, '');
+    return (int)$whole * 100 + (int)substr(str_pad($frac, 2, '0'), 0, 2);
+}
 ```
 
 ## Laravel
@@ -53,5 +65,5 @@ http_response_code(200);
 
 Build a `WC_Payment_Gateway` subclass:
 - `process_payment($order_id)`: call `trongate_create_invoice` with `amount => $order->get_total()`, `order_id => (string)$order_id`, `success_url => $this->get_return_url($order)`, `cancel_url => $order->get_cancel_order_url_raw()`; set the order `on-hold`; return `['result' => 'success', 'redirect' => $invoice['checkout_url']]`.
-- Register a webhook endpoint with `add_action('woocommerce_api_trongate', ...)` (URL: `/?wc-api=trongate`), verify as above, then `$order->payment_complete($inv['tx_id'])` on `invoice.paid` (it's idempotent once paid).
+- Register a webhook endpoint with `add_action('woocommerce_api_trongate', ...)` (URL: `/?wc-api=trongate`), verify as above, then on `invoice.paid` compare `trongate_cents($inv['amount_paid'] ?? $inv['amount'])` with `trongate_cents($order->get_total())`. Call `$order->payment_complete($inv['tx_id'])` if it's covered (idempotent once paid), otherwise `$order->update_status('on-hold', 'USDT underpayment: review')`.
 - Store currency must be USD (or convert before creating the invoice).

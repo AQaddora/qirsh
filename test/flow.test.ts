@@ -300,3 +300,102 @@ describe("checkout localisation", () => {
     expect((await t.createInvoice({ amount: "5", locale: "xx" })).status).toBe(400);
   });
 });
+
+describe("review regressions", () => {
+  const paidEvents = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.delivered.map((d) => JSON.parse(d.body)).filter((e) => e.type === "invoice.paid");
+
+  it("a late payment to a re-issued order's old invoice still reports the order id and closes the new invoice", async () => {
+    const t = await setup({ INVOICE_TTL_MINUTES: "10" });
+    const { body: a } = await t.createInvoice({ amount: "15", order_id: "O1", metadata: { keep: true } });
+    t.clock.now += 11 * 60_000;
+    await t.watcher.tick(); // A expires
+    const { body: b } = await t.createInvoice({ amount: "15", order_id: "O1" });
+    expect(b.id).not.toBe(a.id);
+
+    // The customer paid A at minute 9; it is only seen now.
+    t.chain.send({ value: t.units(a.amount_due), at: Date.parse(a.created_at) + 9 * 60_000 });
+    await t.watcher.tick();
+    expect(t.invoices.get(a.id)!.status).toBe("paid");
+    expect(t.invoices.get(b.id)!.status).toBe("expired");
+
+    await t.webhooks.flush();
+    await settle();
+    const [paid] = paidEvents(t);
+    expect(paid.data.invoice).toMatchObject({ id: a.id, order_id: "O1", metadata: { keep: true } });
+  });
+
+  it("lets an expired order be re-issued at a new price", async () => {
+    const t = await setup({ INVOICE_TTL_MINUTES: "10" });
+    await t.createInvoice({ amount: "15", order_id: "O2" });
+    expect((await t.createInvoice({ amount: "16", order_id: "O2" })).status).toBe(409); // still open
+    t.clock.now += 11 * 60_000;
+    await t.watcher.tick();
+    expect((await t.createInvoice({ amount: "16", order_id: "O2" })).status).toBe(201);
+  });
+
+  it("surfaces a duplicate payment as unmatched instead of hiding it under the paid invoice", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "9" });
+    const first = t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 1000, confirmed: false, txId: "tx_first" });
+    const second = t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 2000, confirmed: false, txId: "tx_second" });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    t.chain.confirm(first.txId);
+    t.chain.confirm(second.txId);
+    await t.watcher.tick();
+
+    expect(t.invoices.get(inv.id)!.tx_id).toBe("tx_first");
+    const { data } = (await t.app.inject({ method: "GET", url: "/api/v1/transfers?unmatched=true", headers: t.auth })).json();
+    expect(data.map((x: { tx_id: string }) => x.tx_id)).toEqual(["tx_second"]);
+  });
+
+  it("catches up on a burst larger than one TronGrid fetch without dropping the real payment", async () => {
+    const t = await setup();
+    t.chain.pageLimit = 3;
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    for (let i = 0; i < 10; i++) t.chain.send({ value: "1", at: t.clock.now + 1000 + i * 1000 }); // dust spam
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 20_000 });
+    t.clock.now += 30_000;
+
+    for (let i = 0; i < 10 && t.invoices.get(inv.id)!.status !== "paid"; i++) await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("paid");
+    const count = t.db.prepare("SELECT COUNT(*) AS c FROM transfers").get() as { c: number };
+    expect(count.c).toBe(11);
+  });
+
+  it("credits an in-time payment after the gateway was down for hours", async () => {
+    const t = await setup({ INVOICE_TTL_MINUTES: "30" });
+    await t.watcher.tick(); // establishes the cursor
+    const { body: inv } = await t.createInvoice({ amount: "75" });
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 29 * 60_000 });
+    t.clock.now += 5 * 60 * 60_000; // gateway offline for 5 hours
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("paid");
+  });
+
+  it("requires force to assign an underpaid or out-of-window transfer", async () => {
+    const t = await setup({ INVOICE_TTL_MINUTES: "10" });
+    const { body: inv } = await t.createInvoice({ amount: "40" });
+    t.chain.send({ value: t.units("35"), at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    const { data } = (await t.app.inject({ method: "GET", url: "/api/v1/transfers?unmatched=true", headers: t.auth })).json();
+    const assign = (force?: boolean) =>
+      t.app.inject({ method: "POST", url: `/api/v1/transfers/${encodeURIComponent(data[0].id)}/assign`, headers: t.auth, payload: { invoice_id: inv.id, force } });
+    const refused = await assign();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error.code).toBe("needs_confirmation");
+    expect((await assign(true)).json()).toMatchObject({ status: "paid", amount_paid: "35", settled_manually: true });
+  });
+
+  it("counts identical transfer events inside one transaction separately", async () => {
+    const t = await setup();
+    t.chain.send({ value: "5000000", at: t.clock.now + 1000, txId: "tx_batch" });
+    t.chain.send({ value: "5000000", at: t.clock.now + 1000, txId: "tx_batch" });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    const rows = t.db.prepare("SELECT id FROM transfers WHERE tx_id = 'tx_batch' ORDER BY id").all() as { id: string }[];
+    expect(rows).toHaveLength(2);
+  });
+});

@@ -11,7 +11,7 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
     id: inv.id,
     object: "invoice" as const,
     status: inv.status,
-    order_id: inv.order_id,
+    order_id: inv.order_id ?? inv.order_ref,
     amount: formatAmount(inv.amount_base, d),
     amount_due: formatAmount(inv.amount_due, d),
     currency: config.token.symbol,

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export type InvoiceStatus = "pending" | "confirming" | "paid" | "expired";
+export type Locale = "en" | "ar";
 
 export interface Invoice {
   id: string;
@@ -23,6 +24,11 @@ export interface Invoice {
   tx_id: string | null;
   tx_url: string | null;
   from_address: string | null;
+  /** Amount actually received on-chain once paid (may differ from amount_due if settled manually). */
+  amount_paid: string | null;
+  /** True when the merchant settled this invoice by assigning an unmatched transfer in the dashboard. */
+  settled_manually: boolean;
+  locale: Locale | null;
   created_at: string;
   expires_at: string;
   paid_at: string | null;
@@ -38,6 +44,8 @@ export interface CreateInvoiceParams {
   success_url?: string;
   cancel_url?: string;
   ttl_minutes?: number;
+  /** Checkout language; "ar" renders right-to-left. Defaults to the shopper's browser language. */
+  locale?: Locale;
 }
 
 export type WebhookEventType = "invoice.confirming" | "invoice.paid" | "invoice.expired";
@@ -116,6 +124,20 @@ export class TronGate {
 }
 
 export const SIGNATURE_HEADER = "trongate-signature";
+
+/**
+ * True when the money received covers `orderTotal` (a decimal string like "49.90").
+ * Uses `amount_paid` when present. Compares integer units, never floats.
+ */
+export function coversOrderTotal(invoice: Pick<Invoice, "amount" | "amount_paid">, orderTotal: string): boolean {
+  return toUnits(invoice.amount_paid ?? invoice.amount) >= toUnits(orderTotal);
+}
+
+function toUnits(amount: string, decimals = 6): bigint {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
+  if (!m) throw new TronGateError(`Invalid amount "${amount}"`, 400, "invalid_amount");
+  return BigInt(m[1]!) * 10n ** BigInt(decimals) + BigInt((m[2] ?? "").padEnd(decimals, "0").slice(0, decimals) || "0");
+}
 
 /**
  * Verifies a webhook and returns the parsed event. Throws if the signature is

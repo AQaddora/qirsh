@@ -40,7 +40,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) { lock(); throw new Error("Invalid API key"); }
-    if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error?.message || `HTTP ${res.status}`), { code: data.error?.code });
     return data;
   }
 
@@ -183,6 +183,9 @@
       $("assign-info").textContent = assign.dataset.assignInfo;
       $("assign-err").hidden = true;
       $("assign-form").reset();
+      const btn = $("assign-form").querySelector('button[value="assign"]');
+      btn.dataset.force = "";
+      btn.textContent = "Assign & mark paid";
       $("assign-dlg").showModal();
       return;
     }
@@ -209,14 +212,20 @@
     if (e.submitter?.value !== "assign") return;
     e.preventDefault();
     const invoiceId = String(new FormData(e.target).get("invoice_id")).trim();
+    const submit = e.submitter;
+    const force = submit.dataset.force === "1";
     try {
-      await api(`/transfers/${encodeURIComponent(assignTarget)}/assign`, { method: "POST", body: JSON.stringify({ invoice_id: invoiceId }) });
+      await api(`/transfers/${encodeURIComponent(assignTarget)}/assign`, { method: "POST", body: JSON.stringify({ invoice_id: invoiceId, force }) });
       $("assign-dlg").close();
       toast("Invoice marked as paid");
       refresh();
     } catch (err) {
       $("assign-err").textContent = err.message;
       $("assign-err").hidden = false;
+      if (err.code === "needs_confirmation") {
+        submit.dataset.force = "1";
+        submit.textContent = "Assign anyway";
+      }
     }
   });
 

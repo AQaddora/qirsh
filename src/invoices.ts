@@ -29,6 +29,7 @@ export interface InvoiceRow {
   amount_paid: number | null;
   locale: string | null;
   settled_manually: number;
+  order_ref: string | null;
 }
 
 export interface CreateInvoiceInput {
@@ -94,18 +95,19 @@ export class InvoiceService {
       if (input.orderId) {
         const existing = this.getByOrderId(input.orderId);
         if (existing) {
-          if (existing.amount_base !== amountBase) {
-            throw new InvoiceError(
-              `Order "${input.orderId}" already has an invoice for a different amount.`,
-              409,
-              "order_conflict",
-            );
+          if (existing.status !== "expired") {
+            if (existing.amount_base !== amountBase) {
+              throw new InvoiceError(
+                `Order "${input.orderId}" already has an open invoice for a different amount.`,
+                409,
+                "order_conflict",
+              );
+            }
+            return { invoice: existing, created: false };
           }
-          if (existing.status !== "expired") return { invoice: existing, created: false };
-          // Expired order: free the order_id so a fresh invoice can be issued.
-          this.db
-            .prepare("UPDATE invoices SET order_id = NULL, metadata = json_set(COALESCE(metadata,'{}'), '$._order_id', ?) WHERE id = ?")
-            .run(input.orderId, existing.id);
+          // Expired order: free the unique order_id so a fresh invoice can be issued. The old invoice keeps
+          // order_ref, so a late (but in-time) payment to it still reports the order id in its webhook.
+          this.db.prepare("UPDATE invoices SET order_id = NULL WHERE id = ?").run(existing.id);
         }
       }
 
@@ -133,15 +135,16 @@ export class InvoiceService {
         amount_paid: null,
         locale: input.locale ?? null,
         settled_manually: 0,
+        order_ref: input.orderId ?? null,
       };
       this.db
         .prepare(
           `INSERT INTO invoices (id, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
              metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at,
-             amount_paid, locale, settled_manually)
+             amount_paid, locale, settled_manually, order_ref)
            VALUES (@id, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
              @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at,
-             @amount_paid, @locale, @settled_manually)`,
+             @amount_paid, @locale, @settled_manually, @order_ref)`,
         )
         .run(row);
       this.emit(row, "invoice.created");
@@ -261,7 +264,9 @@ export class InvoiceService {
          WHERE id=? AND status IN ('pending','confirming','expired') AND tx_id IS NULL`,
       )
       .run(txId, fromAddress, now, now, opts.amountPaid ?? null, opts.manual ? 1 : 0, id);
-    return this.afterTransition(res.changes, id, "invoice.paid");
+    const paid = this.afterTransition(res.changes, id, "invoice.paid");
+    if (paid) this.supersedeSiblings(paid);
+    return paid;
   }
 
   /**
@@ -287,15 +292,28 @@ export class InvoiceService {
     return expired;
   }
 
-  /** Earliest creation time among invoices that may still receive a payment. */
-  oldestOpenCreatedAt(): number | undefined {
-    const row = this.db
-      .prepare(
-        `SELECT MIN(created_at) AS t FROM invoices
-         WHERE status IN ('pending','confirming') OR (status='expired' AND tx_id IS NULL AND expires_at > ?)`,
-      )
-      .get(this.now() - LATE_SETTLEMENT_WINDOW_MS) as { t: number | null };
-    return row.t ?? undefined;
+  /** True while any invoice is waiting for a payment (drives the unconfirmed-transfer lookup). */
+  hasOpenInvoices(): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM invoices WHERE status IN ('pending','confirming') LIMIT 1").get());
+  }
+
+  /**
+   * After an order is paid through one invoice, close its other still-pending invoices so the
+   * customer can't pay twice. Their deadline moves to now, so a later transfer shows up as
+   * unmatched (refundable) instead of silently paying a superseded invoice.
+   */
+  private supersedeSiblings(paid: InvoiceRow) {
+    if (!paid.order_ref) return;
+    const now = this.now();
+    const siblings = this.db
+      .prepare("SELECT id FROM invoices WHERE order_ref = ? AND id <> ? AND status = 'pending'")
+      .all(paid.order_ref, paid.id) as { id: string }[];
+    for (const { id } of siblings) {
+      const res = this.db
+        .prepare("UPDATE invoices SET status='expired', expires_at=?, updated_at=? WHERE id=? AND status='pending'")
+        .run(now, now, id);
+      this.afterTransition(res.changes, id, "invoice.expired");
+    }
   }
 
   private afterTransition(changes: number, id: string, event: InvoiceEventType) {

@@ -42,10 +42,24 @@ export async function POST(req: Request) {
     return new Response("invalid signature", { status: 400 });
   }
   const inv = event.data.invoice;
-  if (event.type === "invoice.paid") {
-    await db.order.updateMany({ where: { id: inv.order_id!, status: { not: "PAID" } }, data: { status: "PAID", txId: inv.tx_id } });
+  if (event.type === "invoice.paid" && inv.order_id) {
+    const order = await db.order.findUnique({ where: { id: inv.order_id } });
+    if (order && order.status !== "PAID") {
+      const covered = cents(inv.amount_paid ?? inv.amount) >= cents(order.total.toFixed(2));
+      // updateMany with a status guard keeps this idempotent under concurrent retries.
+      await db.order.updateMany({
+        where: { id: order.id, status: { notIn: ["PAID", "NEEDS_REVIEW"] } },
+        data: { status: covered ? "PAID" : "NEEDS_REVIEW", txId: inv.tx_id },
+      });
+    }
   }
   return new Response("ok");
+}
+
+/** "49.9" → 4990. Never compare amounts as strings or floats. */
+function cents(amount: string) {
+  const [whole, frac = ""] = amount.split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0").slice(0, 2));
 }
 ```
 

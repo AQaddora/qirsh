@@ -22,9 +22,14 @@ app.post("/webhooks/trongate", express.raw({ type: "application/json" }), async 
   const inv = event.data.invoice;
   if (event.type === "invoice.paid") {
     const order = await db.orders.findById(inv.order_id);
-    if (order && order.status !== "paid" && order.total === inv.amount) {
-      await db.orders.update(order.id, { status: "paid", txId: inv.tx_id }); // idempotent
-      await fulfil(order);
+    if (order && order.status !== "paid") {
+      // Compare integer cents, never strings ("49.9" vs "49.90") or floats.
+      if (cents(inv.amount_paid ?? inv.amount) >= cents(order.total)) {
+        await db.orders.update(order.id, { status: "paid", txId: inv.tx_id }); // idempotent
+        await fulfil(order);
+      } else {
+        await db.orders.update(order.id, { status: "needs_review", txId: inv.tx_id }); // underpaid
+      }
     }
   } else if (event.type === "invoice.expired") {
     await db.orders.updateWhere({ id: inv.order_id, status: "awaiting_payment" }, { status: "expired" });
@@ -33,6 +38,12 @@ app.post("/webhooks/trongate", express.raw({ type: "application/json" }), async 
 });
 
 app.use(express.json());
+
+/** "49.9" → 4990. Truncates beyond 2 decimals (USDT's extra digits are the unique offset). */
+function cents(amount) {
+  const [whole, frac = ""] = String(amount).split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0").slice(0, 2));
+}
 
 // 2) Checkout
 app.post("/checkout/:orderId/usdt", async (req, res, next) => {
@@ -50,6 +61,6 @@ app.post("/checkout/:orderId/usdt", async (req, res, next) => {
 });
 ```
 
-Note: `inv.amount` is normalized (`"49.9"` for `"49.90"`). Compare numerically on integer cents/units, not as strings: `toUnits(order.total) === toUnits(inv.amount)`.
+Note: amounts in webhooks are normalised decimal strings (`"49.90"` arrives as `"49.9"`). Always compare as integer cents, as above.
 
 A complete runnable example lives in `examples/node-store/server.mjs` in the TronGate repo.

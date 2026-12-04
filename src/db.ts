@@ -64,6 +64,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE invoices ADD COLUMN locale TEXT;
   ALTER TABLE invoices ADD COLUMN settled_manually INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- order_ref keeps the merchant's order id even after order_id (unique) is freed for a re-issued invoice.
+  ALTER TABLE invoices ADD COLUMN order_ref TEXT;
+  UPDATE invoices SET order_ref = COALESCE(order_id, json_extract(metadata, '$._order_id'));
+  CREATE INDEX idx_invoices_order_ref ON invoices(order_ref);
+  CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
 ];
 
 export function openDatabase(path: string): DB {

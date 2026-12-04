@@ -19,6 +19,12 @@ const page = (title, inner) => `<!doctype html><meta charset="utf-8"><meta name=
 button,a.btn{background:#26a17b;color:#fff;border:0;padding:12px 18px;border-radius:10px;font:inherit;cursor:pointer;text-decoration:none}
 .card{border:1px solid #ddd;border-radius:14px;padding:20px}</style>${inner}`;
 
+/** "15.00" → 1500. Compare money as integer cents, never strings or floats. */
+function cents(amount) {
+  const [whole, frac = ""] = String(amount).split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0").slice(0, 2));
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -64,7 +70,8 @@ createServer(async (req, res) => {
       }
       const inv = event.data.invoice;
       const order = orders.get(inv.order_id);
-      if (order && event.type === "invoice.paid" && order.status !== "paid") {
+      const covered = order && cents(inv.amount_paid ?? inv.amount) >= cents(order.total);
+      if (order && event.type === "invoice.paid" && order.status !== "paid" && covered) {
         // Idempotent: webhooks may be delivered more than once.
         order.status = "paid";
         order.txId = inv.tx_id;

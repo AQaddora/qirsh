@@ -4,6 +4,8 @@
  */
 
 export interface Trc20Transfer {
+  /** Stable id: "<txId>:<to>:<value>", suffixed ":<n>" for the n-th identical event in one transaction. */
+  id: string;
   txId: string;
   from: string;
   to: string;
@@ -20,9 +22,27 @@ export interface TransferQuery {
   confirmed: boolean;
 }
 
+export interface TransferPage {
+  /** Oldest first. */
+  transfers: Trc20Transfer[];
+  /** False when the page cap was hit and newer transfers remain; the caller resumes from the last one. */
+  complete: boolean;
+}
+
 /** Anything that can list incoming transfers. Swap it for a fake in tests or for another provider. */
 export interface TransferSource {
-  incomingTransfers(query: TransferQuery): Promise<Trc20Transfer[]>;
+  incomingTransfers(query: TransferQuery): Promise<TransferPage>;
+}
+
+/** Assigns stable ids, distinguishing identical transfer events inside one transaction (batch payouts). */
+export function withIds(transfers: Omit<Trc20Transfer, "id">[]): Trc20Transfer[] {
+  const seen = new Map<string, number>();
+  return transfers.map((t) => {
+    const base = `${t.txId}:${t.to}:${t.value}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return { ...t, id: n === 0 ? base : `${base}:${n}` };
+  });
 }
 
 interface TronGridResponse {
@@ -48,8 +68,8 @@ export class TronGridClient implements TransferSource {
     private readonly maxPages = 10,
   ) {}
 
-  async incomingTransfers(q: TransferQuery): Promise<Trc20Transfer[]> {
-    const out: Trc20Transfer[] = [];
+  async incomingTransfers(q: TransferQuery): Promise<TransferPage> {
+    const out: Omit<Trc20Transfer, "id">[] = [];
     let fingerprint: string | undefined;
     for (let page = 0; page < this.maxPages; page++) {
       const url = new URL(`/v1/accounts/${encodeURIComponent(q.address)}/transactions/trc20`, this.baseUrl);
@@ -84,8 +104,8 @@ export class TronGridClient implements TransferSource {
         });
       }
       fingerprint = body.meta?.fingerprint;
-      if (!fingerprint) break;
+      if (!fingerprint) return { transfers: withIds(out), complete: true };
     }
-    return out;
+    return { transfers: withIds(out), complete: false };
   }
 }

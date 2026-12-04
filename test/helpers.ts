@@ -1,7 +1,9 @@
 import { loadConfig } from "../src/config.js";
 import { openDatabase } from "../src/db.js";
 import { buildApp } from "../src/server.js";
-import type { Trc20Transfer, TransferQuery, TransferSource } from "../src/tron/trongrid.js";
+import { withIds, type Trc20Transfer, type TransferQuery, type TransferSource } from "../src/tron/trongrid.js";
+
+type RawTransfer = Omit<Trc20Transfer, "id">;
 
 export const MERCHANT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
 export const CUSTOMER = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf";
@@ -10,8 +12,10 @@ export const WEBHOOK_SECRET = "whsec_0123456789abcdef0123456789";
 
 /** In-memory chain: push transfers, the watcher reads them. */
 export class FakeChain implements TransferSource {
-  confirmed: Trc20Transfer[] = [];
-  unconfirmed: Trc20Transfer[] = [];
+  confirmed: RawTransfer[] = [];
+  unconfirmed: RawTransfer[] = [];
+  /** Max transfers returned per query (simulates TronGrid's page cap). */
+  pageLimit = Infinity;
   queries: TransferQuery[] = [];
   /** Set to simulate a TronGrid outage. */
   failWith?: Error;
@@ -19,12 +23,14 @@ export class FakeChain implements TransferSource {
   async incomingTransfers(q: TransferQuery) {
     this.queries.push(q);
     if (this.failWith) throw this.failWith;
-    const list = q.confirmed ? this.confirmed : this.unconfirmed;
-    return list.filter((t) => t.to === q.address && t.tokenContract === q.tokenContract && t.blockTimestamp >= q.minTimestamp);
+    const list = (q.confirmed ? this.confirmed : this.unconfirmed)
+      .filter((t) => t.to === q.address && t.tokenContract === q.tokenContract && t.blockTimestamp >= q.minTimestamp)
+      .sort((a, b) => a.blockTimestamp - b.blockTimestamp);
+    return { transfers: withIds(list.slice(0, this.pageLimit)), complete: list.length <= this.pageLimit };
   }
 
   send(opts: { value: string; at: number; txId?: string; confirmed?: boolean; token?: string; to?: string }) {
-    const t: Trc20Transfer = {
+    const t: RawTransfer = {
       txId: opts.txId ?? `tx${Math.random().toString(16).slice(2)}`,
       from: CUSTOMER,
       to: opts.to ?? MERCHANT,

@@ -33,3 +33,13 @@ describe("SDK", () => {
     expect(() => constructWebhookEvent(body + " ", header, WEBHOOK_SECRET)).toThrow(/signature/);
   });
 });
+
+describe("coversOrderTotal", () => {
+  it("compares amounts as integers", async () => {
+    const { coversOrderTotal } = await import("../sdk/src/index.js");
+    expect(coversOrderTotal({ amount: "49.9", amount_paid: "49.904213" }, "49.90")).toBe(true);
+    expect(coversOrderTotal({ amount: "49.9", amount_paid: null }, "49.90")).toBe(true);
+    expect(coversOrderTotal({ amount: "49.9", amount_paid: "45" }, "49.90")).toBe(false);
+    expect(coversOrderTotal({ amount: "0.3", amount_paid: null }, "0.30")).toBe(true);
+  });
+});

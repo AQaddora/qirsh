@@ -132,10 +132,10 @@ export async function apiRoutes(app: FastifyInstance, { config, db, invoices, we
 
   /** Manually settle an invoice with an unmatched (but confirmed) on-chain transfer. */
   app.post<{ Params: { id: string } }>("/transfers/:id/assign", async (req, reply) => {
-    const { invoice_id } = z.object({ invoice_id: z.string().min(1).max(64) }).parse(req.body);
+    const { invoice_id, force } = z.object({ invoice_id: z.string().min(1).max(128), force: z.boolean().optional() }).parse(req.body);
     const inv = invoices.get(invoice_id) ?? invoices.getByOrderId(invoice_id);
     if (!inv) return reply.code(404).send({ error: { code: "not_found", message: "Invoice not found." } });
-    const result = watcher.assignTransfer(req.params.id, inv.id);
+    const result = watcher.assignTransfer(req.params.id, inv.id, force);
     if (!result.ok) {
       return reply.code(result.code === "not_found" ? 404 : 409).send({ error: { code: result.code, message: result.message } });
     }

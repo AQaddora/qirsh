@@ -35,7 +35,7 @@ docker compose up -d --build
 docker compose logs -f trongate     # look for "TronGate is accepting USDT on <network>"
 curl -s localhost:8080/health
 ```
-Data persists in the `trongate-data` volume (`/data/trongate.db`).
+Data persists in the `trongate-data` volume (`/data/trongate.db`). The compose file publishes the port on **127.0.0.1 only**. Keep it that way and expose the gateway through the HTTPS proxy below.
 
 **Bare Node ≥ 22**
 ```bash
