@@ -1,0 +1,11 @@
+{
+  "name": "trongate",
+  "owner": { "name": "TronGate contributors" },
+  "plugins": [
+    {
+      "name": "trongate",
+      "source": "./",
+      "description": "Integrate, deploy and test the TronGate USDT (TRC-20) payment gateway."
+    }
+  ]
+}

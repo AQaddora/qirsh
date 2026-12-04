@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+import { verifySignature } from "../src/webhooks.js";
+import { API_KEY, setup, WEBHOOK_SECRET } from "./helpers.js";
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+describe("API auth", () => {
+  it("rejects missing and wrong keys", async () => {
+    const t = await setup();
+    expect((await t.app.inject({ method: "GET", url: "/api/v1/invoices" })).statusCode).toBe(401);
+    const wrong = await t.app.inject({ method: "GET", url: "/api/v1/invoices", headers: { authorization: `Bearer ${API_KEY}x` } });
+    expect(wrong.statusCode).toBe(401);
+    expect((await t.app.inject({ method: "GET", url: "/api/v1/invoices", headers: t.auth })).statusCode).toBe(200);
+  });
+});
+
+describe("invoice creation", () => {
+  it("creates an invoice with a unique amount and a checkout URL", async () => {
+    const t = await setup();
+    const { status, body } = await t.createInvoice({ amount: "25", order_id: "A-1", metadata: { cart: 7 } });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ status: "pending", amount: "25", currency: "USDT", order_id: "A-1", network: "tron-nile" });
+    expect(Number(body.amount_due)).toBeGreaterThan(25);
+    expect(Number(body.amount_due)).toBeLessThan(25.01);
+    expect(body.checkout_url).toBe(`https://pay.example.com/pay/${body.id}`);
+  });
+
+  it("never hands out the same amount twice while invoices are open", async () => {
+    const t = await setup({ UNIQUE_AMOUNT_SLOTS: "50" });
+    const amounts = new Set<string>();
+    for (let i = 0; i < 50; i++) amounts.add((await t.createInvoice({ amount: "10" })).body.amount_due);
+    expect(amounts.size).toBe(50);
+    const full = await t.createInvoice({ amount: "10" });
+    expect(full.status).toBe(503);
+    expect(full.body.error.code).toBe("amount_slots_exhausted");
+  });
+
+  it("is idempotent on order_id and refuses a conflicting amount", async () => {
+    const t = await setup();
+    const a = await t.createInvoice({ amount: "5", order_id: "ORD-9" });
+    const b = await t.createInvoice({ amount: "5", order_id: "ORD-9" });
+    expect(b.status).toBe(200);
+    expect(b.body.id).toBe(a.body.id);
+    const c = await t.createInvoice({ amount: "6", order_id: "ORD-9" });
+    expect(c.status).toBe(409);
+  });
+
+  it("validates input", async () => {
+    const t = await setup();
+    expect((await t.createInvoice({ amount: "-1" })).status).toBe(400);
+    expect((await t.createInvoice({ amount: "1.1234567" })).status).toBe(400);
+    expect((await t.createInvoice({ amount: "1", success_url: "javascript:alert(1)" })).status).toBe(400);
+    expect((await t.createInvoice({})).status).toBe(400);
+  });
+});
+
+describe("payment detection", () => {
+  it("moves pending → confirming → paid and sends signed webhooks", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "12.5", order_id: "W-1" });
+
+    const tx = t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 30_000, confirmed: false });
+    t.clock.now += 35_000;
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("confirming");
+
+    t.chain.confirm(tx.txId);
+    t.clock.now += 60_000;
+    await t.watcher.tick();
+    const paid = t.invoices.get(inv.id)!;
+    expect(paid.status).toBe("paid");
+    expect(paid.tx_id).toBe(tx.txId);
+
+    await t.webhooks.flush();
+    await settle();
+    const types = t.delivered.map((d) => JSON.parse(d.body).type);
+    expect(types).toEqual(["invoice.confirming", "invoice.paid"]);
+    for (const d of t.delivered) {
+      expect(verifySignature(d.body, d.headers["TronGate-Signature"], WEBHOOK_SECRET, 300, Math.floor(Date.now() / 1000))).toBe(true);
+    }
+    const paidEvent = JSON.parse(t.delivered[1]!.body);
+    expect(paidEvent.data.invoice).toMatchObject({ id: inv.id, order_id: "W-1", status: "paid", tx_id: tx.txId });
+  });
+
+  it("ignores wrong amounts, other tokens, and transfers sent before the invoice existed", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "8" });
+    t.chain.send({ value: t.units("8"), at: t.clock.now + 1000 }); // base amount, not the unique one
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 1000, token: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t" });
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now - 3 * 60_000 }); // before the invoice existed
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("pending");
+
+    const res = await t.app.inject({ method: "GET", url: "/api/v1/transfers?unmatched=true", headers: t.auth });
+    expect(res.json().data.length).toBe(2); // the fake-token transfer is never even seen
+  });
+
+  it("processes each transaction once even if the API returns it repeatedly", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "3" });
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    await t.watcher.tick();
+    await t.webhooks.flush();
+    await settle();
+    expect(t.delivered.filter((d) => JSON.parse(d.body).type === "invoice.paid")).toHaveLength(1);
+  });
+
+  it("expires unpaid invoices, but still credits a transfer that was sent before the deadline", async () => {
+    const t = await setup({ INVOICE_TTL_MINUTES: "10" });
+    const { body: inv } = await t.createInvoice({ amount: "20" });
+    t.clock.now += 11 * 60_000;
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("expired");
+
+    // Sent at minute 9, but only observed now.
+    t.chain.send({ value: t.units(inv.amount_due), at: Date.parse(inv.created_at) + 9 * 60_000 });
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("paid");
+  });
+
+  it("does not credit a transfer sent after expiry", async () => {
+    const t = await setup({ INVOICE_TTL_MINUTES: "10" });
+    const { body: inv } = await t.createInvoice({ amount: "20" });
+    t.clock.now += 12 * 60_000;
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now - 30_000 });
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("expired");
+  });
+});
+
+describe("webhook retries", () => {
+  it("retries failed deliveries with backoff", async () => {
+    const t = await setup();
+    t.setWebhookStatus(500);
+    const { body: inv } = await t.createInvoice({ amount: "1" });
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    await t.webhooks.flush();
+    await settle();
+    let [evt] = t.webhooks.list();
+    expect(evt).toMatchObject({ status: "pending", attempts: 1, last_status_code: 500 });
+
+    t.setWebhookStatus(200);
+    await t.webhooks.flush(); // not due yet
+    expect(t.webhooks.list()[0]!.attempts).toBe(1);
+    t.clock.now += 11_000;
+    await t.webhooks.flush();
+    [evt] = t.webhooks.list();
+    expect(evt).toMatchObject({ status: "delivered", attempts: 2 });
+  });
+});
+
+describe("public checkout", () => {
+  it("renders the hosted page, escapes user content and exposes no metadata", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "9.99", description: `<img src=x onerror=alert(1)>`, metadata: { secret: "s3" } });
+    const page = await t.app.inject({ method: "GET", url: `/pay/${inv.id}` });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["content-security-policy"]).toContain("script-src 'self'");
+    expect(page.body).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(page.body).not.toContain("<img src=x");
+
+    const status = await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` });
+    expect(status.json()).toMatchObject({ id: inv.id, status: "pending", amount_due: inv.amount_due });
+    expect(status.body).not.toContain("s3");
+
+    const qr = await t.app.inject({ method: "GET", url: `/pay/${inv.id}/qr.svg` });
+    expect(qr.headers["content-type"]).toContain("image/svg+xml");
+    expect((await t.app.inject({ method: "GET", url: "/pay/inv_nope" })).statusCode).toBe(404);
+    expect((await t.app.inject({ method: "GET", url: "/assets/..%2Fpackage.json" })).statusCode).toBe(404);
+  });
+});
+
+describe("simulation", () => {
+  it("is off by default and works on testnet when enabled", async () => {
+    const off = await setup();
+    const a = (await off.createInvoice({ amount: "1" })).body;
+    expect((await off.app.inject({ method: "POST", url: `/api/v1/invoices/${a.id}/simulate-payment`, headers: off.auth })).statusCode).toBe(403);
+
+    const on = await setup({ ALLOW_SIMULATION: "true" });
+    const b = (await on.createInvoice({ amount: "1" })).body;
+    const res = await on.app.inject({ method: "POST", url: `/api/v1/invoices/${b.id}/simulate-payment`, headers: on.auth });
+    expect(res.json().status).toBe("paid");
+  });
+
+  it("cannot be enabled on mainnet", async () => {
+    await expect(setup({ NETWORK: "mainnet", ALLOW_SIMULATION: "true" })).rejects.toThrow(/mainnet/);
+  });
+});

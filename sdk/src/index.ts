@@ -1,0 +1,154 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export type InvoiceStatus = "pending" | "confirming" | "paid" | "expired";
+
+export interface Invoice {
+  id: string;
+  object: "invoice";
+  status: InvoiceStatus;
+  order_id: string | null;
+  /** The price you asked for, e.g. "25". */
+  amount: string;
+  /** The exact amount the customer must send (price + tiny unique offset), e.g. "25.004213". */
+  amount_due: string;
+  currency: string;
+  network: string;
+  token_contract: string;
+  pay_address: string;
+  checkout_url: string;
+  description: string | null;
+  metadata: Record<string, unknown> | null;
+  success_url: string | null;
+  cancel_url: string | null;
+  tx_id: string | null;
+  tx_url: string | null;
+  from_address: string | null;
+  created_at: string;
+  expires_at: string;
+  paid_at: string | null;
+}
+
+export interface CreateInvoiceParams {
+  /** Decimal string is safest ("19.99"). */
+  amount: string | number;
+  /** Your order id. Makes creation idempotent: retries return the same open invoice. */
+  order_id?: string;
+  description?: string;
+  metadata?: Record<string, unknown>;
+  success_url?: string;
+  cancel_url?: string;
+  ttl_minutes?: number;
+}
+
+export type WebhookEventType = "invoice.confirming" | "invoice.paid" | "invoice.expired";
+
+export interface WebhookEvent {
+  id: string;
+  type: WebhookEventType;
+  created_at: string;
+  data: { invoice: Invoice };
+}
+
+export class TronGateError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = "TronGateError";
+  }
+}
+
+export interface TronGateOptions {
+  /** Base URL of your gateway, e.g. "https://pay.example.com". */
+  baseUrl: string;
+  /** API_SECRET_KEY of the gateway. Server-side only — never ship it to a browser. */
+  apiKey: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+}
+
+export class TronGate {
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(private readonly opts: TronGateOptions) {
+    if (!opts.baseUrl) throw new Error("TronGate: baseUrl is required");
+    if (!opts.apiKey) throw new Error("TronGate: apiKey is required");
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    this.fetchImpl = opts.fetch ?? fetch;
+  }
+
+  createInvoice(params: CreateInvoiceParams): Promise<Invoice> {
+    return this.request("POST", "/api/v1/invoices", params);
+  }
+
+  /** Accepts an invoice id or your order_id. */
+  getInvoice(idOrOrderId: string): Promise<Invoice> {
+    return this.request("GET", `/api/v1/invoices/${encodeURIComponent(idOrOrderId)}`);
+  }
+
+  listInvoices(params: { status?: InvoiceStatus; limit?: number } = {}): Promise<{ data: Invoice[] }> {
+    const q = new URLSearchParams();
+    if (params.status) q.set("status", params.status);
+    if (params.limit) q.set("limit", String(params.limit));
+    return this.request("GET", `/api/v1/invoices${q.size ? `?${q}` : ""}`);
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${this.opts.apiKey}`,
+        accept: "application/json",
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(this.opts.timeoutMs ?? 15_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+    if (!res.ok) {
+      throw new TronGateError(data.error?.message ?? `HTTP ${res.status}`, res.status, data.error?.code ?? "http_error");
+    }
+    return data as T;
+  }
+}
+
+export const SIGNATURE_HEADER = "trongate-signature";
+
+/**
+ * Verifies a webhook and returns the parsed event. Throws if the signature is
+ * invalid or older than `toleranceSeconds`.
+ *
+ * IMPORTANT: pass the *raw* request body exactly as received, not re-serialized JSON.
+ */
+export function constructWebhookEvent(
+  rawBody: string | Buffer,
+  signatureHeader: string | string[] | undefined | null,
+  secret: string,
+  toleranceSeconds = 300,
+): WebhookEvent {
+  const body = typeof rawBody === "string" ? rawBody : rawBody.toString("utf8");
+  const header = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
+  if (!verifyWebhookSignature(body, header, secret, toleranceSeconds)) {
+    throw new TronGateError("Invalid webhook signature", 400, "invalid_signature");
+  }
+  return JSON.parse(body) as WebhookEvent;
+}
+
+export function verifyWebhookSignature(
+  rawBody: string,
+  header: string | undefined | null,
+  secret: string,
+  toleranceSeconds = 300,
+): boolean {
+  if (!header || !secret) return false;
+  const parts = Object.fromEntries(header.split(",").map((kv) => kv.trim().split("=", 2) as [string, string]));
+  const t = Number(parts.t);
+  if (!Number.isInteger(t) || !parts.v1) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - t) > toleranceSeconds) return false;
+  const expected = createHmac("sha256", secret).update(`${t}.${rawBody}`).digest();
+  const given = Buffer.from(parts.v1, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}

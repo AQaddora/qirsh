@@ -1,0 +1,14 @@
+services:
+  trongate:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/trongate.db
+    ports:
+      - "8080:8080"
+    volumes:
+      - trongate-data:/data
+
+volumes:
+  trongate-data:

@@ -1,5 +1,164 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Usdt payment gateway
+# TronGate: USDT (TRC-20) payment gateway
 
-Created in [T3 Code](https://t3.codes).
+Accept **USDT on TRON** in your store with a self-hosted gateway that **never holds your keys**.
+Your backend creates an invoice, the customer pays on a hosted checkout page, and your store gets a signed webhook. The funds go straight to your own wallet.
+
+<p>
+<img src="docs/screenshots/checkout.png" width="280" alt="Hosted checkout with QR code, exact amount and live status">
+<img src="docs/screenshots/paid.png" width="280" alt="Payment received screen">
+</p>
+<img src="docs/screenshots/dashboard.png" width="860" alt="Merchant dashboard">
+
+## Features
+
+- **Non-custodial.** TronGate only *watches* your address through TronGrid. It has no private keys and no sweeping, so there's nothing to steal.
+- **Hosted checkout.** QR code, one-click copy, a countdown, live status, a **Pay with TronLink** button, light and dark themes, and mobile support.
+- **Exact-amount matching.** Each invoice gets a unique amount (for example `49.907423`), so a single wallet address can serve any number of concurrent invoices.
+- **Safe settlement.** An invoice is marked paid only after the transfer is *solidified* (irreversible). The checkout shows *Confirming* as soon as the transfer appears on-chain.
+- **Signed webhooks.** HMAC-SHA256 with a timestamp (Stripe-style), sent through an outbox with retries for about 2 days.
+- **Merchant dashboard.** Revenue stats, invoices, on-chain transfers (including *unmatched* ones), a webhook log with retry, and test invoices.
+- **Easy for developers.** A REST API, a zero-dependency Node SDK, idempotent `order_id`, and simulated payments on testnet.
+- **Easy for agents.** It ships [skills](#integrate-with-a-coding-agent) that teach Claude Code (and other agents) how to integrate, deploy and test it.
+- **Small and auditable.** About 1,600 lines of TypeScript, 5 runtime dependencies, a SQLite database, and one Docker container.
+
+## Quick start (testnet, 2 minutes)
+
+```bash
+git clone https://github.com/AQaddora/usdt-payment-gateway trongate && cd trongate
+cp .env.example .env
+# Edit .env: MERCHANT_ADDRESS=<your T... address>, API_SECRET_KEY=$(openssl rand -hex 32), ALLOW_SIMULATION=true
+docker compose up -d --build
+open http://localhost:8080/admin       # unlock with API_SECRET_KEY → "+ New invoice"
+```
+
+Without Docker: `npm ci && npm run dev` (Node ≥ 22, reads `.env` automatically).
+
+## How it works
+
+```
+ Store backend                 TronGate                       TRON network
+ ─────────────                 ────────                       ────────────
+ POST /api/v1/invoices  ──▶  invoice: 49.907423 USDT
+ redirect shopper       ──▶  /pay/inv_… (QR, TronLink)  ──▶  shopper sends 49.907423
+                             polls TronGrid every 10 s  ◀──  transfer to your address
+                             unconfirmed → "confirming"
+                             solidified  → "paid"
+ POST /webhooks/…       ◀──  invoice.paid (signed)
+ fulfil order                redirect shopper to success_url
+```
+
+**Why the odd amount?** TronGate gives every open invoice a distinct amount by adding at most 0.009999 USDT to your price. That's what links an anonymous on-chain transfer to the right order without creating a new wallet per customer. The checkout highlights those digits and tells the customer to send *exactly* that amount.
+
+## API
+
+All endpoints need `Authorization: Bearer <API_SECRET_KEY>`.
+
+| Method | Path | |
+|---|---|---|
+| `POST` | `/api/v1/invoices` | Create (idempotent on `order_id`) |
+| `GET` | `/api/v1/invoices?status=&limit=` | List |
+| `GET` | `/api/v1/invoices/:id` | Get by invoice id **or** `order_id` |
+| `POST` | `/api/v1/invoices/:id/simulate-payment` | Testnet + `ALLOW_SIMULATION=true` only |
+| `GET` | `/api/v1/stats` · `/transfers` · `/webhooks` · `/account` | Dashboard data |
+| `POST` | `/api/v1/webhooks/:id/retry` | Re-deliver an event |
+
+```bash
+curl -X POST https://pay.example.com/api/v1/invoices \
+  -H "Authorization: Bearer $TRONGATE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"amount":"49.90","order_id":"ORDER-1001","success_url":"https://shop.example/thanks","cancel_url":"https://shop.example/cart"}'
+```
+
+```json
+{
+  "id": "inv_Luonp2fQ0b8rR1cS9yZ5w08",
+  "status": "pending",
+  "order_id": "ORDER-1001",
+  "amount": "49.9",
+  "amount_due": "49.907423",
+  "currency": "USDT",
+  "network": "tron",
+  "pay_address": "TR7NH…",
+  "checkout_url": "https://pay.example.com/pay/inv_Luonp2fQ0b8rR1cS9yZ5w08",
+  "expires_at": "2026-12-04T07:30:52.554Z",
+  "tx_id": null
+}
+```
+
+Statuses: `pending` → `confirming` → `paid`, or `pending` → `expired`. A transfer that was sent *before* the deadline but detected after it still settles the invoice (`expired` → `paid`).
+
+### Webhooks
+
+Events: `invoice.confirming`, `invoice.paid`, `invoice.expired`. Body: `{ id, type, created_at, data: { invoice } }`.
+
+The `TronGate-Signature` header looks like `t=<unix>,v1=<hex>`, where `v1 = HMAC_SHA256(WEBHOOK_SECRET, "<t>.<raw body>")`. Verify it on the **raw** body, reject timestamps more than 5 minutes old, and make your handler idempotent.
+
+```ts
+import { constructWebhookEvent } from "trongate-sdk";
+const event = constructWebhookEvent(rawBody, req.headers["trongate-signature"], process.env.TRONGATE_WEBHOOK_SECRET);
+if (event.type === "invoice.paid") await markPaid(event.data.invoice.order_id);
+```
+
+Webhooks that fail are retried after 10 s, 30 s, 2 m, 10 m, 30 m, 1 h, 3 h, 6 h, 12 h and 24 h.
+
+### Node SDK
+
+`sdk/` is a single file with zero dependencies (`npm run build --prefix sdk`): `new TronGate({ baseUrl, apiKey })` provides `.createInvoice()`, `.getInvoice()` and `.listInvoices()`, plus `constructWebhookEvent()` and `verifyWebhookSignature()`. See [`examples/node-store`](examples/node-store) for a full store in about 100 lines.
+
+## Integrate with a coding agent
+
+This repo is a Claude Code plugin marketplace. It contains three skills that teach an agent the whole integration, including the security checklist:
+
+| Skill | What it does |
+|---|---|
+| [`trongate-integrate`](skills/trongate-integrate/SKILL.md) | Wires checkout and webhooks into Express, Next.js, PHP/Laravel/WooCommerce or Python |
+| [`trongate-deploy`](skills/trongate-deploy/SKILL.md) | Self-hosting with Docker, HTTPS and secrets, then the move from testnet to mainnet |
+| [`trongate-test-payments`](skills/trongate-test-payments/SKILL.md) | Simulated and Nile testnet payments, plus the edge cases a store has to handle |
+
+```
+/plugin install trongate --marketplace AQaddora/usdt-payment-gateway
+```
+
+Then ask: *"Add USDT payments to my store with TronGate."* With other agents (Codex, Cursor, …), point them at [`AGENTS.md`](AGENTS.md) and the `skills/` folder.
+
+## Configuration
+
+See [`.env.example`](.env.example). The main settings:
+
+| Variable | Default | |
+|---|---|---|
+| `NETWORK` | `nile` | `mainnet`, `nile` or `shasta` |
+| `MERCHANT_ADDRESS` | (required) | Your wallet. Checksum-validated at startup |
+| `API_SECRET_KEY` | (required) | 24+ characters |
+| `WEBHOOK_URL` / `WEBHOOK_SECRET` | | Your store's webhook endpoint |
+| `TRONGRID_API_KEY` | | Recommended on mainnet |
+| `PUBLIC_URL` | `http://localhost:8080` | Used to build `checkout_url` |
+| `INVOICE_TTL_MINUTES` | `30` | |
+| `BRAND_NAME` / `BRAND_COLOR` | `TronGate` / `#26a17b` | Checkout branding |
+| `TOKEN_CONTRACT` / `TOKEN_SYMBOL` / `TOKEN_DECIMALS` | USDT for the network | Accept another TRC-20 token instead |
+
+## Security model
+
+- The server has no keys and cannot move funds. The worst outcome of a compromised server is that it reports wrong payment statuses. Even then, your store fulfils only on signed webhooks and can cross-check `tx_id` on Tronscan.
+- It only counts transfers of the configured token contract, to your address, for the exact amount, inside the invoice window, and only once they are solidified.
+- The API key is compared in constant time. Webhooks are signed with HMAC and protected against replay. All amounts use integer base units, never floats.
+- The checkout runs under a strict CSP: no inline scripts and no third-party origins. Invoice IDs carry about 131 bits of entropy, and `metadata` is never shown to the shopper.
+- Redirect URLs must be `http(s)`, and public endpoints are rate-limited.
+
+**Known limitations.** Customers must send the *exact* amount. Some exchange withdrawals subtract fees or round the amount, and those payments show up as *unmatched* in the dashboard for manual handling. Run one instance per database. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
+## Development
+
+```bash
+npm ci
+npm test          # vitest: unit + full payment-flow tests with a fake chain
+npm run typecheck
+npm run dev       # tsx watch
+```
+
+Layout: `src/invoices.ts` (invoice state machine and unique amounts), `src/watcher.ts` (chain polling), `src/webhooks.ts` (signed outbox), `src/routes/*` (HTTP), `src/views/*` and `public/*` (checkout and dashboard, no build step), `sdk/`, `skills/`.
+
+## License
+
+MIT

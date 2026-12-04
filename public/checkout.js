@@ -1,0 +1,134 @@
+// TronGate hosted checkout. No dependencies, no inline scripts (strict CSP).
+(() => {
+  const body = document.body;
+  const card = document.getElementById("card");
+  if (!card || !body.dataset.invoice) return;
+
+  const invoiceId = body.dataset.invoice;
+  const expiresAt = Date.parse(body.dataset.expires);
+  const clockSkew = Date.parse(body.dataset.serverTime) - Date.now();
+  const totalMs = Math.max(1, expiresAt - (Date.now() + clockSkew));
+  const ring = document.getElementById("ring");
+  const timer = document.getElementById("timer");
+  const toast = document.getElementById("toast");
+  let status = card.dataset.status;
+  let pollDelay = 4000;
+
+  // ---------- copy to clipboard ----------
+  let toastTimer;
+  const showToast = (msg) => {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 1600);
+  };
+  document.querySelectorAll("[data-copy]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(el.dataset.copy);
+        showToast("Copied to clipboard");
+      } catch {
+        showToast(el.dataset.copy);
+      }
+    }),
+  );
+
+  // ---------- countdown ----------
+  const tick = () => {
+    const left = expiresAt - (Date.now() + clockSkew);
+    if (left <= 0) {
+      timer.textContent = "Expired";
+      ring.style.width = "0%";
+      if (status === "pending") poll(); // let the server decide; it may already be paid
+      return;
+    }
+    const m = Math.floor(left / 60000);
+    const s = Math.floor((left % 60000) / 1000);
+    timer.textContent = `${m}:${String(s).padStart(2, "0")} left`;
+    const urgent = left < 5 * 60000;
+    timer.classList.toggle("urgent", urgent);
+    ring.classList.toggle("urgent", urgent);
+    ring.style.width = `${(100 * left) / totalMs}%`;
+    setTimeout(tick, 1000);
+  };
+
+  // ---------- status ----------
+  const ORDER = ["pending", "confirming", "paid"];
+  const render = (data) => {
+    status = data.status;
+    card.dataset.status = status;
+    document.title = status === "paid" ? "Payment received" : document.title;
+    const idx = ORDER.indexOf(status);
+    document.querySelectorAll(".step").forEach((el) => {
+      const i = ORDER.indexOf(el.dataset.step);
+      el.classList.toggle("done", i < idx || status === "paid");
+      el.classList.toggle("active", i === idx && status !== "paid");
+    });
+    if (status === "paid") {
+      const tx = document.getElementById("txlink");
+      if (data.tx_url) { tx.href = data.tx_url; tx.hidden = false; }
+      if (data.success_url) {
+        const btn = document.getElementById("return");
+        btn.href = data.success_url;
+        btn.hidden = false;
+        document.getElementById("redirect-note").hidden = false;
+        setTimeout(() => window.location.assign(data.success_url), 4000);
+      }
+    }
+  };
+
+  let pollTimer;
+  async function poll() {
+    clearTimeout(pollTimer);
+    try {
+      const res = await fetch(`/pay/${encodeURIComponent(invoiceId)}/status`, { cache: "no-store" });
+      if (res.ok) {
+        render(await res.json());
+        pollDelay = 4000;
+      } else if (res.status === 429) {
+        pollDelay = Math.min(pollDelay * 2, 30000);
+      }
+    } catch {
+      pollDelay = Math.min(pollDelay * 1.5, 20000);
+    }
+    if (status === "pending" || status === "confirming" || status === "expired") {
+      // Expired invoices can still settle if the transfer was sent in time, so keep a slow poll.
+      pollTimer = setTimeout(poll, status === "expired" ? 15000 : document.hidden ? pollDelay * 3 : pollDelay);
+    }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && status !== "paid") poll(); });
+
+  // ---------- TronLink (optional, uses the wallet's injected tronWeb) ----------
+  const tlButton = document.getElementById("tronlink");
+  const findTronWeb = () => window.tronLink?.tronWeb || window.tronWeb;
+  const showTronLink = () => { if (findTronWeb() || window.tronLink) tlButton.hidden = false; };
+  window.addEventListener("load", () => setTimeout(showTronLink, 400));
+  showTronLink();
+
+  tlButton?.addEventListener("click", async () => {
+    tlButton.disabled = true;
+    try {
+      if (window.tronLink?.request) await window.tronLink.request({ method: "tron_requestAccounts" });
+      const tw = findTronWeb();
+      if (!tw || !tw.defaultAddress?.base58) throw new Error("Unlock TronLink and try again.");
+      const units = toUnits(body.dataset.amount, Number(body.dataset.decimals));
+      const contract = await tw.contract().at(body.dataset.contract);
+      await contract.transfer(body.dataset.address, units).send({ feeLimit: 100_000_000 });
+      showToast("Transaction sent. Waiting for confirmation…");
+      poll();
+    } catch (err) {
+      showToast(err?.message || String(err) || "Payment cancelled");
+    } finally {
+      tlButton.disabled = false;
+    }
+  });
+
+  function toUnits(amount, decimals) {
+    const [w, f = ""] = amount.split(".");
+    return (BigInt(w) * 10n ** BigInt(decimals) + BigInt((f + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
+  }
+
+  render({ status });
+  if (status !== "paid") tick();
+  poll();
+})();

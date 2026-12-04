@@ -1,0 +1,88 @@
+import type { FastifyInstance } from "fastify";
+import { readFileSync, readdirSync } from "node:fs";
+import QRCode from "qrcode";
+import type { Config } from "../config.js";
+import type { InvoiceService } from "../invoices.js";
+import { invoiceToPublicJson } from "../serialize.js";
+import { adminPage } from "../views/admin.js";
+import { checkoutPage, notFoundPage } from "../views/checkout.js";
+
+const PUBLIC_DIR = new URL("../../public/", import.meta.url);
+const MIME: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+
+/** Strict CSP: no inline scripts, no third-party origins. */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join("; ");
+
+interface Deps {
+  config: Config;
+  invoices: InvoiceService;
+}
+
+export async function publicRoutes(app: FastifyInstance, { config, invoices }: Deps) {
+  // Static assets are loaded once into memory from a fixed directory: no path traversal possible.
+  const assets = new Map<string, { body: Buffer; type: string }>();
+  for (const name of readdirSync(PUBLIC_DIR)) {
+    const ext = name.slice(name.lastIndexOf("."));
+    if (MIME[ext]) assets.set(name, { body: readFileSync(new URL(name, PUBLIC_DIR)), type: MIME[ext] });
+  }
+
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("referrer-policy", "no-referrer");
+    if (String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
+      reply.header("content-security-policy", CSP);
+      reply.header("cache-control", "no-store");
+    }
+    return payload;
+  });
+
+  app.get<{ Params: { file: string } }>("/assets/:file", async (req, reply) => {
+    const asset = assets.get(req.params.file);
+    if (!asset) return reply.code(404).send("Not found");
+    return reply.type(asset.type).header("cache-control", "public, max-age=300").send(asset.body);
+  });
+
+  app.get("/", async (_req, reply) => reply.redirect("/admin"));
+  app.get("/health", async () => ({ ok: true, network: config.network }));
+  app.get("/admin", async (_req, reply) => reply.type("text/html; charset=utf-8").send(adminPage(config)));
+
+  app.get<{ Params: { id: string } }>("/pay/:id", async (req, reply) => {
+    const inv = invoices.get(req.params.id);
+    reply.type("text/html; charset=utf-8");
+    if (!inv) return reply.code(404).send(notFoundPage(config));
+    return reply.send(checkoutPage(config, invoiceToPublicJson(inv, config)));
+  });
+
+  app.get<{ Params: { id: string } }>(
+    "/pay/:id/status",
+    { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
+    async (req, reply) => {
+      const inv = invoices.get(req.params.id);
+      if (!inv) return reply.code(404).send({ error: { code: "not_found", message: "Invoice not found." } });
+      reply.header("cache-control", "no-store");
+      return invoiceToPublicJson(inv, config);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/pay/:id/qr.svg", async (req, reply) => {
+    const inv = invoices.get(req.params.id);
+    if (!inv) return reply.code(404).send("Not found");
+    const svg = await QRCode.toString(inv.pay_address, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#0b1220", light: "#ffffff" } });
+    return reply.type("image/svg+xml").header("cache-control", "public, max-age=3600").send(svg);
+  });
+}

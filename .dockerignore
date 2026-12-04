@@ -1,0 +1,9 @@
+node_modules
+dist
+data
+.env
+.git
+sdk/node_modules
+docs
+examples
+test

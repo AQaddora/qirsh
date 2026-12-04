@@ -1,0 +1,55 @@
+import type { Config } from "./config.js";
+import type { InvoiceRow } from "./invoices.js";
+import { formatAmount } from "./money.js";
+
+const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
+
+/** The invoice as returned to the merchant's backend (authenticated API + webhooks). */
+export function invoiceToJson(inv: InvoiceRow, config: Config) {
+  const d = config.token.decimals;
+  return {
+    id: inv.id,
+    object: "invoice" as const,
+    status: inv.status,
+    order_id: inv.order_id,
+    amount: formatAmount(inv.amount_base, d),
+    amount_due: formatAmount(inv.amount_due, d),
+    currency: config.token.symbol,
+    network: config.network === "mainnet" ? "tron" : `tron-${config.network}`,
+    token_contract: inv.token_contract,
+    pay_address: inv.pay_address,
+    checkout_url: `${config.publicUrl}/pay/${inv.id}`,
+    description: inv.description,
+    metadata: inv.metadata ? (JSON.parse(inv.metadata) as Record<string, unknown>) : null,
+    success_url: inv.success_url,
+    cancel_url: inv.cancel_url,
+    tx_id: inv.tx_id,
+    tx_url: inv.tx_id ? `${config.explorerTxUrl}${inv.tx_id}` : null,
+    from_address: inv.from_address,
+    created_at: iso(inv.created_at),
+    expires_at: iso(inv.expires_at),
+    paid_at: iso(inv.paid_at),
+  };
+}
+
+export type InvoiceJson = ReturnType<typeof invoiceToJson>;
+
+/** The subset safe to show the paying customer (no metadata, no internal ids). */
+export function invoiceToPublicJson(inv: InvoiceRow, config: Config) {
+  const full = invoiceToJson(inv, config);
+  return {
+    id: full.id,
+    status: full.status,
+    amount_due: full.amount_due,
+    currency: full.currency,
+    network: full.network,
+    pay_address: full.pay_address,
+    description: full.description,
+    expires_at: full.expires_at,
+    tx_id: full.tx_id,
+    tx_url: full.tx_url,
+    success_url: full.status === "paid" ? full.success_url : null,
+    cancel_url: full.cancel_url,
+    server_time: new Date().toISOString(),
+  };
+}

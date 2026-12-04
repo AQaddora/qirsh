@@ -1,0 +1,296 @@
+import { randomInt } from "node:crypto";
+import type { Config } from "./config.js";
+import type { DB } from "./db.js";
+import { newId } from "./ids.js";
+import { formatAmount, parseAmount } from "./money.js";
+
+export type InvoiceStatus = "pending" | "confirming" | "paid" | "expired";
+export type InvoiceEventType = "invoice.created" | "invoice.confirming" | "invoice.paid" | "invoice.expired";
+
+export interface InvoiceRow {
+  id: string;
+  order_id: string | null;
+  status: InvoiceStatus;
+  amount_base: number;
+  amount_due: number;
+  token_contract: string;
+  pay_address: string;
+  description: string | null;
+  metadata: string | null;
+  success_url: string | null;
+  cancel_url: string | null;
+  tx_id: string | null;
+  from_address: string | null;
+  created_at: number;
+  expires_at: number;
+  confirming_at: number | null;
+  paid_at: number | null;
+  updated_at: number;
+}
+
+export interface CreateInvoiceInput {
+  amount: string | number;
+  orderId?: string;
+  description?: string;
+  metadata?: Record<string, unknown>;
+  successUrl?: string;
+  cancelUrl?: string;
+  ttlMinutes?: number;
+}
+
+/** How long after expiry a late (but in-time on-chain) payment can still settle an invoice. */
+export const LATE_SETTLEMENT_WINDOW_MS = 60 * 60_000;
+
+export class InvoiceError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode = 400,
+    readonly code = "invalid_request",
+  ) {
+    super(message);
+  }
+}
+
+export type StatusListener = (invoice: InvoiceRow, event: InvoiceEventType) => void;
+
+export class InvoiceService {
+  private listeners: StatusListener[] = [];
+
+  constructor(
+    private readonly db: DB,
+    private readonly config: Config,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  onEvent(listener: StatusListener) {
+    this.listeners.push(listener);
+  }
+
+  private emit(invoice: InvoiceRow, event: InvoiceEventType) {
+    for (const l of this.listeners) l(invoice, event);
+  }
+
+  /**
+   * Creates an invoice with a *unique* amount: the requested amount plus a tiny
+   * random offset (< 0.01 USDT by default). That offset is how an incoming
+   * transfer to the single merchant address is matched to exactly one invoice,
+   * without the server ever holding private keys.
+   *
+   * Idempotent on `orderId`: creating the same order twice returns the existing
+   * invoice while it is still payable.
+   */
+  create(input: CreateInvoiceInput): { invoice: InvoiceRow; created: boolean } {
+    const { decimals } = this.config.token;
+    const amountBase = parseAmount(input.amount, decimals);
+    if (amountBase <= 0) throw new InvoiceError("Amount must be greater than zero.");
+
+    const ttlMs = input.ttlMinutes ? clamp(input.ttlMinutes, 5, 24 * 60) * 60_000 : this.config.invoiceTtlMs;
+
+    return this.db.transaction(() => {
+      if (input.orderId) {
+        const existing = this.getByOrderId(input.orderId);
+        if (existing) {
+          if (existing.amount_base !== amountBase) {
+            throw new InvoiceError(
+              `Order "${input.orderId}" already has an invoice for a different amount.`,
+              409,
+              "order_conflict",
+            );
+          }
+          if (existing.status !== "expired") return { invoice: existing, created: false };
+          // Expired order: free the order_id so a fresh invoice can be issued.
+          this.db
+            .prepare("UPDATE invoices SET order_id = NULL, metadata = json_set(COALESCE(metadata,'{}'), '$._order_id', ?) WHERE id = ?")
+            .run(input.orderId, existing.id);
+        }
+      }
+
+      const now = this.now();
+      const amountDue = this.allocateUniqueAmount(amountBase, now);
+      const row: InvoiceRow = {
+        id: newId("inv"),
+        order_id: input.orderId ?? null,
+        status: "pending",
+        amount_base: amountBase,
+        amount_due: amountDue,
+        token_contract: this.config.token.contract,
+        pay_address: this.config.merchantAddress,
+        description: input.description ?? null,
+        metadata: input.metadata ? JSON.stringify(input.metadata) : null,
+        success_url: input.successUrl ?? null,
+        cancel_url: input.cancelUrl ?? null,
+        tx_id: null,
+        from_address: null,
+        created_at: now,
+        expires_at: now + ttlMs,
+        confirming_at: null,
+        paid_at: null,
+        updated_at: now,
+      };
+      this.db
+        .prepare(
+          `INSERT INTO invoices (id, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
+             metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at)
+           VALUES (@id, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
+             @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at)`,
+        )
+        .run(row);
+      this.emit(row, "invoice.created");
+      return { invoice: row, created: true };
+    })();
+  }
+
+  /** Picks a random free amount in (base, base + slots]. Must run inside a transaction. */
+  private allocateUniqueAmount(amountBase: number, now: number): number {
+    const slots = this.config.uniqueAmountSlots;
+    const taken = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT amount_due FROM invoices
+             WHERE pay_address = ? AND token_contract = ? AND amount_due > ? AND amount_due <= ?
+               AND (status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?))`,
+          )
+          .all(this.config.merchantAddress, this.config.token.contract, amountBase, amountBase + slots, now - LATE_SETTLEMENT_WINDOW_MS) as {
+          amount_due: number;
+        }[]
+      ).map((r) => r.amount_due),
+    );
+    if (taken.size >= slots) {
+      throw new InvoiceError("Too many open invoices for this amount. Try again shortly.", 503, "amount_slots_exhausted");
+    }
+    // Random probing is fast while the table is sparse; fall back to a linear scan otherwise.
+    for (let i = 0; i < 32; i++) {
+      const candidate = amountBase + randomInt(1, slots + 1);
+      if (!taken.has(candidate)) return candidate;
+    }
+    for (let offset = 1; offset <= slots; offset++) {
+      if (!taken.has(amountBase + offset)) return amountBase + offset;
+    }
+    throw new InvoiceError("Could not allocate a unique amount.", 503, "amount_slots_exhausted");
+  }
+
+  get(id: string): InvoiceRow | undefined {
+    return this.db.prepare("SELECT * FROM invoices WHERE id = ?").get(id) as InvoiceRow | undefined;
+  }
+
+  getByOrderId(orderId: string): InvoiceRow | undefined {
+    return this.db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(orderId) as InvoiceRow | undefined;
+  }
+
+  list(opts: { status?: InvoiceStatus; limit?: number; before?: number } = {}): InvoiceRow[] {
+    const limit = clamp(opts.limit ?? 50, 1, 200);
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (opts.status) {
+      where.push("status = ?");
+      params.push(opts.status);
+    }
+    if (opts.before) {
+      where.push("created_at < ?");
+      params.push(opts.before);
+    }
+    const sql = `SELECT * FROM invoices ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ?`;
+    return this.db.prepare(sql).all(...params, limit) as InvoiceRow[];
+  }
+
+  stats() {
+    const rows = this.db
+      .prepare("SELECT status, COUNT(*) AS count, COALESCE(SUM(amount_due),0) AS volume FROM invoices GROUP BY status")
+      .all() as { status: InvoiceStatus; count: number; volume: number }[];
+    const by = Object.fromEntries(rows.map((r) => [r.status, r]));
+    const paid = by.paid ?? { count: 0, volume: 0 };
+    const total = rows.reduce((s, r) => s + r.count, 0);
+    const since = this.now() - 24 * 60 * 60_000;
+    const last24h = this.db
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_due),0) AS volume FROM invoices WHERE status='paid' AND paid_at >= ?")
+      .get(since) as { count: number; volume: number };
+    const d = this.config.token.decimals;
+    return {
+      total_invoices: total,
+      paid_count: paid.count,
+      paid_volume: formatAmount(paid.volume, d),
+      paid_last_24h: { count: last24h.count, volume: formatAmount(last24h.volume, d) },
+      open_count: (by.pending?.count ?? 0) + (by.confirming?.count ?? 0),
+      expired_count: by.expired?.count ?? 0,
+      conversion_rate: total ? paid.count / total : 0,
+    };
+  }
+
+  /** Finds the invoice a transfer pays for. Exact amount + address + token, sent within the payment window. */
+  findMatch(t: { to: string; amount: number; tokenContract: string; blockTimestamp: number }): InvoiceRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT * FROM invoices
+         WHERE pay_address = ? AND token_contract = ? AND amount_due = ?
+           AND status IN ('pending','confirming','expired') AND tx_id IS NULL
+           AND created_at - 120000 <= ? AND expires_at >= ?
+         ORDER BY created_at ASC LIMIT 1`,
+      )
+      .get(t.to, t.tokenContract, t.amount, t.blockTimestamp, t.blockTimestamp) as InvoiceRow | undefined;
+  }
+
+  markConfirming(id: string): InvoiceRow | undefined {
+    const now = this.now();
+    const res = this.db
+      .prepare("UPDATE invoices SET status='confirming', confirming_at=?, updated_at=? WHERE id=? AND status='pending'")
+      .run(now, now, id);
+    return this.afterTransition(res.changes, id, "invoice.confirming");
+  }
+
+  markPaid(id: string, txId: string, fromAddress: string): InvoiceRow | undefined {
+    const now = this.now();
+    const res = this.db
+      .prepare(
+        `UPDATE invoices SET status='paid', tx_id=?, from_address=?, paid_at=?, updated_at=?
+         WHERE id=? AND status IN ('pending','confirming','expired') AND tx_id IS NULL`,
+      )
+      .run(txId, fromAddress, now, now, id);
+    return this.afterTransition(res.changes, id, "invoice.paid");
+  }
+
+  /**
+   * Expires overdue invoices. A `confirming` invoice gets extra time because its
+   * transaction is already on-chain and only waiting for solidification.
+   */
+  expireOverdue(): InvoiceRow[] {
+    const now = this.now();
+    const due = this.db
+      .prepare(
+        `SELECT id FROM invoices
+         WHERE (status='pending' AND expires_at < ?) OR (status='confirming' AND expires_at < ?)`,
+      )
+      .all(now, now - 15 * 60_000) as { id: string }[];
+    const expired: InvoiceRow[] = [];
+    for (const { id } of due) {
+      const res = this.db
+        .prepare("UPDATE invoices SET status='expired', updated_at=? WHERE id=? AND status IN ('pending','confirming')")
+        .run(now, id);
+      const row = this.afterTransition(res.changes, id, "invoice.expired");
+      if (row) expired.push(row);
+    }
+    return expired;
+  }
+
+  /** Earliest creation time among invoices that may still receive a payment. */
+  oldestOpenCreatedAt(): number | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT MIN(created_at) AS t FROM invoices
+         WHERE status IN ('pending','confirming') OR (status='expired' AND tx_id IS NULL AND expires_at > ?)`,
+      )
+      .get(this.now() - LATE_SETTLEMENT_WINDOW_MS) as { t: number | null };
+    return row.t ?? undefined;
+  }
+
+  private afterTransition(changes: number, id: string, event: InvoiceEventType) {
+    if (changes === 0) return undefined;
+    const row = this.get(id)!;
+    this.emit(row, event);
+    return row;
+  }
+}
+
+function clamp(n: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, n));
+}
