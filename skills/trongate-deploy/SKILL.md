@@ -72,5 +72,6 @@ Do not expose port 8080 publicly without TLS: the API key travels in the `Author
 - **Backups**: `sqlite3 /data/trongate.db ".backup /backups/trongate-$(date +%F).db"` daily. The DB holds invoice history only; funds are on-chain and safe regardless.
 - **Upgrade**: `git pull && docker compose up -d --build`. Migrations run automatically on boot.
 - **Rotate API key**: change `API_SECRET_KEY`, restart, update the store's env. Rotate `WEBHOOK_SECRET` the same way (update both sides together).
-- **Monitoring**: alert on `/health` failing, and on dashboard → Transfers → `unmatched` entries (customer sent the wrong amount — refund or credit manually) and Webhooks → `failed`.
+- **Monitoring**: alert on `/health` returning non-200. It returns `503` with `watcher.last_error` when chain polling has failed for over 5 poll intervals (often a TronGrid rate limit, so add `TRONGRID_API_KEY`). Also watch dashboard → Transfers → `unmatched` entries (the customer sent the wrong amount; *Assign…* the transfer to its invoice or refund it) and Webhooks → `failed`.
+- **Accounting**: dashboard → *Export CSV*, or `GET /api/v1/exports/invoices.csv`.
 - **Scaling**: run **one** instance per database (the watcher and SQLite are single-writer). One instance handles thousands of invoices per hour.

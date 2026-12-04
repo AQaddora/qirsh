@@ -6,22 +6,25 @@ Accept **USDT on TRON** in your store with a self-hosted gateway that **never ho
 Your backend creates an invoice, the customer pays on a hosted checkout page, and your store gets a signed webhook. The funds go straight to your own wallet.
 
 <p>
-<img src="docs/screenshots/checkout.png" width="280" alt="Hosted checkout with QR code, exact amount and live status">
-<img src="docs/screenshots/paid.png" width="280" alt="Payment received screen">
+<img src="docs/screenshots/checkout.png" width="240" alt="Hosted checkout with QR code, exact amount and live status">
+<img src="docs/screenshots/checkout-ar.png" width="240" alt="Arabic right-to-left checkout">
+<img src="docs/screenshots/checkout-light.png" width="240" alt="Light theme checkout">
+<img src="docs/screenshots/paid.png" width="240" alt="Payment received screen">
 </p>
 <img src="docs/screenshots/dashboard.png" width="860" alt="Merchant dashboard">
 
 ## Features
 
 - **Non-custodial.** TronGate only *watches* your address through TronGrid. It has no private keys and no sweeping, so there's nothing to steal.
-- **Hosted checkout.** QR code, one-click copy, a countdown, live status, a **Pay with TronLink** button, light and dark themes, and mobile support.
+- **Hosted checkout.** QR code, one-click copy, a countdown, live status, a **Pay with TronLink** button, light and dark themes, and mobile support. It's available in **English and Arabic (right-to-left)**, chosen per invoice, by `?lang=`, or from the browser language.
 - **Exact-amount matching.** Each invoice gets a unique amount (for example `49.907423`), so a single wallet address can serve any number of concurrent invoices.
 - **Safe settlement.** An invoice is marked paid only after the transfer is *solidified* (irreversible). The checkout shows *Confirming* as soon as the transfer appears on-chain.
 - **Signed webhooks.** HMAC-SHA256 with a timestamp (Stripe-style), sent through an outbox with retries for about 2 days.
-- **Merchant dashboard.** Revenue stats, invoices, on-chain transfers (including *unmatched* ones), a webhook log with retry, and test invoices.
+- **Merchant dashboard.** Revenue stats, invoices, a CSV export, on-chain transfers, and **manual reconciliation** (assign an *unmatched* transfer, such as a customer who sent a rounded amount, to its invoice). It also has a webhook log with retry and test invoices.
+- **Monitored.** `/health` returns `503` when the chain watcher has been failing, so Docker and uptime monitors catch a dead TronGrid connection before missed payments do.
 - **Easy for developers.** A REST API, a zero-dependency Node SDK, idempotent `order_id`, and simulated payments on testnet.
 - **Easy for agents.** It ships [skills](#integrate-with-a-coding-agent) that teach Claude Code (and other agents) how to integrate, deploy and test it.
-- **Small and auditable.** About 1,600 lines of TypeScript, 5 runtime dependencies, a SQLite database, and one Docker container.
+- **Small and auditable.** About 1,900 lines of TypeScript, 5 runtime dependencies, a SQLite database, and one Docker container.
 
 ## Quick start (testnet, 2 minutes)
 
@@ -61,8 +64,14 @@ All endpoints need `Authorization: Bearer <API_SECRET_KEY>`.
 | `GET` | `/api/v1/invoices?status=&limit=` | List |
 | `GET` | `/api/v1/invoices/:id` | Get by invoice id **or** `order_id` |
 | `POST` | `/api/v1/invoices/:id/simulate-payment` | Testnet + `ALLOW_SIMULATION=true` only |
-| `GET` | `/api/v1/stats` · `/transfers` · `/webhooks` · `/account` | Dashboard data |
+| `GET` | `/api/v1/transfers?unmatched=true` | On-chain transfers seen at your address |
+| `POST` | `/api/v1/transfers/:id/assign` | `{ "invoice_id": "<id or order_id>" }`. Settles an invoice manually |
+| `GET` | `/api/v1/exports/invoices.csv?status=` | Accounting export |
+| `GET` | `/api/v1/stats` · `/webhooks` · `/account` | Dashboard data |
 | `POST` | `/api/v1/webhooks/:id/retry` | Re-deliver an event |
+| `GET` | `/health` | Public. `503` if the chain watcher is failing |
+
+Create parameters: `amount` (required, a decimal string), `order_id`, `description`, `metadata` (up to 4 KB), `success_url`, `cancel_url`, `ttl_minutes` (5–1440) and `locale` (`en` or `ar`).
 
 ```bash
 curl -X POST https://pay.example.com/api/v1/invoices \
@@ -87,6 +96,8 @@ curl -X POST https://pay.example.com/api/v1/invoices \
 ```
 
 Statuses: `pending` → `confirming` → `paid`, or `pending` → `expired`. A transfer that was sent *before* the deadline but detected after it still settles the invoice (`expired` → `paid`).
+
+A paid invoice also carries `amount_paid`, the amount actually received on-chain, and `settled_manually`, which is `true` when it was settled by assigning a transfer from the dashboard. If you fulfil manually settled orders automatically, check `amount_paid` first.
 
 ### Webhooks
 

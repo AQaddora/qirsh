@@ -98,9 +98,9 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round
 .timebar i { display: block; height: 100%; width: 100%; background: var(--brand); border-radius: 4px; transition: width 1s linear, background .3s; }
 .timebar i.urgent { background: var(--warn); }
 
-.field { text-align: left; margin-bottom: 16px; }
-.field label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 6px 4px; }
-.addr { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 10px 12px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; cursor: pointer; text-align: left; transition: border-color .2s, transform .1s; }
+.field { text-align: start; margin-bottom: 16px; }
+.field label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 6px; margin-inline-start: 4px; }
+.addr { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 12px; padding-inline: 14px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; cursor: pointer; text-align: start; transition: border-color .2s, transform .1s; }
 .addr:hover { border-color: color-mix(in srgb, var(--brand) 60%, transparent); }
 .addr:active, .amount:active { transform: scale(.99); }
 .addr code { font: 13.5px/1.3 var(--mono); word-break: break-all; }
@@ -142,6 +142,9 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round
 @keyframes draw { to { stroke-dashoffset: 0; } }
 .clock svg { width: 64px; height: 64px; color: var(--warn); margin-top: 8px; }
 
+/* Arabic script must not be letter-spaced or upper-cased (it breaks letter joining). */
+[dir="rtl"] .amount-label { letter-spacing: 0; text-transform: none; font-size: 13px; }
+[dir="rtl"] body { font-family: ui-sans-serif, system-ui, "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif; }
 .foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 18px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 999px; font-size: 13.5px; font-weight: 600; opacity: 0; pointer-events: none; transition: .25s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }

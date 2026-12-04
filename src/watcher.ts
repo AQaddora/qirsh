@@ -18,6 +18,9 @@ interface Logger {
 export class PaymentWatcher {
   private timer?: NodeJS.Timeout;
   private running = false;
+  private readonly startedAt: number;
+  private lastSuccessAt?: number;
+  private lastError?: { message: string; at: number };
 
   constructor(
     private readonly db: DB,
@@ -26,7 +29,45 @@ export class PaymentWatcher {
     private readonly source: TransferSource,
     private readonly log: Logger,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.startedAt = now();
+  }
+
+  /**
+   * Healthy unless polling has been failing for longer than 5 poll intervals
+   * (min. 2 minutes). Used by /health so Docker and uptime monitors notice a
+   * dead TronGrid connection instead of silently missing payments.
+   */
+  health() {
+    const reference = this.lastSuccessAt ?? this.startedAt;
+    const staleAfter = Math.max(5 * this.config.pollIntervalMs, 120_000);
+    const failing = this.lastError !== undefined && this.lastError.at > reference;
+    return {
+      ok: !(failing && this.now() - reference > staleAfter),
+      last_poll_at: this.lastSuccessAt ? new Date(this.lastSuccessAt).toISOString() : null,
+      last_error: failing ? this.lastError!.message : null,
+    };
+  }
+
+  /**
+   * Manual reconciliation: settle an invoice with a confirmed transfer that the
+   * automatic matcher could not place (e.g. the customer sent a rounded amount).
+   */
+  assignTransfer(transferId: string, invoiceId: string): { ok: true } | { ok: false; code: string; message: string } {
+    return this.db.transaction(() => {
+      const t = this.db.prepare("SELECT * FROM transfers WHERE id = ?").get(transferId) as
+        | { tx_id: string; from_address: string; amount: number; confirmed: number; invoice_id: string | null }
+        | undefined;
+      if (!t) return { ok: false as const, code: "not_found", message: "Transfer not found." };
+      if (!t.confirmed) return { ok: false as const, code: "invalid_state", message: "Transfer is not confirmed yet." };
+      if (t.invoice_id) return { ok: false as const, code: "invalid_state", message: "Transfer is already assigned." };
+      const paid = this.invoices.markPaid(invoiceId, t.tx_id, t.from_address, { amountPaid: t.amount, manual: true });
+      if (!paid) return { ok: false as const, code: "invalid_state", message: "Invoice not found or already paid." };
+      this.db.prepare("UPDATE transfers SET invoice_id = ? WHERE id = ?").run(invoiceId, transferId);
+      this.log.info({ invoiceId, txId: t.tx_id }, "transfer manually assigned");
+      return { ok: true as const };
+    })();
+  }
 
   start() {
     const loop = async () => {
@@ -61,7 +102,9 @@ export class PaymentWatcher {
         for (const t of confirmed) this.process(t, true);
       }
       this.invoices.expireOverdue();
+      this.lastSuccessAt = this.now();
     } catch (err) {
+      this.lastError = { message: err instanceof Error ? err.message : String(err), at: this.now() };
       this.log.error({ err: String(err) }, "payment watcher tick failed");
     } finally {
       this.running = false;
@@ -98,7 +141,7 @@ export class PaymentWatcher {
         return;
       }
       if (confirmed) {
-        const paid = this.invoices.markPaid(invoiceId, t.txId, t.from);
+        const paid = this.invoices.markPaid(invoiceId, t.txId, t.from, { amountPaid: amount });
         if (paid) this.log.info({ invoiceId, txId: t.txId }, "invoice paid");
       } else {
         this.invoices.markConfirming(invoiceId);

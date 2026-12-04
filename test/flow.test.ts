@@ -191,3 +191,112 @@ describe("simulation", () => {
     await expect(setup({ NETWORK: "mainnet", ALLOW_SIMULATION: "true" })).rejects.toThrow(/mainnet/);
   });
 });
+
+describe("manual reconciliation", () => {
+  it("assigns an unmatched transfer to an invoice and records what was actually received", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "30", order_id: "R-1" });
+    const tx = t.chain.send({ value: t.units("30"), at: t.clock.now + 1000 }); // customer rounded the amount
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("pending");
+
+    const { data } = (await t.app.inject({ method: "GET", url: "/api/v1/transfers?unmatched=true", headers: t.auth })).json();
+    expect(data).toHaveLength(1);
+    const assign = (invoice_id: string) =>
+      t.app.inject({ method: "POST", url: `/api/v1/transfers/${encodeURIComponent(data[0].id)}/assign`, headers: t.auth, payload: { invoice_id } });
+
+    expect((await assign("inv_missing")).statusCode).toBe(404);
+    const res = await assign("R-1"); // order_id works too
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ status: "paid", tx_id: tx.txId, amount_paid: "30", settled_manually: true });
+    expect((await assign("R-1")).statusCode).toBe(409); // already assigned
+
+    await t.webhooks.flush();
+    await settle();
+    const paid = t.delivered.map((d) => JSON.parse(d.body)).find((e) => e.type === "invoice.paid");
+    expect(paid.data.invoice).toMatchObject({ order_id: "R-1", amount_paid: "30", settled_manually: true });
+  });
+
+  it("refuses unconfirmed transfers", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "30" });
+    t.chain.send({ value: t.units("31"), at: t.clock.now + 1000, confirmed: false });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    const { data } = (await t.app.inject({ method: "GET", url: "/api/v1/transfers", headers: t.auth })).json();
+    const res = await t.app.inject({ method: "POST", url: `/api/v1/transfers/${encodeURIComponent(data[0].id)}/assign`, headers: t.auth, payload: { invoice_id: inv.id } });
+    expect(res.statusCode).toBe(409);
+  });
+
+  it("records amount_paid for automatically matched payments", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "7" });
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    const res = await t.app.inject({ method: "GET", url: `/api/v1/invoices/${inv.id}`, headers: t.auth });
+    expect(res.json()).toMatchObject({ amount_paid: inv.amount_due, settled_manually: false });
+  });
+});
+
+describe("health", () => {
+  it("reports a failing chain watcher after a grace period, and recovers", async () => {
+    const t = await setup();
+    await t.createInvoice({ amount: "1" });
+    const health = async () => {
+      const r = await t.app.inject({ method: "GET", url: "/health" });
+      return { code: r.statusCode, body: r.json() };
+    };
+    await t.watcher.tick();
+    expect((await health()).code).toBe(200);
+
+    t.chain.failWith = new Error("TronGrid HTTP 503");
+    t.clock.now += 60_000;
+    await t.watcher.tick();
+    expect((await health()).code).toBe(200); // brief blips are tolerated
+    t.clock.now += 3 * 60_000;
+    await t.watcher.tick();
+    const down = await health();
+    expect(down.code).toBe(503);
+    expect(down.body.watcher.last_error).toContain("503");
+
+    t.chain.failWith = undefined;
+    await t.watcher.tick();
+    expect((await health()).code).toBe(200);
+  });
+});
+
+describe("CSV export", () => {
+  it("exports invoices and neutralises spreadsheet formulas", async () => {
+    const t = await setup();
+    await t.createInvoice({ amount: "5", order_id: "=HYPERLINK(\"http://evil\")", description: 'say "hi", ok' });
+    expect((await t.app.inject({ method: "GET", url: "/api/v1/exports/invoices.csv" })).statusCode).toBe(401);
+    const res = await t.app.inject({ method: "GET", url: "/api/v1/exports/invoices.csv", headers: t.auth });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/csv");
+    const [header, row] = res.body.trim().split("\r\n");
+    expect(header).toMatch(/^id,order_id,status,amount/);
+    expect(row).toContain(`"'=HYPERLINK(""http://evil"")"`);
+    expect(row).toContain(`"say ""hi"", ok"`);
+  });
+});
+
+describe("checkout localisation", () => {
+  it("serves Arabic right-to-left via ?lang, invoice locale or Accept-Language", async () => {
+    const t = await setup();
+    const { body: plain } = await t.createInvoice({ amount: "5" });
+    const { body: arInv } = await t.createInvoice({ amount: "5", locale: "ar" });
+    const get = (url: string, headers: Record<string, string> = {}) => t.app.inject({ method: "GET", url, headers }).then((r) => r.body);
+
+    expect(await get(`/pay/${plain.id}`)).toContain('<html lang="en" dir="ltr">');
+    const ar = await get(`/pay/${plain.id}?lang=ar`);
+    expect(ar).toContain('<html lang="ar" dir="rtl">');
+    expect(ar).toContain("أرسل المبلغ بالضبط");
+    expect(await get(`/pay/${arInv.id}`)).toContain('dir="rtl"');
+    expect(await get(`/pay/${plain.id}`, { "accept-language": "ar-JO,ar;q=0.9,en;q=0.8" })).toContain('dir="rtl"');
+    expect(await get(`/pay/${arInv.id}?lang=en`)).toContain('dir="ltr"');
+    expect(await get(`/pay/${plain.id}?lang=xx`)).toContain('dir="ltr"');
+    expect((await t.createInvoice({ amount: "5", locale: "xx" })).status).toBe(400);
+  });
+});

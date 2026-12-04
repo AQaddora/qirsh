@@ -6,6 +6,8 @@ import { newId } from "../ids.js";
 import { InvoiceError, type InvoiceService } from "../invoices.js";
 import { AmountError, formatAmount } from "../money.js";
 import { invoiceToJson } from "../serialize.js";
+import { SUPPORTED_LOCALES } from "../views/i18n.js";
+import type { PaymentWatcher } from "../watcher.js";
 import type { WebhookDispatcher } from "../webhooks.js";
 import { requireApiKey } from "./auth.js";
 
@@ -25,6 +27,7 @@ const CreateInvoiceBody = z.object({
   success_url: httpUrl.optional(),
   cancel_url: httpUrl.optional(),
   ttl_minutes: z.number().int().min(5).max(1440).optional(),
+  locale: z.enum(SUPPORTED_LOCALES).optional(),
 });
 
 const ListQuery = z.object({
@@ -38,9 +41,10 @@ interface Deps {
   db: DB;
   invoices: InvoiceService;
   webhooks: WebhookDispatcher;
+  watcher: PaymentWatcher;
 }
 
-export async function apiRoutes(app: FastifyInstance, { config, db, invoices, webhooks }: Deps) {
+export async function apiRoutes(app: FastifyInstance, { config, db, invoices, webhooks, watcher }: Deps) {
   app.addHook("onRequest", requireApiKey(config.apiSecretKey));
 
   app.setErrorHandler((err, _req, reply) => {
@@ -72,6 +76,7 @@ export async function apiRoutes(app: FastifyInstance, { config, db, invoices, we
       successUrl: body.success_url,
       cancelUrl: body.cancel_url,
       ttlMinutes: body.ttl_minutes,
+      locale: body.locale,
     });
     return reply.code(created ? 201 : 200).send(invoiceToJson(invoice, config));
   });
@@ -109,10 +114,11 @@ export async function apiRoutes(app: FastifyInstance, { config, db, invoices, we
         `SELECT * FROM transfers ${unmatched === "true" ? "WHERE invoice_id IS NULL AND confirmed = 1" : ""}
          ORDER BY block_timestamp DESC LIMIT 100`,
       )
-      .all() as Array<{ tx_id: string; from_address: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }>;
+      .all() as Array<{ id: string; tx_id: string; from_address: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }>;
     return {
       object: "list",
       data: rows.map((t) => ({
+        id: t.id,
         tx_id: t.tx_id,
         tx_url: `${config.explorerTxUrl}${t.tx_id}`,
         from_address: t.from_address,
@@ -122,6 +128,38 @@ export async function apiRoutes(app: FastifyInstance, { config, db, invoices, we
         block_time: new Date(t.block_timestamp).toISOString(),
       })),
     };
+  });
+
+  /** Manually settle an invoice with an unmatched (but confirmed) on-chain transfer. */
+  app.post<{ Params: { id: string } }>("/transfers/:id/assign", async (req, reply) => {
+    const { invoice_id } = z.object({ invoice_id: z.string().min(1).max(64) }).parse(req.body);
+    const inv = invoices.get(invoice_id) ?? invoices.getByOrderId(invoice_id);
+    if (!inv) return reply.code(404).send({ error: { code: "not_found", message: "Invoice not found." } });
+    const result = watcher.assignTransfer(req.params.id, inv.id);
+    if (!result.ok) {
+      return reply.code(result.code === "not_found" ? 404 : 409).send({ error: { code: result.code, message: result.message } });
+    }
+    return invoiceToJson(invoices.get(inv.id)!, config);
+  });
+
+  /** CSV export for accounting. Cells are guarded against spreadsheet formula injection. */
+  app.get("/exports/invoices.csv", async (req, reply) => {
+    const q = z.object({ status: ListQuery.shape.status }).parse(req.query);
+    const rows = invoices.list({ status: q.status, limit: 50_000, maxLimit: 50_000 });
+    const header = ["id", "order_id", "status", "amount", "amount_due", "amount_paid", "currency", "tx_id", "from_address", "description", "created_at", "paid_at"];
+    const lines = [header.join(",")];
+    for (const r of rows) {
+      const j = invoiceToJson(r, config);
+      lines.push(
+        [j.id, j.order_id, j.status, j.amount, j.amount_due, j.amount_paid, j.currency, j.tx_id, j.from_address, j.description, j.created_at, j.paid_at]
+          .map(csvCell)
+          .join(","),
+      );
+    }
+    return reply
+      .type("text/csv; charset=utf-8")
+      .header("content-disposition", `attachment; filename="trongate-invoices-${new Date().toISOString().slice(0, 10)}.csv"`)
+      .send(lines.join("\r\n") + "\r\n");
   });
 
   app.get("/webhooks", async () => ({
@@ -149,4 +187,10 @@ export async function apiRoutes(app: FastifyInstance, { config, db, invoices, we
     invoice_ttl_minutes: config.invoiceTtlMs / 60_000,
     brand: config.brand,
   }));
+}
+
+function csvCell(value: unknown): string {
+  let s = value == null ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }

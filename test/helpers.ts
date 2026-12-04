@@ -13,9 +13,12 @@ export class FakeChain implements TransferSource {
   confirmed: Trc20Transfer[] = [];
   unconfirmed: Trc20Transfer[] = [];
   queries: TransferQuery[] = [];
+  /** Set to simulate a TronGrid outage. */
+  failWith?: Error;
 
   async incomingTransfers(q: TransferQuery) {
     this.queries.push(q);
+    if (this.failWith) throw this.failWith;
     const list = q.confirmed ? this.confirmed : this.unconfirmed;
     return list.filter((t) => t.to === q.address && t.tokenContract === q.tokenContract && t.blockTimestamp >= q.minTimestamp);
   }

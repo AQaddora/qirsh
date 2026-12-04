@@ -3,10 +3,10 @@ import type { Config } from "../config.js";
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]!);
 
-export function layout(config: Config, opts: { title: string; body: string; css: string[]; js?: string[]; bodyAttrs?: string }) {
+export function layout(config: Config, opts: { title: string; body: string; css: string[]; js?: string[]; bodyAttrs?: string; lang?: string; dir?: "ltr" | "rtl" }) {
   const color = /^#[0-9a-fA-F]{6}$/.test(config.brand.color) ? config.brand.color : "#26a17b";
   return `<!doctype html>
-<html lang="en">
+<html lang="${esc(opts.lang ?? "en")}" dir="${opts.dir === "rtl" ? "rtl" : "ltr"}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

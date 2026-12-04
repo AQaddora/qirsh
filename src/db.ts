@@ -59,6 +59,11 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_webhooks_due ON webhook_events(status, next_attempt_at);
   `,
+  `
+  ALTER TABLE invoices ADD COLUMN amount_paid INTEGER;
+  ALTER TABLE invoices ADD COLUMN locale TEXT;
+  ALTER TABLE invoices ADD COLUMN settled_manually INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function openDatabase(path: string): DB {

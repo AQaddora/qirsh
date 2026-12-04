@@ -3,9 +3,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import QRCode from "qrcode";
 import type { Config } from "../config.js";
 import type { InvoiceService } from "../invoices.js";
+import type { PaymentWatcher } from "../watcher.js";
 import { invoiceToPublicJson } from "../serialize.js";
 import { adminPage } from "../views/admin.js";
 import { checkoutPage, notFoundPage } from "../views/checkout.js";
+import { resolveLocale, translator } from "../views/i18n.js";
 
 const PUBLIC_DIR = new URL("../../public/", import.meta.url);
 const MIME: Record<string, string> = {
@@ -31,9 +33,10 @@ const CSP = [
 interface Deps {
   config: Config;
   invoices: InvoiceService;
+  watcher: PaymentWatcher;
 }
 
-export async function publicRoutes(app: FastifyInstance, { config, invoices }: Deps) {
+export async function publicRoutes(app: FastifyInstance, { config, invoices, watcher }: Deps) {
   // Static assets are loaded once into memory from a fixed directory: no path traversal possible.
   const assets = new Map<string, { body: Buffer; type: string }>();
   for (const name of readdirSync(PUBLIC_DIR)) {
@@ -58,14 +61,18 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices }: D
   });
 
   app.get("/", async (_req, reply) => reply.redirect("/admin"));
-  app.get("/health", async () => ({ ok: true, network: config.network }));
+  app.get("/health", async (_req, reply) => {
+    const w = watcher.health();
+    return reply.code(w.ok ? 200 : 503).send({ ok: w.ok, network: config.network, watcher: w });
+  });
   app.get("/admin", async (_req, reply) => reply.type("text/html; charset=utf-8").send(adminPage(config)));
 
-  app.get<{ Params: { id: string } }>("/pay/:id", async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { lang?: string } }>("/pay/:id", async (req, reply) => {
     const inv = invoices.get(req.params.id);
-    reply.type("text/html; charset=utf-8");
-    if (!inv) return reply.code(404).send(notFoundPage(config));
-    return reply.send(checkoutPage(config, invoiceToPublicJson(inv, config)));
+    const i18n = translator(resolveLocale(req.query.lang, inv?.locale, req.headers["accept-language"]));
+    reply.type("text/html; charset=utf-8").header("vary", "accept-language");
+    if (!inv) return reply.code(404).send(notFoundPage(config, i18n));
+    return reply.send(checkoutPage(config, invoiceToPublicJson(inv, config), i18n));
   });
 
   app.get<{ Params: { id: string } }>(

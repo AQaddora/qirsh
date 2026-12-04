@@ -26,6 +26,9 @@ export interface InvoiceRow {
   confirming_at: number | null;
   paid_at: number | null;
   updated_at: number;
+  amount_paid: number | null;
+  locale: string | null;
+  settled_manually: number;
 }
 
 export interface CreateInvoiceInput {
@@ -36,6 +39,7 @@ export interface CreateInvoiceInput {
   successUrl?: string;
   cancelUrl?: string;
   ttlMinutes?: number;
+  locale?: string;
 }
 
 /** How long after expiry a late (but in-time on-chain) payment can still settle an invoice. */
@@ -126,13 +130,18 @@ export class InvoiceService {
         confirming_at: null,
         paid_at: null,
         updated_at: now,
+        amount_paid: null,
+        locale: input.locale ?? null,
+        settled_manually: 0,
       };
       this.db
         .prepare(
           `INSERT INTO invoices (id, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
-             metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at)
+             metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at,
+             amount_paid, locale, settled_manually)
            VALUES (@id, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
-             @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at)`,
+             @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at,
+             @amount_paid, @locale, @settled_manually)`,
         )
         .run(row);
       this.emit(row, "invoice.created");
@@ -178,8 +187,8 @@ export class InvoiceService {
     return this.db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(orderId) as InvoiceRow | undefined;
   }
 
-  list(opts: { status?: InvoiceStatus; limit?: number; before?: number } = {}): InvoiceRow[] {
-    const limit = clamp(opts.limit ?? 50, 1, 200);
+  list(opts: { status?: InvoiceStatus; limit?: number; before?: number; maxLimit?: number } = {}): InvoiceRow[] {
+    const limit = clamp(opts.limit ?? 50, 1, opts.maxLimit ?? 200);
     const where: string[] = [];
     const params: unknown[] = [];
     if (opts.status) {
@@ -238,14 +247,20 @@ export class InvoiceService {
     return this.afterTransition(res.changes, id, "invoice.confirming");
   }
 
-  markPaid(id: string, txId: string, fromAddress: string): InvoiceRow | undefined {
+  markPaid(
+    id: string,
+    txId: string,
+    fromAddress: string,
+    opts: { amountPaid?: number; manual?: boolean } = {},
+  ): InvoiceRow | undefined {
     const now = this.now();
     const res = this.db
       .prepare(
-        `UPDATE invoices SET status='paid', tx_id=?, from_address=?, paid_at=?, updated_at=?
+        `UPDATE invoices SET status='paid', tx_id=?, from_address=?, paid_at=?, updated_at=?,
+           amount_paid=COALESCE(?, amount_due), settled_manually=?
          WHERE id=? AND status IN ('pending','confirming','expired') AND tx_id IS NULL`,
       )
-      .run(txId, fromAddress, now, now, id);
+      .run(txId, fromAddress, now, now, opts.amountPaid ?? null, opts.manual ? 1 : 0, id);
     return this.afterTransition(res.changes, id, "invoice.paid");
   }
 

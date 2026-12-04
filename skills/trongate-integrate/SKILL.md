@@ -39,7 +39,7 @@ Content-Type: application/json
 
 - `amount`: decimal **string**, in USDT (≈ USD). Compute it from the order **in the database**, never from the request body.
 - `order_id`: your order id. Makes the call **idempotent**: retrying returns the same open invoice (`200` instead of `201`). Same `order_id` with a different amount → `409`.
-- Optional: `ttl_minutes` (5–1440, default 30), `metadata` (≤ 4 KB JSON, echoed back in webhooks, never shown to the shopper).
+- Optional: `ttl_minutes` (5–1440, default 30), `metadata` (≤ 4 KB JSON, echoed back in webhooks, never shown to the shopper), `locale` (`"en"` or `"ar"`; pass the shopper's store language so the checkout matches, Arabic renders right-to-left).
 - Response fields you need: `id`, `checkout_url`, `amount_due` (exact amount incl. the unique offset), `status`, `expires_at`.
 - Save `invoice.id` on the order, then **redirect** (303) the shopper to `checkout_url`.
 
@@ -61,6 +61,7 @@ Event types: `invoice.confirming` (on-chain, not final — don't ship yet), `inv
 - Use the **raw** body bytes. Frameworks that parse JSON first (Express `json()`, Next.js `req.json()`, Laravel `$request->all()`) will break the signature — read raw.
 - Respond `2xx` quickly. Non-2xx and timeouts (>10 s) are retried with backoff for ~2 days, so **handlers must be idempotent**: `UPDATE orders SET status='paid' WHERE id=? AND status <> 'paid'`.
 - Look the order up by `data.invoice.order_id` (or the stored invoice id) and **check `data.invoice.amount` equals the order total** before fulfilling.
+- If `data.invoice.settled_manually` is `true`, the merchant assigned an off-amount transfer by hand. `amount_paid` holds what was really received, so compare it to the total (flag underpayments for review instead of shipping automatically).
 - Exclude the webhook route from CSRF protection and auth middleware.
 
 ### 3. Thank-you page

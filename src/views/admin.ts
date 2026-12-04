@@ -49,7 +49,7 @@ export function adminPage(config: Config) {
           <button class="filter" data-status="paid">Paid</button>
           <button class="filter" data-status="expired">Expired</button>
         </div>
-        <span class="live"><i></i>Live</span>
+        <div class="panel-tools"><span class="live" id="live" title="Chain watcher status"><i></i>Live</span><button class="btn btn-xs btn-ghost" id="export">Export CSV</button></div>
       </div>
       <div class="table-wrap"><table>
         <thead><tr><th>Invoice</th><th>Order</th><th class="r">Amount</th><th>Status</th><th>Created</th><th></th></tr></thead>
@@ -93,6 +93,19 @@ if (event.type === "invoice.paid") markOrderPaid(event.data.invoice.order_id)</c
   </main>
 </div>
 
+<dialog id="assign-dlg">
+  <form method="dialog" id="assign-form" class="dlg">
+    <h3>Assign transfer to an invoice</h3>
+    <p class="dim" id="assign-info"></p>
+    <label>Invoice ID or order ID<input name="invoice_id" required maxlength="128" placeholder="inv_… or ORDER-1001"></label>
+    <p class="dim small">The invoice will be marked <b>paid</b> with this transaction and an <code>invoice.paid</code> webhook is sent. The amount actually received is recorded as <code>amount_paid</code>.</p>
+    <p class="err" id="assign-err" hidden></p>
+    <div class="dlg-actions">
+      <button class="btn btn-ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn btn-primary" value="assign">Assign &amp; mark paid</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="dlg">
   <form method="dialog" id="dlg-form" class="dlg">
     <h3>New invoice</h3>

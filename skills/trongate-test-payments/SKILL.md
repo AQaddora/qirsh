@@ -43,6 +43,8 @@ If the store runs on localhost and the gateway elsewhere, expose the store with 
 | Store down | stop store, pay, restart | webhook retried (10 s, 30 s, 2 m, 10 m …) and processed |
 | Expiry | `ttl_minutes: 5`, don't pay | `invoice.expired`; order released |
 | Wrong amount | send the base amount (without the unique digits) on Nile | invoice stays pending; transfer listed as *unmatched* in dashboard |
+| Manual settlement | dashboard → Transfers → *Assign…* that transfer to the invoice | `invoice.paid` webhook with `settled_manually: true` and the real `amount_paid`; store handles it |
+| Arabic checkout | open `checkout_url?lang=ar` (or create with `locale: "ar"`) | right-to-left page, amount and address stay left-to-right |
 | Thank-you page without paying | open `success_url` directly | still shows unpaid |
 | Retry checkout | POST checkout twice for one order | same `checkout_url` (idempotent on `order_id`) |
 

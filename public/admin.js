@@ -101,7 +101,7 @@
         <td><a class="mono" href="${esc(inv.checkout_url)}" target="_blank" rel="noopener">${esc(short(inv.id, 10, 4))}</a>${inv.description ? `<div class="dim">${esc(inv.description)}</div>` : ""}</td>
         <td class="mono">${esc(inv.order_id || "—")}</td>
         <td class="amt">${esc(inv.amount_due)} <span class="dim">${esc(inv.currency)}</span></td>
-        <td><span class="status st-${esc(inv.status)}">${esc(inv.status)}</span></td>
+        <td><span class="status st-${esc(inv.status)}">${esc(inv.status)}</span>${inv.settled_manually ? `<span class="tag" title="Settled manually from an unmatched transfer${inv.amount_paid ? `: received ${esc(inv.amount_paid)}` : ""}">manual</span>` : ""}</td>
         <td class="dim" title="${esc(inv.created_at)}">${esc(ago(inv.created_at))}</td>
         <td><div class="actions">
           ${inv.tx_url ? `<a class="btn btn-xs btn-ghost" href="${esc(inv.tx_url)}" target="_blank" rel="noopener">Tx ↗</a>` : ""}
@@ -118,7 +118,7 @@
       <td><a class="mono" href="${esc(t.tx_url)}" target="_blank" rel="noopener">${esc(short(t.tx_id, 10, 6))}</a></td>
       <td class="mono dim">${esc(short(t.from_address))}</td>
       <td class="amt">${esc(t.amount)} <span class="dim">${esc(SYMBOL)}</span></td>
-      <td>${t.invoice_id ? `<span class="mono">${esc(short(t.invoice_id, 10, 4))}</span>` : `<span class="status st-unmatched">unmatched</span>`}${t.confirmed ? "" : ` <span class="status st-confirming">unconfirmed</span>`}</td>
+      <td>${t.invoice_id ? `<span class="mono">${esc(short(t.invoice_id, 10, 4))}</span>` : `<span class="status st-unmatched">unmatched</span>${t.confirmed ? ` <button class="btn btn-xs btn-ghost" data-assign="${esc(t.id)}" data-assign-info="${esc(`${t.amount} ${SYMBOL} from ${short(t.from_address)}`)}">Assign…</button>` : ""}`}${t.confirmed ? "" : ` <span class="status st-confirming">unconfirmed</span>`}</td>
       <td class="dim">${esc(ago(t.block_time))}</td></tr>`).join("");
   }
 
@@ -137,12 +137,24 @@
       <td><div class="actions">${e.status !== "delivered" ? `<button class="btn btn-xs btn-ghost" data-retry="${esc(e.id)}">Retry now</button>` : ""}</div></td></tr>`).join("");
   }
 
+  async function loadHealth() {
+    const res = await fetch("/health", { cache: "no-store" }).catch(() => null);
+    const data = res ? await res.json().catch(() => null) : null;
+    const live = $("live");
+    const ok = Boolean(data?.ok);
+    live.classList.toggle("down", !ok);
+    live.lastChild.textContent = ok ? "Live" : "Watcher down";
+    live.title = ok
+      ? `Last chain poll: ${data.watcher?.last_poll_at ? ago(data.watcher.last_poll_at) : "starting…"}`
+      : `Payments are not being detected: ${data?.watcher?.last_error || "gateway unreachable"}`;
+  }
+
   let refreshing = false;
   async function refresh() {
     if (!apiKey || refreshing) return;
     refreshing = true;
     try {
-      const jobs = [loadStats()];
+      const jobs = [loadStats(), loadHealth()];
       if (activeTab === "invoices") jobs.push(loadInvoices());
       if (activeTab === "transfers") jobs.push(loadTransfers());
       if (activeTab === "webhooks") jobs.push(loadWebhooks());
@@ -165,10 +177,46 @@
       catch (err) { toast(err.message); }
       return;
     }
+    const assign = e.target.closest("[data-assign]");
+    if (assign) {
+      assignTarget = assign.dataset.assign;
+      $("assign-info").textContent = assign.dataset.assignInfo;
+      $("assign-err").hidden = true;
+      $("assign-form").reset();
+      $("assign-dlg").showModal();
+      return;
+    }
+    if (e.target.closest("#export")) {
+      try {
+        const res = await fetch(`/api/v1/exports/invoices.csv${statusFilter ? `?status=${statusFilter}` : ""}`, { headers: { authorization: `Bearer ${apiKey}` } });
+        if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+        const url = URL.createObjectURL(await res.blob());
+        const a = Object.assign(document.createElement("a"), { href: url, download: `trongate-invoices-${new Date().toISOString().slice(0, 10)}.csv` });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) { toast(err.message); }
+      return;
+    }
     const retry = e.target.closest("[data-retry]");
     if (retry) {
       try { await api(`/webhooks/${encodeURIComponent(retry.dataset.retry)}/retry`, { method: "POST" }); toast("Retry queued"); setTimeout(refresh, 800); }
       catch (err) { toast(err.message); }
+    }
+  });
+
+  let assignTarget = "";
+  $("assign-form").addEventListener("submit", async (e) => {
+    if (e.submitter?.value !== "assign") return;
+    e.preventDefault();
+    const invoiceId = String(new FormData(e.target).get("invoice_id")).trim();
+    try {
+      await api(`/transfers/${encodeURIComponent(assignTarget)}/assign`, { method: "POST", body: JSON.stringify({ invoice_id: invoiceId }) });
+      $("assign-dlg").close();
+      toast("Invoice marked as paid");
+      refresh();
+    } catch (err) {
+      $("assign-err").textContent = err.message;
+      $("assign-err").hidden = false;
     }
   });
 

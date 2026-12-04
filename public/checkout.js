@@ -5,6 +5,9 @@
   if (!card || !body.dataset.invoice) return;
 
   const invoiceId = body.dataset.invoice;
+  let M = {};
+  try { M = JSON.parse(body.dataset.i18n || "{}"); } catch {}
+  const t = (k, vars = {}) => (M[k] || k).replace(/\{(\w+)\}/g, (_, v) => vars[v] ?? "");
   const expiresAt = Date.parse(body.dataset.expires);
   const clockSkew = Date.parse(body.dataset.serverTime) - Date.now();
   const totalMs = Math.max(1, expiresAt - (Date.now() + clockSkew));
@@ -26,7 +29,7 @@
     el.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(el.dataset.copy);
-        showToast("Copied to clipboard");
+        showToast(t("copied"));
       } catch {
         showToast(el.dataset.copy);
       }
@@ -37,14 +40,14 @@
   const tick = () => {
     const left = expiresAt - (Date.now() + clockSkew);
     if (left <= 0) {
-      timer.textContent = "Expired";
+      timer.textContent = t("expired");
       ring.style.width = "0%";
       if (status === "pending") poll(); // let the server decide; it may already be paid
       return;
     }
     const m = Math.floor(left / 60000);
     const s = Math.floor((left % 60000) / 1000);
-    timer.textContent = `${m}:${String(s).padStart(2, "0")} left`;
+    timer.textContent = t("timeLeft", { time: `${m}:${String(s).padStart(2, "0")}` });
     const urgent = left < 5 * 60000;
     timer.classList.toggle("urgent", urgent);
     ring.classList.toggle("urgent", urgent);
@@ -57,8 +60,7 @@
   const render = (data) => {
     status = data.status;
     card.dataset.status = status;
-    document.title = status === "paid" ? "Payment received" : document.title;
-    const idx = ORDER.indexOf(status);
+        const idx = ORDER.indexOf(status);
     document.querySelectorAll(".step").forEach((el) => {
       const i = ORDER.indexOf(el.dataset.step);
       el.classList.toggle("done", i < idx || status === "paid");
@@ -110,14 +112,14 @@
     try {
       if (window.tronLink?.request) await window.tronLink.request({ method: "tron_requestAccounts" });
       const tw = findTronWeb();
-      if (!tw || !tw.defaultAddress?.base58) throw new Error("Unlock TronLink and try again.");
+      if (!tw || !tw.defaultAddress?.base58) throw new Error(t("unlockTronLink"));
       const units = toUnits(body.dataset.amount, Number(body.dataset.decimals));
       const contract = await tw.contract().at(body.dataset.contract);
       await contract.transfer(body.dataset.address, units).send({ feeLimit: 100_000_000 });
-      showToast("Transaction sent. Waiting for confirmation…");
+      showToast(t("txSent"));
       poll();
     } catch (err) {
-      showToast(err?.message || String(err) || "Payment cancelled");
+      showToast(err?.message || t("cancelled"));
     } finally {
       tlButton.disabled = false;
     }

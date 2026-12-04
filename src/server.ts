@@ -36,8 +36,8 @@ export async function buildApp(opts: AppOptions) {
   const watcher = new PaymentWatcher(db, config, invoices, source, app.log, opts.now);
 
   await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
-  await app.register(publicRoutes, { config, invoices });
-  await app.register(apiRoutes, { prefix: "/api/v1", config, db, invoices, webhooks });
+  await app.register(publicRoutes, { config, invoices, watcher });
+  await app.register(apiRoutes, { prefix: "/api/v1", config, db, invoices, webhooks, watcher });
 
   return { app, invoices, webhooks, watcher };
 }
