@@ -2,12 +2,15 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
 import type { Config, Network } from "./config.js";
 import type { DB } from "./db.js";
+import { ForwarderService } from "./forwarders.js";
 import { InvoiceService } from "./invoices.js";
 import { ProjectService } from "./projects.js";
 import { requireApiKey } from "./routes/auth.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { installErrorHandler, projectRoutes } from "./routes/project-api.js";
 import { publicRoutes } from "./routes/public.js";
+import { Sweeper } from "./sweeper.js";
+import { TronForwarderChain, type ForwarderChain } from "./tron/forwarder-chain.js";
 import { TronGridClient, type TransferSource } from "./tron/trongrid.js";
 import { UserService } from "./users.js";
 import { PaymentWatcher } from "./watcher.js";
@@ -20,6 +23,10 @@ export interface AppOptions {
   transferSource?: TransferSource;
   /** Override fetch used for webhook delivery (tests). */
   webhookFetch?: typeof fetch;
+  /** Override the forwarder chain port (tests use FakeChain). Defaults to TronForwarderChain over TronGrid. */
+  forwarderChain?: ForwarderChain;
+  /** Override fetch used by the default TronForwarderChain (tests). */
+  rpcFetch?: typeof fetch;
   now?: () => number;
   logger?: boolean;
 }
@@ -38,6 +45,18 @@ export async function buildApp(opts: AppOptions) {
   const webhooks = new WebhookDispatcher(db, config, projects, app.log, opts.webhookFetch, opts.now);
   invoices.onEvent((invoice, event) => webhooks.enqueue(invoice, event));
 
+  // Forwarder mode. The chain port always exists: payment detection on deposit addresses needs no key.
+  let forwarders: ForwarderService | undefined;
+  const forwarderChain: ForwarderChain =
+    opts.forwarderChain ??
+    new TronForwarderChain(config, {
+      fetch: opts.rpcFetch,
+      now: opts.now,
+      isKnownFactory: (network, address) => Boolean(forwarders?.factory(network, address)),
+    });
+  forwarders = new ForwarderService(db, config, forwarderChain, app.log, opts.now);
+  invoices.useForwarders(forwarders);
+
   // Single-store installs keep working from env vars; the first admin comes from ADMIN_EMAIL/ADMIN_PASSWORD.
   projects.syncLegacyProject();
   if (config.admin && !users.hasAdmin() && !users.getByEmail(config.admin.email)) {
@@ -55,9 +74,14 @@ export async function buildApp(opts: AppOptions) {
     }
     return client;
   };
-  const watcher = new PaymentWatcher(db, config, invoices, projects, sourceFor, app.log, opts.now);
+  const watcher = new PaymentWatcher(db, config, invoices, projects, sourceFor, app.log, opts.now, forwarderChain);
+  const sweeper = new Sweeper(db, config, invoices, forwarders, forwarderChain, app.log, opts.now);
+  invoices.onEvent((invoice, event) => {
+    if (event === "invoice.paid" || event === "invoice.expired") sweeper.reconcile(invoice.id);
+  });
+  watcher.onDepositChange((invoiceId) => sweeper.reconcile(invoiceId));
 
-  const deps = { config, db, invoices, webhooks, watcher, projects, users };
+  const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain };
   await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
   await app.register(publicRoutes, deps);
   await app.register(
@@ -70,5 +94,5 @@ export async function buildApp(opts: AppOptions) {
   );
   await app.register(dashboardRoutes, { prefix: "/dashboard/api", ...deps });
 
-  return { app, invoices, webhooks, watcher, projects, users };
+  return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain };
 }

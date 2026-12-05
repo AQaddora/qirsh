@@ -1,8 +1,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import type { Network } from "../config.js";
+import { EXCHANGE_NOTICE, type ForwarderService } from "../forwarders.js";
 import { InvoiceError } from "../invoices.js";
+import { formatAmount } from "../money.js";
 import type { ProjectInput, ProjectRow, ProjectService } from "../projects.js";
 import { isValidTronAddress } from "../tron/address.js";
+import type { ForwarderChain } from "../tron/forwarder-chain.js";
 import { generatePassword, type UserService } from "../users.js";
 import { CSRF_HEADER, readCookie, requireAdmin, requireSession, SESSION_COOKIE, sessionCookie } from "./auth.js";
 import { httpUrlSchema, installErrorHandler, projectRoutes, projectToJson, type ProjectApiDeps } from "./project-api.js";
@@ -10,6 +14,8 @@ import { httpUrlSchema, installErrorHandler, projectRoutes, projectToJson, type 
 interface Deps extends ProjectApiDeps {
   projects: ProjectService;
   users: UserService;
+  forwarders: ForwarderService;
+  forwarderChain?: ForwarderChain;
 }
 
 const tronAddress = z.string().trim().refine(isValidTronAddress, "must be a valid TRON address (T...)");
@@ -29,9 +35,10 @@ const AdminSettings = MemberSettings.extend({
   network: network.optional(),
   allow_simulation: z.boolean().optional(),
   status: z.enum(["active", "disabled"]).optional(),
+  deposit_mode: z.enum(["amount", "forwarder"]).optional(),
 });
-const ADMIN_ONLY = ["merchant_address", "network", "allow_simulation", "status"] as const;
-const ENV_MANAGED = ["merchant_address", "network", "allow_simulation", "webhook_url"] as const;
+const ADMIN_ONLY = ["merchant_address", "network", "allow_simulation", "status", "deposit_mode"] as const;
+const ENV_MANAGED = ["merchant_address", "network", "allow_simulation", "webhook_url", "deposit_mode"] as const;
 
 const toInput = (b: z.infer<typeof AdminSettings>): ProjectInput => ({
   name: b.name,
@@ -42,12 +49,13 @@ const toInput = (b: z.infer<typeof AdminSettings>): ProjectInput => ({
   network: b.network,
   allowSimulation: b.allow_simulation,
   status: b.status,
+  depositMode: b.deposit_mode,
 });
 
 const Password = z.string().min(12, "must be at least 12 characters").max(200);
 
 export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
-  const { config, projects, users, invoices, watcher } = deps;
+  const { config, projects, users, invoices, watcher, sweeper, forwarders } = deps;
   const secureCookie = config.publicUrl.startsWith("https://");
   installErrorHandler(app);
 
@@ -76,7 +84,10 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         user: users.toPublic(user),
         projects: list.map((p) => projectToJson(p, config)),
         networks: Object.fromEntries(Object.entries(config.networks).map(([k, n]) => [k, { token: n.token }])),
-        watcher: watcher.health(),
+        // Members see whether payment detection is healthy, not other projects' errors or counts.
+        watcher: user.role === "admin" ? watcher.health() : (({ ok, last_poll_at, catching_up }) => ({ ok, last_poll_at, catching_up }))(watcher.health()),
+        // Operator-wide sweeper state (last error, other tenants' budgets, fee wallet balances) is for admins only.
+        sweeper: user.role === "admin" ? sweeper.health() : sweeper.summaryFor(list.map((p) => p.id)),
       };
     });
 
@@ -103,7 +114,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         });
 
         // Pass only the services: the options object Fastify gave us also carries this plugin's own `prefix`.
-        await scope.register(projectRoutes, { config: deps.config, db: deps.db, invoices, webhooks: deps.webhooks, watcher });
+        await scope.register(projectRoutes, { config: deps.config, db: deps.db, invoices, webhooks: deps.webhooks, watcher, sweeper });
 
         scope.get("/settings", async (req) => {
           const p = req.project!;
@@ -115,12 +126,35 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           };
         });
 
-        scope.patch("/settings", async (req) => {
+        scope.patch("/settings", async (req, reply) => {
           const isAdmin = req.user!.role === "admin";
           const body = (isAdmin ? AdminSettings : MemberSettings).strict().parse(req.body) as z.infer<typeof AdminSettings>;
           if (!isAdmin && ADMIN_ONLY.some((k) => k in body)) throw new InvoiceError("Only admins can change this.", 403, "forbidden");
           guardEnvManaged(req.project!, body);
-          return projectToJson(projects.update(req.project!.id, toInput(body)), config);
+          return applySettings(req.project!, body, reply);
+        });
+
+        /**
+         * Forwarder mode status for the settings card (members can read it). The checklist reads the chain, so it is
+         * cached per project in ForwarderService and this route has its own rate limit; `?requirements=0` (the
+         * invoice list's refresh loop) answers from the database only.
+         */
+        scope.get("/forwarder", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+          const p = req.project!;
+          const { requirements: want } = z.object({ requirements: z.enum(["0", "1"]).optional() }).parse(req.query ?? {});
+          const requirements = want === "0" ? undefined : await forwarders.requirements(p);
+          const fw = sweeper.feeWalletStatus(p.network);
+          return {
+            deposit_mode: p.deposit_mode,
+            factory: p.forwarder_factory ?? config.networks[p.network].forwarderFactory ?? null,
+            requirements: requirements ? { ok: requirements.ok, checks: requirements.checks } : null,
+            notice: EXCHANGE_NOTICE,
+            fee_wallet: config.forwarder.feePayer ? { address: config.forwarder.feePayer.address, level: fw?.level ?? null } : null,
+            sweeps: sweeper.counts({ projectId: p.id }),
+            budget_exhausted: sweeper.budgetExhausted(p.id),
+            sweep_min_amount: config.forwarder.sweepMinAmount,
+            sweep_stray_min_amount: config.forwarder.sweepStrayMinAmount,
+          };
         });
 
         scope.post("/webhook-secret/rotate", async (req) => {
@@ -202,12 +236,62 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           return reply.code(201).send({ project: projectToJson(project, config), api_key: key, webhook_secret: project.webhook_secret, owner });
         });
 
-        admin.patch<{ Params: { pid: string } }>("/projects/:pid", async (req) => {
+        admin.patch<{ Params: { pid: string } }>("/projects/:pid", async (req, reply) => {
           const project = projects.get(req.params.pid);
           if (!project) throw new InvoiceError("Project not found.", 404, "not_found");
           const body = AdminSettings.strict().parse(req.body);
           guardEnvManaged(project, body);
-          return projectToJson(projects.update(project.id, toInput(body)), config);
+          return applySettings(project, body, reply);
+        });
+
+        /** Fee wallet card: the fee payer's address (never its key) and per-network status. */
+        admin.get("/forwarder", async () => {
+          const chain = deps.forwarderChain;
+          const networks: Record<string, unknown> = {};
+          for (const n of Object.keys(config.networks) as Network[]) {
+            const factory = config.networks[n].forwarderFactory ?? null;
+            const used = (deps.db.prepare("SELECT 1 FROM invoices WHERE deposit_mode = 'forwarder' AND network = ? LIMIT 1").get(n) ?? null) !== null;
+            if (!factory && !used) continue;
+            let feeWallet: unknown = null;
+            let energyPrice: number | null = null;
+            if (config.forwarder.feePayer && chain) {
+              try {
+                const fw = await chain.feeWallet(n);
+                energyPrice = fw.energyPriceSun;
+                feeWallet = {
+                  exists: fw.exists,
+                  balance_trx: formatAmount(fw.balanceSun, 6),
+                  energy_available: fw.energyAvailable,
+                  token_balance: fw.tokenBalance.toString(),
+                  level: fw.level,
+                };
+              } catch (err) {
+                feeWallet = { error: (err as Error).message };
+              }
+            }
+            const avg = deps.db
+              .prepare("SELECT AVG(fee_sun) AS a, COUNT(*) AS n FROM (SELECT fee_sun FROM sweep_txs WHERE network = ? AND status = 'success' ORDER BY created_at DESC LIMIT 20)")
+              .get(n) as { a: number | null; n: number };
+            networks[n] = {
+              factory,
+              verified: factory ? Boolean(forwarders.factory(n, factory)) : false,
+              energy_price_sun: energyPrice,
+              fee_wallet: feeWallet,
+              sweeps: sweeper.counts({ network: n }),
+              avg_fee_trx: avg.a == null ? null : formatAmount(Math.round(avg.a), 6),
+            };
+          }
+          return {
+            fee_payer: { configured: Boolean(config.forwarder.feePayer), address: config.forwarder.feePayer?.address ?? null },
+            networks,
+            sweeper: sweeper.health(),
+          };
+        });
+
+        /** Recover TRX or another token sent to a deposit address by mistake. */
+        admin.post<{ Params: { id: string } }>("/invoices/:id/recover", async (req) => {
+          const { asset } = z.object({ asset: z.union([z.literal("trx"), tronAddress]) }).parse(req.body);
+          return sweeper.recover(req.params.id, asset === "trx" ? { kind: "trx" } : { kind: "token", contract: asset });
         });
 
         admin.get("/users", async () => ({ object: "list", data: users.list().map(userToJson) }));
@@ -260,10 +344,39 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     );
   });
 
+  /**
+   * Saves settings. Turning forwarder mode on (or moving a forwarder project's wallet or network) runs the
+   * requirements checklist first and answers 409 forwarder_requirements with the failing checks.
+   */
+  async function applySettings(project: ProjectRow, body: z.infer<typeof AdminSettings>, reply: FastifyReply) {
+    const input = toInput(body);
+    const mode = body.deposit_mode ?? project.deposit_mode;
+    const moved = body.merchant_address !== undefined || body.network !== undefined;
+    if (mode === "forwarder" && (project.deposit_mode !== "forwarder" || moved)) {
+      const prospective: ProjectRow = {
+        ...project,
+        network: body.network ?? project.network,
+        merchant_address: body.merchant_address ?? project.merchant_address,
+      };
+      const result = await forwarders.requirements(prospective, { fresh: true });
+      if (!result.ok) {
+        return reply.code(409).send({
+          error: {
+            code: "forwarder_requirements",
+            message: `Forwarder mode cannot be enabled: ${result.checks.filter((c) => !c.ok).map((c) => c.message).join(" ")}`,
+            checks: result.checks,
+          },
+        });
+      }
+      input.forwarderFactory = result.factory;
+    }
+    return projectToJson(projects.update(project.id, input), config);
+  }
+
   function guardEnvManaged(project: ProjectRow, body: Record<string, unknown>) {
     if (project.env_managed && ENV_MANAGED.some((k) => k in body)) {
       throw new InvoiceError(
-        "This project is configured by environment variables (MERCHANT_ADDRESS, NETWORK, WEBHOOK_URL, ALLOW_SIMULATION). Change them there.",
+        "This project is configured by environment variables (MERCHANT_ADDRESS, NETWORK, WEBHOOK_URL, ALLOW_SIMULATION, DEPOSIT_MODE). Change them there.",
         409,
         "env_managed",
       );

@@ -34,6 +34,24 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
     created_at: iso(inv.created_at),
     expires_at: iso(inv.expires_at),
     paid_at: iso(inv.paid_at),
+    deposit_mode: inv.deposit_mode,
+    /** What arrived at the pay address (forwarder mode); amount mode mirrors amount_paid. */
+    amount_received: formatAmount(inv.deposit_mode === "forwarder" ? inv.amount_received : (inv.amount_paid ?? 0), d),
+    sweep: inv.sweep_status
+      ? {
+          status: inv.sweep_status,
+          tx_id: inv.sweep_tx_id,
+          tx_url: inv.sweep_tx_id ? `${net.explorerTxUrl}${inv.sweep_tx_id}` : null,
+          amount_swept: formatAmount(inv.amount_swept, d),
+          swept_at: iso(inv.swept_at),
+          attempts: inv.sweep_attempts,
+          error: inv.sweep_error,
+        }
+      : null,
+    forwarder:
+      inv.deposit_mode === "forwarder"
+        ? { factory: inv.forwarder_factory, destination: inv.forwarder_destination, salt: inv.forwarder_salt }
+        : null,
   };
 }
 
@@ -42,6 +60,7 @@ export type InvoiceJson = ReturnType<typeof invoiceToJson>;
 /** The subset safe to show the paying customer (no metadata, no internal ids). */
 export function invoiceToPublicJson(inv: InvoiceRow, config: Config) {
   const full = invoiceToJson(inv, config);
+  const d = config.networks[inv.network].token.decimals;
   return {
     id: full.id,
     status: full.status,
@@ -55,6 +74,10 @@ export function invoiceToPublicJson(inv: InvoiceRow, config: Config) {
     tx_url: full.tx_url,
     success_url: full.status === "paid" ? full.success_url : null,
     cancel_url: full.cancel_url,
+    deposit_mode: inv.deposit_mode,
+    amount_received: full.amount_received,
+    amount_detected: formatAmount(inv.deposit_mode === "forwarder" ? inv.amount_detected : 0, d),
+    amount_remaining: formatAmount(inv.deposit_mode === "forwarder" ? Math.max(0, inv.amount_due - inv.amount_detected) : inv.amount_due, d),
     server_time: new Date().toISOString(),
   };
 }

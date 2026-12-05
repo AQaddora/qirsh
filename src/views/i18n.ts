@@ -10,6 +10,10 @@ const en = {
   secureCheckout: "Secure checkout",
   testnet: "Testnet · {network} · no real funds",
   sendExactly: "Send exactly",
+  sendAmount: "Send",
+  hintForwarder: "This address is only for this payment. Send {amount} {symbol} on TRON (TRC-20). Do not send any other coin or token to it.",
+  partialReceived: "Received {received} of {amount} {symbol}. Send the remaining {remaining}.",
+  footerForwarder: "Non-custodial · this address can only pay out to the merchant's wallet · Powered by",
   copyAmount: "Copy amount",
   copyAddress: "Copy address",
   hint: "The highlighted digits identify your payment. Sending a different amount can delay confirmation.",
@@ -48,6 +52,10 @@ const ar: Messages = {
   secureCheckout: "دفع آمن",
   testnet: "شبكة تجريبية · {network} · بدون أموال حقيقية",
   sendExactly: "أرسل المبلغ بالضبط",
+  sendAmount: "أرسل",
+  hintForwarder: "هذا العنوان مخصص لهذه الدفعة فقط. أرسل {amount} {symbol} على شبكة TRON ‏(TRC-20). لا ترسل أي عملة أو رمز آخر إليه.",
+  partialReceived: "تم استلام {received} من {amount} {symbol}. أرسل المبلغ المتبقي {remaining}.",
+  footerForwarder: "غير احتجازي · هذا العنوان لا يدفع إلا إلى محفظة التاجر · بواسطة",
   copyAmount: "نسخ المبلغ",
   copyAddress: "نسخ العنوان",
   hint: "الأرقام المميزة تحدد دفعتك. إرسال مبلغ مختلف قد يؤخر التأكيد.",
@@ -80,7 +88,7 @@ const ar: Messages = {
 };
 
 const DICTS: Record<Locale, Messages> = { en, ar };
-export const CLIENT_KEYS = ["copied", "timeLeft", "expired", "txSent", "unlockTronLink", "cancelled"] as const;
+export const CLIENT_KEYS = ["copied", "timeLeft", "expired", "txSent", "unlockTronLink", "cancelled", "partialReceived"] as const;
 
 export function isLocale(v: unknown): v is Locale {
   return typeof v === "string" && (SUPPORTED_LOCALES as readonly string[]).includes(v);

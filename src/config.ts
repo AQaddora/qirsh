@@ -1,21 +1,27 @@
 import { z } from "zod";
-import { isValidTronAddress } from "./tron/address.js";
+import { parseAmount } from "./money.js";
+import { addressFromPrivateKey, isValidTronAddress } from "./tron/address.js";
+import { loadPrivateKey } from "./tron/signer.js";
 
 export const NETWORKS = {
   mainnet: {
     apiUrl: "https://api.trongrid.io",
     explorerTx: "https://tronscan.org/#/transaction/",
     usdtContract: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+    /** Canonical forwarder factory, once one is published (after the contract review). */
+    forwarderFactory: undefined as string | undefined,
   },
   nile: {
     apiUrl: "https://nile.trongrid.io",
     explorerTx: "https://nile.tronscan.org/#/transaction/",
     usdtContract: "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf",
+    forwarderFactory: undefined as string | undefined,
   },
   shasta: {
     apiUrl: "https://api.shasta.trongrid.io",
     explorerTx: "https://shasta.tronscan.org/#/transaction/",
     usdtContract: "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs",
+    forwarderFactory: undefined as string | undefined,
   },
 } as const;
 
@@ -32,6 +38,8 @@ const optionalStr = z
   .string()
   .optional()
   .transform((v) => (v ? v : undefined));
+const optionalAddress = tronAddress.optional().or(z.literal("").transform(() => undefined));
+const decimal = (name: string) => z.string().trim().regex(/^(0|[1-9]\d*)(\.\d+)?$/, `${name} must be a decimal like "10" or "0.5"`);
 
 const EnvSchema = z
   .object({
@@ -75,6 +83,19 @@ const EnvSchema = z
     /** Allow webhook URLs on localhost/private networks (local development only). */
     ALLOW_PRIVATE_WEBHOOKS: bool,
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+    // --- Forwarder mode (optional): a deposit address per invoice, swept to the project wallet by a fee payer.
+    FEE_PAYER_PRIVATE_KEY: optionalStr,
+    FEE_PAYER_PRIVATE_KEY_FILE: optionalStr,
+    FORWARDER_FACTORY_MAINNET: optionalAddress,
+    FORWARDER_FACTORY_NILE: optionalAddress,
+    FORWARDER_FACTORY_SHASTA: optionalAddress,
+    SWEEP_FEE_LIMIT_TRX: decimal("SWEEP_FEE_LIMIT_TRX").default("50"),
+    SWEEP_MIN_AMOUNT: decimal("SWEEP_MIN_AMOUNT").default("1"),
+    SWEEP_STRAY_MIN_AMOUNT: decimal("SWEEP_STRAY_MIN_AMOUNT").default("10"),
+    SWEEP_PROJECT_DAILY_BUDGET_TRX: decimal("SWEEP_PROJECT_DAILY_BUDGET_TRX").default("1000"),
+    FORWARDER_MAX_OPEN_INVOICES: z.coerce.number().int().min(1).max(1_000_000).default(2000),
+    FEE_WALLET_MIN_TRX: decimal("FEE_WALLET_MIN_TRX").default("100"),
+    DEPOSIT_MODE: z.enum(["amount", "forwarder"]).default("amount"),
   })
   .superRefine((env, ctx) => {
     if (env.WEBHOOK_URL && (!env.WEBHOOK_SECRET || env.WEBHOOK_SECRET.length < 24)) {
@@ -89,13 +110,70 @@ const EnvSchema = z
     if (Boolean(env.ADMIN_EMAIL) !== Boolean(env.ADMIN_PASSWORD)) {
       ctx.addIssue({ code: "custom", path: ["ADMIN_PASSWORD"], message: "set ADMIN_EMAIL and ADMIN_PASSWORD together" });
     }
+    if (env.FEE_PAYER_PRIVATE_KEY && env.FEE_PAYER_PRIVATE_KEY_FILE) {
+      ctx.addIssue({ code: "custom", path: ["FEE_PAYER_PRIVATE_KEY_FILE"], message: "set FEE_PAYER_PRIVATE_KEY or FEE_PAYER_PRIVATE_KEY_FILE, not both" });
+    }
+    const feeLimit = safeParse(env.SWEEP_FEE_LIMIT_TRX, 6);
+    if (feeLimit === undefined || feeLimit < 1_000_000 || feeLimit > 1_000_000_000) {
+      ctx.addIssue({ code: "custom", path: ["SWEEP_FEE_LIMIT_TRX"], message: "must be between 1 and 1000 TRX" });
+    }
+    for (const key of ["SWEEP_PROJECT_DAILY_BUDGET_TRX", "FEE_WALLET_MIN_TRX"] as const) {
+      if (safeParse(env[key], 6) === undefined) ctx.addIssue({ code: "custom", path: [key], message: "must be a TRX amount with at most 6 decimals" });
+    }
+    if (compareDecimals(env.SWEEP_STRAY_MIN_AMOUNT, env.SWEEP_MIN_AMOUNT) < 0) {
+      ctx.addIssue({ code: "custom", path: ["SWEEP_STRAY_MIN_AMOUNT"], message: "must be at least SWEEP_MIN_AMOUNT" });
+    }
+    if (env.DEPOSIT_MODE === "forwarder") {
+      if (!env.FEE_PAYER_PRIVATE_KEY && !env.FEE_PAYER_PRIVATE_KEY_FILE) {
+        ctx.addIssue({ code: "custom", path: ["DEPOSIT_MODE"], message: "forwarder mode needs FEE_PAYER_PRIVATE_KEY (or _FILE)" });
+      }
+      const factoryKey = `FORWARDER_FACTORY_${env.NETWORK.toUpperCase()}` as "FORWARDER_FACTORY_NILE";
+      if (!env[factoryKey] && !NETWORKS[env.NETWORK].forwarderFactory) {
+        ctx.addIssue({ code: "custom", path: ["DEPOSIT_MODE"], message: `forwarder mode needs ${factoryKey}` });
+      }
+    }
   });
+
+function safeParse(value: string, decimals: number): number | undefined {
+  try {
+    return parseAmount(value, decimals);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Compares two non-negative decimal strings exactly (no floats). */
+function compareDecimals(a: string, b: string): number {
+  const [aw = "0", af = ""] = a.split(".");
+  const [bw = "0", bf = ""] = b.split(".");
+  const len = Math.max(af.length, bf.length);
+  const x = BigInt(aw + af.padEnd(len, "0"));
+  const y = BigInt(bw + bf.padEnd(len, "0"));
+  return x < y ? -1 : x > y ? 1 : 0;
+}
 
 export interface NetworkInfo {
   name: Network;
   apiUrl: string;
   explorerTxUrl: string;
   token: { contract: string; symbol: string; decimals: number };
+  /** Forwarder factory for new forwarder-mode invoices on this network (env overrides the built-in one). */
+  forwarderFactory?: string;
+}
+
+export interface ForwarderConfig {
+  /** Present when a key is configured. The key is behind a function so JSON.stringify(config) cannot leak it. */
+  feePayer?: { address: string; privateKey(): Uint8Array };
+  /** Hard cap per sweep transaction, sun. */
+  sweepFeeLimitSun: number;
+  /** Token units (decimal string): smallest balance swept without an admin's force; also the minimum invoice. */
+  sweepMinAmount: string;
+  /** Token units: balances that did not pay an invoice are swept automatically only from this amount. */
+  sweepStrayMinAmount: string;
+  /** Rolling 24 h fee cap per project, sun. 0 = no cap. */
+  projectDailyBudgetSun: number;
+  maxOpenInvoices: number;
+  feeWalletMinSun: number;
 }
 
 /** The env-configured single project, kept for backwards compatibility and one-store setups. */
@@ -106,6 +184,7 @@ export interface LegacyProjectConfig {
   webhookUrl?: string;
   webhookSecret?: string;
   allowSimulation: boolean;
+  depositMode: "amount" | "forwarder";
 }
 
 export interface Config {
@@ -127,15 +206,31 @@ export interface Config {
   trustProxy: boolean;
   allowPrivateWebhooks: boolean;
   logLevel: string;
+  forwarder: ForwarderConfig;
 }
 
-export function loadConfig(source: Record<string, string | undefined> = process.env): Config {
+export function loadConfig(
+  source: Record<string, string | undefined> = process.env,
+  opts: { readFile?: (path: string) => string } = {},
+): Config {
   const parsed = EnvSchema.safeParse(source);
   if (!parsed.success) {
     const lines = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
     throw new Error(`Invalid configuration:\n${lines.join("\n")}`);
   }
   const env = parsed.data;
+  let feeKey: Uint8Array | undefined;
+  try {
+    feeKey = loadPrivateKey({ key: env.FEE_PAYER_PRIVATE_KEY, file: env.FEE_PAYER_PRIVATE_KEY_FILE }, opts.readFile);
+  } catch (err) {
+    // loadPrivateKey never puts the key into its messages.
+    throw new Error(`Invalid configuration:\n  - FEE_PAYER_PRIVATE_KEY: ${(err as Error).message}`);
+  }
+  const factoryEnv: Record<Network, string | undefined> = {
+    mainnet: env.FORWARDER_FACTORY_MAINNET,
+    nile: env.FORWARDER_FACTORY_NILE,
+    shasta: env.FORWARDER_FACTORY_SHASTA,
+  };
   const networks = Object.fromEntries(
     (Object.keys(NETWORKS) as Network[]).map((name) => {
       const net = NETWORKS[name];
@@ -151,10 +246,16 @@ export function loadConfig(source: Record<string, string | undefined> = process.
             symbol: isDefault ? env.TOKEN_SYMBOL : "USDT",
             decimals: isDefault ? env.TOKEN_DECIMALS : 6,
           },
+          forwarderFactory: factoryEnv[name] ?? net.forwarderFactory,
         } satisfies NetworkInfo,
       ];
     }),
   ) as Record<Network, NetworkInfo>;
+  for (const key of ["SWEEP_MIN_AMOUNT", "SWEEP_STRAY_MIN_AMOUNT"] as const) {
+    if (safeParse(env[key], networks[env.NETWORK].token.decimals) === undefined) {
+      throw new Error(`Invalid configuration:\n  - ${key}: has more decimals than the token`);
+    }
+  }
 
   return {
     network: env.NETWORK,
@@ -168,6 +269,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
           webhookUrl: env.WEBHOOK_URL,
           webhookSecret: env.WEBHOOK_SECRET,
           allowSimulation: env.ALLOW_SIMULATION,
+          depositMode: env.DEPOSIT_MODE,
         }
       : undefined,
     admin: env.ADMIN_EMAIL && env.ADMIN_PASSWORD ? { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD } : undefined,
@@ -183,5 +285,46 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     trustProxy: env.TRUST_PROXY,
     allowPrivateWebhooks: env.ALLOW_PRIVATE_WEBHOOKS,
     logLevel: env.LOG_LEVEL,
+    forwarder: {
+      feePayer: feeKey ? feePayerOf(feeKey) : undefined,
+      sweepFeeLimitSun: parseAmount(env.SWEEP_FEE_LIMIT_TRX, 6),
+      sweepMinAmount: env.SWEEP_MIN_AMOUNT,
+      sweepStrayMinAmount: env.SWEEP_STRAY_MIN_AMOUNT,
+      projectDailyBudgetSun: parseAmount(env.SWEEP_PROJECT_DAILY_BUDGET_TRX, 6),
+      maxOpenInvoices: env.FORWARDER_MAX_OPEN_INVOICES,
+      feeWalletMinSun: parseAmount(env.FEE_WALLET_MIN_TRX, 6),
+    },
   };
+}
+
+function feePayerOf(key: Uint8Array): NonNullable<ForwarderConfig["feePayer"]> {
+  const copy = Uint8Array.from(key);
+  const address = addressFromPrivateKey(copy);
+  const holder = { address, privateKey: () => Uint8Array.from(copy) };
+  // Belt and braces: nothing that serializes the config can reach the key.
+  Object.defineProperty(holder, "privateKey", { enumerable: false });
+  Object.defineProperty(holder, "toJSON", { enumerable: false, value: () => ({ address }) });
+  return holder;
+}
+
+/** Minimum sweep / stray amounts in token base units for a network. */
+export function sweepMinimums(config: Config, network: Network): { min: number; stray: number } {
+  const d = config.networks[network].token.decimals;
+  return { min: parseAmount(config.forwarder.sweepMinAmount, d), stray: parseAmount(config.forwarder.sweepStrayMinAmount, d) };
+}
+
+/**
+ * TRON transactions carry no chain id: only the reference block ties one to a network. A testnet node that answers
+ * a build request with a mainnet reference block gets a signature that is valid on mainnet. So one fee payer key
+ * must not sign for mainnet and a testnet. Returns a warning when this server is set up to do that.
+ */
+export function sharedFeeKeyWarning(config: Config): string | undefined {
+  if (!config.forwarder.feePayer || !config.networks.mainnet.forwarderFactory) return undefined;
+  const testnets = (Object.keys(config.networks) as Network[]).filter((n) => n !== "mainnet" && config.networks[n].forwarderFactory);
+  if (!testnets.length) return undefined;
+  return (
+    `The fee payer key signs for mainnet and ${testnets.join(", ")}. A malicious testnet node could get it to sign ` +
+    `transactions that are valid on mainnet and burn the fee wallet's mainnet TRX. Run testnets on a separate ` +
+    `instance with its own fee key, or remove ${testnets.map((n) => `FORWARDER_FACTORY_${n.toUpperCase()}`).join(" and ")}.`
+  );
 }

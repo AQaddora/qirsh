@@ -8,6 +8,7 @@ import { InvoiceError, type InvoiceService } from "../invoices.js";
 import { AmountError, formatAmount } from "../money.js";
 import { invoiceToJson } from "../serialize.js";
 import { SUPPORTED_LOCALES } from "../views/i18n.js";
+import type { Sweeper } from "../sweeper.js";
 import type { PaymentWatcher } from "../watcher.js";
 import type { WebhookDispatcher } from "../webhooks.js";
 
@@ -34,6 +35,7 @@ export const httpUrlSchema = httpUrl;
 
 const ListQuery = z.object({
   status: z.enum(["pending", "confirming", "paid", "expired"]).optional(),
+  sweep_status: z.enum(["queued", "broadcast", "swept", "failed", "skipped"]).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   before: z.iso.datetime().optional(),
 });
@@ -44,6 +46,7 @@ export interface ProjectApiDeps {
   invoices: InvoiceService;
   webhooks: WebhookDispatcher;
   watcher: PaymentWatcher;
+  sweeper: Sweeper;
 }
 
 /** Maps errors thrown by handlers (validation, domain errors) to the API's JSON error shape. */
@@ -74,7 +77,7 @@ const notFound = { error: { code: "not_found", message: "Invoice not found." } }
  * Everything a project can do with its payments. Registered twice: under /api/v1 (API key auth) and
  * under /dashboard/api/projects/:pid (session auth). Both set `req.project` before these handlers run.
  */
-export async function projectRoutes(app: FastifyInstance, { config, db, invoices, webhooks, watcher }: ProjectApiDeps) {
+export async function projectRoutes(app: FastifyInstance, { config, db, invoices, webhooks, watcher, sweeper }: ProjectApiDeps) {
   const projectOf = (req: FastifyRequest): ProjectRow => req.project!;
   const netOf = (p: ProjectRow) => config.networks[p.network];
 
@@ -95,7 +98,12 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
 
   app.get("/invoices", async (req) => {
     const q = ListQuery.parse(req.query);
-    const rows = invoices.list(projectOf(req).id, { status: q.status, limit: q.limit, before: q.before ? Date.parse(q.before) : undefined });
+    const rows = invoices.list(projectOf(req).id, {
+      status: q.status,
+      sweepStatus: q.sweep_status,
+      limit: q.limit,
+      before: q.before ? Date.parse(q.before) : undefined,
+    });
     return { object: "list", data: rows.map((r) => invoiceToJson(r, config)) };
   });
 
@@ -120,6 +128,56 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
     return invoiceToJson(paid, config);
   });
 
+  /** Forwarder mode: settle an invoice manually with what its deposit address received. */
+  app.post<{ Params: { id: string } }>("/invoices/:id/accept", async (req, reply) => {
+    const { force } = z.object({ force: z.boolean().optional() }).parse(req.body ?? {});
+    const project = projectOf(req);
+    const inv = invoices.find(project.id, req.params.id);
+    if (!inv) return reply.code(404).send(notFound);
+    const result = invoices.acceptDeposit(project.id, inv.id, force);
+    if (!result.ok) {
+      return reply.code(result.code === "not_found" ? 404 : 409).send({ error: { code: result.code, message: result.message } });
+    }
+    return invoiceToJson(result.invoice, config);
+  });
+
+  /** "Sweep now" for the invoice token. `force` (below SWEEP_MIN_AMOUNT) is for dashboard admins only. */
+  app.post<{ Params: { id: string } }>("/invoices/:id/sweep", async (req, reply) => {
+    const { force } = z.object({ force: z.boolean().optional() }).parse(req.body ?? {});
+    const project = projectOf(req);
+    const inv = invoices.find(project.id, req.params.id);
+    if (!inv) return reply.code(404).send(notFound);
+    if (force && req.user?.role !== "admin") {
+      // The fee wallet belongs to the operator: a project key or member must not spend it to move dust.
+      return reply.code(403).send({ error: { code: "forbidden", message: "Only an admin can force a sweep below the minimum." } });
+    }
+    return invoiceToJson(sweeper.sweepNow(project.id, inv.id, { force }), config);
+  });
+
+  app.get<{ Params: { id: string } }>("/invoices/:id/sweeps", async (req, reply) => {
+    const inv = invoices.find(projectOf(req).id, req.params.id);
+    if (!inv) return reply.code(404).send(notFound);
+    const net = netOf(projectOf(req));
+    return {
+      object: "list",
+      data: sweeper.sweepTxs(inv.id).map((t) => ({
+        tx_id: t.tx_id,
+        tx_url: `${net.explorerTxUrl}${t.tx_id}`,
+        asset: t.asset,
+        reason: t.reason,
+        status: t.status,
+        amount_expected: t.amount_expected,
+        amount_moved: t.amount_moved,
+        fee_limit_trx: formatAmount(t.fee_limit_sun, 6),
+        fee_trx: t.fee_sun == null ? null : formatAmount(t.fee_sun, 6),
+        energy_used: t.energy_used,
+        error: t.error,
+        created_at: new Date(t.created_at).toISOString(),
+        resolved_at: t.resolved_at == null ? null : new Date(t.resolved_at).toISOString(),
+      })),
+    };
+  });
+
   app.get("/stats", async (req) => {
     const project = projectOf(req);
     return { ...invoices.stats(project), currency: netOf(project).token.symbol };
@@ -136,7 +194,7 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
            ${unmatched === "true" ? "AND invoice_id IS NULL AND confirmed = 1" : ""}
          ORDER BY block_timestamp DESC LIMIT 100`,
       )
-      .all(project.network, project.merchant_address, project.id) as Array<{ id: string; tx_id: string; from_address: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }>;
+      .all(project.network, project.merchant_address, project.id) as Array<{ id: string; tx_id: string; from_address: string; to_address: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }>;
     const net = netOf(project);
     return {
       object: "list",
@@ -145,6 +203,7 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
         tx_id: t.tx_id,
         tx_url: `${net.explorerTxUrl}${t.tx_id}`,
         from_address: t.from_address,
+        to_address: t.to_address,
         amount: formatAmount(t.amount, net.token.decimals),
         confirmed: Boolean(t.confirmed),
         invoice_id: t.invoice_id,
@@ -170,12 +229,18 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
   app.get("/exports/invoices.csv", async (req, reply) => {
     const q = z.object({ status: ListQuery.shape.status }).parse(req.query);
     const rows = invoices.list(projectOf(req).id, { status: q.status, limit: 50_000, maxLimit: 50_000 });
-    const header = ["id", "order_id", "status", "amount", "amount_due", "amount_paid", "currency", "tx_id", "from_address", "description", "created_at", "paid_at"];
+    const header = [
+      "id", "order_id", "status", "amount", "amount_due", "amount_paid", "currency", "tx_id", "from_address", "description", "created_at", "paid_at",
+      "deposit_mode", "pay_address", "amount_received", "sweep_status", "sweep_tx_id",
+    ];
     const lines = [header.join(",")];
     for (const r of rows) {
       const j = invoiceToJson(r, config);
       lines.push(
-        [j.id, j.order_id, j.status, j.amount, j.amount_due, j.amount_paid, j.currency, j.tx_id, j.from_address, j.description, j.created_at, j.paid_at]
+        [
+          j.id, j.order_id, j.status, j.amount, j.amount_due, j.amount_paid, j.currency, j.tx_id, j.from_address, j.description, j.created_at, j.paid_at,
+          j.deposit_mode, j.pay_address, j.amount_received, j.sweep?.status ?? "", j.sweep?.tx_id ?? "",
+        ]
           .map(csvCell)
           .join(","),
       );
@@ -230,5 +295,7 @@ export function projectToJson(p: ProjectRow, config: Config) {
     simulation_enabled: Boolean(p.allow_simulation) && p.network !== "mainnet",
     env_managed: Boolean(p.env_managed),
     created_at: new Date(p.created_at).toISOString(),
+    deposit_mode: p.deposit_mode,
+    forwarder_factory: p.forwarder_factory,
   };
 }

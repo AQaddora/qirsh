@@ -19,6 +19,10 @@ export interface ProjectRow {
   env_managed: number;
   created_at: number;
   updated_at: number;
+  /** Mode for new invoices. Each invoice keeps its own copy. */
+  deposit_mode: "amount" | "forwarder";
+  /** Factory used for new forwarder invoices. Set when the mode is enabled. */
+  forwarder_factory: string | null;
 }
 
 export interface ApiKeyRow {
@@ -41,6 +45,8 @@ export interface ProjectInput {
   invoiceTtlMinutes?: number | null;
   allowSimulation?: boolean;
   status?: "active" | "disabled";
+  depositMode?: "amount" | "forwarder";
+  forwarderFactory?: string | null;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -96,15 +102,17 @@ export class ProjectService {
       env_managed: opts.envManaged ? 1 : 0,
       created_at: now,
       updated_at: now,
+      deposit_mode: input.depositMode ?? "amount",
+      forwarder_factory: input.forwarderFactory ?? null,
     };
     this.validate(row);
     this.guardUnique(() =>
       this.db
         .prepare(
           `INSERT INTO projects (id, name, network, merchant_address, webhook_url, webhook_secret, brand_color, invoice_ttl_minutes,
-             allow_simulation, status, env_managed, created_at, updated_at)
+             allow_simulation, status, env_managed, created_at, updated_at, deposit_mode, forwarder_factory)
            VALUES (@id, @name, @network, @merchant_address, @webhook_url, @webhook_secret, @brand_color, @invoice_ttl_minutes,
-             @allow_simulation, @status, @env_managed, @created_at, @updated_at)`,
+             @allow_simulation, @status, @env_managed, @created_at, @updated_at, @deposit_mode, @forwarder_factory)`,
         )
         .run(row),
     );
@@ -125,14 +133,28 @@ export class ProjectService {
       allow_simulation: input.allowSimulation === undefined ? current.allow_simulation : input.allowSimulation ? 1 : 0,
       status: input.status ?? current.status,
       updated_at: this.now(),
+      deposit_mode: input.depositMode ?? current.deposit_mode,
+      forwarder_factory: input.forwarderFactory === undefined ? current.forwarder_factory : input.forwarderFactory,
     };
+    if (next.deposit_mode === "forwarder" && next.network !== current.network && input.forwarderFactory === undefined) {
+      // A factory belongs to one network: moving a forwarder project needs that network's factory.
+      const factory = this.config.networks[next.network]?.forwarderFactory;
+      if (!factory) {
+        throw new InvoiceError(
+          `This project uses forwarder mode and ${next.network} has no forwarder factory configured. Switch the project to unique amounts first.`,
+          409,
+          "forwarder_requirements",
+        );
+      }
+      next.forwarder_factory = factory;
+    }
     this.validate(next);
     this.guardUnique(() =>
       this.db
         .prepare(
           `UPDATE projects SET name=@name, network=@network, merchant_address=@merchant_address, webhook_url=@webhook_url,
              brand_color=@brand_color, invoice_ttl_minutes=@invoice_ttl_minutes, allow_simulation=@allow_simulation,
-             status=@status, updated_at=@updated_at WHERE id=@id`,
+             status=@status, updated_at=@updated_at, deposit_mode=@deposit_mode, forwarder_factory=@forwarder_factory WHERE id=@id`,
         )
         .run(next),
     );
@@ -155,6 +177,10 @@ export class ProjectService {
       throw new InvoiceError("invoice_ttl_minutes must be between 5 and 1440.");
     }
     if (p.webhook_url && !/^https?:\/\//i.test(p.webhook_url)) throw new InvoiceError("webhook_url must be an http(s) URL.");
+    if (p.deposit_mode !== "amount" && p.deposit_mode !== "forwarder") throw new InvoiceError("deposit_mode must be amount or forwarder.");
+    if (p.deposit_mode === "forwarder" && !(p.forwarder_factory && isValidTronAddress(p.forwarder_factory))) {
+      throw new InvoiceError("Forwarder mode needs a forwarder factory for the project's network.", 409, "forwarder_requirements");
+    }
   }
 
   private guardUnique(fn: () => unknown) {
@@ -270,6 +296,8 @@ export class ProjectService {
         webhookUrl: legacy.webhookUrl ?? null,
         allowSimulation: legacy.allowSimulation,
         status: "active",
+        depositMode: legacy.depositMode,
+        forwarderFactory: legacy.depositMode === "forwarder" ? (this.config.networks[legacy.network].forwarderFactory ?? null) : undefined,
       };
       if (!project) {
         project = this.create({ ...fields, name: this.config.brand.name, merchantAddress: legacy.merchantAddress }, { envManaged: true });

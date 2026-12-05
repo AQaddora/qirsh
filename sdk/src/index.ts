@@ -34,6 +34,22 @@ export interface Invoice {
   created_at: string;
   expires_at: string;
   paid_at: string | null;
+  /** "amount": matched by unique digits on the project wallet. "forwarder": a deposit address per invoice, round amount. */
+  deposit_mode: "amount" | "forwarder";
+  /** Confirmed total sent to pay_address. Can be below amount_due (partial) or above it (overpaid). */
+  amount_received: string;
+  /** Forwarder mode: moving the funds from the deposit address to the project wallet. Accounting only; fulfil on invoice.paid. */
+  sweep: {
+    status: "queued" | "broadcast" | "swept" | "failed" | "skipped";
+    tx_id: string | null;
+    tx_url: string | null;
+    amount_swept: string;
+    swept_at: string | null;
+    attempts: number;
+    error: string | null;
+  } | null;
+  /** Forwarder mode: with these and your own wallet you can recompute pay_address. */
+  forwarder: { factory: string | null; destination: string | null; salt: string | null } | null;
 }
 
 export interface CreateInvoiceParams {
@@ -50,7 +66,7 @@ export interface CreateInvoiceParams {
   locale?: Locale;
 }
 
-export type WebhookEventType = "invoice.confirming" | "invoice.paid" | "invoice.expired";
+export type WebhookEventType = "invoice.confirming" | "invoice.paid" | "invoice.expired" | "invoice.swept";
 
 export interface WebhookEvent {
   id: string;

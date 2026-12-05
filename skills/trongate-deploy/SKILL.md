@@ -1,11 +1,11 @@
 ---
 name: trongate-deploy
-description: Self-host the TronGate USDT (TRC-20) payment gateway — generate secrets, configure the merchant wallet and network, run it with Docker or Node behind HTTPS, and go from Nile testnet to mainnet safely. Use when the user wants to install, deploy, configure, upgrade, back up, or move TronGate to production.
+description: Self-host the TronGate USDT (TRC-20) payment gateway — generate secrets, configure the merchant wallet and network, run it with Docker or Node behind HTTPS, optionally enable forwarder mode (fee wallet + factory contract), and go from Nile testnet to mainnet safely. Use when the user wants to install, deploy, configure, upgrade, back up, enable forwarder mode / deposit addresses per invoice, or move TronGate to production.
 ---
 
 # Deploy TronGate
 
-TronGate is one Node.js process + one SQLite file. It holds **no private keys**: it only watches merchant addresses through TronGrid.
+TronGate is one Node.js process + one SQLite file. It never holds a merchant wallet's keys. In the default *unique amount* mode it holds no keys at all and only watches merchant addresses through TronGrid. The optional *forwarder* mode (section 7) adds one fee-payer key that pays TRX for sweeps and cannot send customer funds anywhere but the project's own wallet.
 
 Two ways to run it:
 - **Multi-project (recommended for a gateway serving several stores):** set `ADMIN_EMAIL`/`ADMIN_PASSWORD`, then create one project per store in the dashboard. Each project has its own wallet, network, API keys, webhook and users.
@@ -13,7 +13,7 @@ Two ways to run it:
 
 ## 1. Gather
 
-- **Wallet per store** (`merchant_address` of each project, or `MERCHANT_ADDRESS`): the user's own TRON address (starts with `T`, 34 chars). It must be a wallet they control (TronLink, Ledger, Trust…), **not an exchange deposit address** (exchanges credit deposits unreliably and may not support the exact-amount matching).
+- **Wallet per store** (`merchant_address` of each project, or `MERCHANT_ADDRESS`): the user's own TRON address (starts with `T`, 34 chars). It must be a wallet they control (TronLink, Ledger, Trust…), **not an exchange deposit address** (exchanges credit deposits unreliably, may not support the exact-amount matching, and some do not credit the contract transfers that forwarder mode sweeps with). Never ask for or store its private key.
 - **Domain** for the gateway, e.g. `pay.example.com` (customers will see it).
 - **Network**: always start with `nile` (testnet), switch to `mainnet` after the test checklist passes.
 - **TRONGRID_API_KEY**: free at https://www.trongrid.io. Strongly recommended on mainnet.
@@ -84,3 +84,81 @@ Do not expose port 8080 publicly without TLS: the API key travels in the `Author
 - **Monitoring**: alert on `/health` returning non-200. It returns `503` with `watcher.last_error` when chain polling has failed for over 5 poll intervals (often a TronGrid rate limit, so add `TRONGRID_API_KEY`). Also watch dashboard → Transfers → `unmatched` entries (the customer sent the wrong amount; *Assign…* the transfer to its invoice or refund it) and Webhooks → `failed`.
 - **Accounting**: dashboard → *Export CSV*, or `GET /api/v1/exports/invoices.csv`.
 - **Scaling**: run **one** instance per database (the watcher and SQLite are single-writer). One instance handles thousands of invoices per hour.
+
+## 7. Forwarder mode (optional)
+
+Forwarder mode gives every invoice its own deposit address and a round amount (`49.90` instead of `49.907423`). After the payment is final, the gateway's fee wallet calls a factory contract that deploys a tiny forwarder at that address and sends the USDT to the project wallet. The project wallet is hashed into the deposit address, so the funds can only ever go there. Explain the trade-off to the user before enabling it:
+
+- It costs TRX: about 11 to 13 TRX per sweep at today's energy price (an estimate, not yet measured on Nile), less with staked energy. Unique-amount mode costs nothing.
+- The server now holds a key (the fee wallet's). It can spend that wallet's TRX and nothing else of value.
+- No factory address is built in yet, so the operator deploys one per network (about 100 TRX on mainnet) or verifies one they trust.
+- Always do the whole thing on **Nile first**.
+
+Commands below are `npm run admin -- <command>` for a Node install (after `npm run build`), or `docker compose exec trongate node dist/cli.js <command>` in Docker.
+
+### 7.1 Create and fund the fee wallet
+
+```bash
+npm run admin -- fee-wallet new
+```
+
+It prints a new address and its private key **once**; nothing is stored. Have the user put the key in a file only the gateway can read, and point `FEE_PAYER_PRIVATE_KEY_FILE` at it (preferred), or set `FEE_PAYER_PRIVATE_KEY` (never both). Do not paste the key into chat logs, commits or tickets. In Docker, mount the file read-only, for example with a `docker-compose.override.yml`:
+
+```yaml
+services:
+  trongate:
+    environment:
+      FEE_PAYER_PRIVATE_KEY_FILE: /run/secrets/trongate_fee_payer
+    secrets: [trongate_fee_payer]
+secrets:
+  trongate_fee_payer:
+    file: ./secrets/fee_payer.key     # chmod 600, outside git
+```
+
+The container runs as the `node` user (uid 1000): `chown 1000 secrets/fee_payer.key && chmod 600 secrets/fee_payer.key`, and keep `secrets/` out of git.
+
+Rules for this wallet: a **new, dedicated key**, never a merchant wallet's key (the gateway refuses a project whose wallet is the fee payer); a **small TRX float** only, for example 100 to 300 TRX on mainnet, topped up as needed; nothing else in it (no USDT, no other tokens); and **one key per network**: the key used on Nile must never be the funded mainnet key. TRON transactions have no chain id, so a malicious testnet node could get the testnet key to sign transactions that are valid on mainnet and burn its TRX. The server logs a warning when one key is set up with factories for mainnet and a testnet.
+
+Fund it: on Nile, faucet TRX from https://nileex.io/join/getJoinPage; on mainnet, send TRX from the user's own wallet. Check it:
+
+```bash
+npm run admin -- fee-wallet        # address, and per network: TRX balance, energy, level ok/low/empty
+```
+
+Optional: stake TRX for energy, or rent/delegate energy to the fee wallet. Sweeps then use that energy first and burn little or no TRX.
+
+### 7.2 Deploy or verify the factory
+
+```bash
+npm run admin -- deploy-factory --network nile      # optional: --fee-limit-trx 500 (default), --force
+```
+
+It deploys `TronGateForwarderFactory` from the committed artifact, checks the transaction before signing, waits until it is final, verifies the on-chain code, and prints a line such as `FORWARDER_FACTORY_NILE=T…`. Add that line to `.env` and restart. The factory is ownerless: whoever deploys it gains no control over it.
+
+If the user already has a factory address (theirs or a shared one), verify it instead:
+
+```bash
+npm run admin -- verify-factory --network nile T…
+```
+
+Verification compares the on-chain code with `contracts/artifacts/forwarders.json`, checks every code reference of every immutable, checks that the CREATE2 prefix is `0x41`, compares on-chain and local address derivation, and dry-runs `deploy()` and `flushTRX()` on a probe address (nothing is sent). The server only derives addresses from a verified factory, and it re-runs the check at startup. For mainnet, also look at the factory once on Tronscan. See `contracts/README.md` for a manual bytecode comparison.
+
+### 7.3 Enable it per project
+
+- Dashboard project: **Settings → How customers pay → Address per invoice**. Only admins can change it. The card lists checks (fee payer set, factory configured and verified, fee wallet funded, project wallet usable, token readable) and *Save* is enabled only when all pass. A failing save answers `409 forwarder_requirements` with the failing checks.
+- Single-store project from `.env`: `DEPOSIT_MODE=forwarder` (boot fails without a fee key and a factory for `NETWORK`).
+
+Tuning (defaults are safe for a small store): `SWEEP_MIN_AMOUNT` (1; smallest forwarder invoice and smallest automatic sweep), `SWEEP_STRAY_MIN_AMOUNT` (10; partial/late/extra balances below this are held until *Sweep now*), `SWEEP_FEE_LIMIT_TRX` (50 per transaction), `SWEEP_PROJECT_DAILY_BUDGET_TRX` (1000 per project per 24 h), `FORWARDER_MAX_OPEN_INVOICES` (2000), `FEE_WALLET_MIN_TRX` (100, warning threshold). Keep `SWEEP_MIN_AMOUNT` from being far below the cost of a sweep.
+
+Then run the forwarder section of the `trongate-test-payments` skill on Nile. For mainnet: create a **new fee key** for mainnet (not the Nile one), deploy or verify a mainnet factory, create a **separate mainnet project**, start with small invoices, and watch the fee wallet for the first days.
+
+### 7.4 Operate it
+
+- **Fee wallet**: dashboard → Admin → *Fee wallet* tab (balance, energy, level, factory, sweep counts, average fee), or `npm run admin -- fee-wallet`. Alert when the level is `low` (below `FEE_WALLET_MIN_TRX`) or `empty`. With an empty wallet, payments are still detected and settled; sweeps just wait.
+- **`/health`** has a `sweeper` object (`enabled`, `ok`, `queued`, `in_flight`, `failed`, `held`). Its HTTP status still depends only on the watcher.
+- **Failed or held sweeps**: invoices show a *Sweep* column (`queued`, `sweeping`, `swept`, `failed`, `held`). Use *Sweep now*, or from the server `npm run admin -- sweep <invoice> [--force]` (the CLI ignores the daily budget). *Recover…* (admin) or `sweep <invoice> --trx` / `--token T…` moves TRX or another TRC-20 token sent by mistake. TRC-10 tokens cannot be recovered.
+- **Daily budget reached**: the invoices page shows a banner; sweeps resume when the 24 h window allows. Raise `SWEEP_PROJECT_DAILY_BUDGET_TRX` for a busy store.
+- **Inventory**: `npm run admin -- forwarders [--project <id>] [--unswept]` prints a CSV of deposit addresses, amounts and sweep status.
+- **Backups** matter a little more, but if the database is lost, `npm run admin -- recover-forwarder --network <n> --factory T… --destination <wallet> --invoices-file ids.txt [--send]` recomputes each address from its invoice id and flushes it. Invoice ids are in the store's orders and webhook logs.
+- **Key leaked or rotated**: create a new fee wallet, set the new key, restart, move leftover TRX out of the old one. No on-chain change is needed, and no customer funds were ever at risk.
+- **Changing a project wallet** in forwarder mode: existing invoices keep paying the old wallet (it is baked into their addresses). New invoices use the new one.

@@ -16,6 +16,7 @@
     settings: null,
     adminProjects: [],
     adminUsers: [],
+    forwarder: null, // GET /projects/:pid/forwarder (settings card, banners)
   };
 
   // ---------- helpers ----------
@@ -149,7 +150,7 @@
     const projects = state.me.projects;
     if (kind === "admin" && isAdmin()) {
       state.view = "admin";
-      state.atab = a === "users" ? "users" : "projects";
+      state.atab = ["users", "fee-wallet"].includes(a) ? a : "projects";
     } else if (projects.length === 0) {
       state.view = isAdmin() ? "admin" : "empty";
     } else {
@@ -239,10 +240,79 @@
     $("s-total").textContent = `of ${plural(s.total_invoices, "invoice")}`;
   }
 
+  // Base-unit comparisons for decimal strings (no floats for money).
+  const units = (v) => {
+    const [w, f = ""] = String(v || "0").split(".");
+    return BigInt(w || "0") * 10n ** 18n + BigInt((f + "0".repeat(18)).slice(0, 18) || "0");
+  };
+  const minus = (a, b) => {
+    const d = units(a) - units(b);
+    const w = d / 10n ** 18n;
+    const f = (d % 10n ** 18n).toString().padStart(18, "0").replace(/0+$/, "");
+    return f ? `${w}.${f}` : `${w}`;
+  };
+
+  function sweepCell(inv) {
+    const s = inv.sweep;
+    if (inv.deposit_mode !== "forwarder") return '<span class="dim">—</span>';
+    if (!s) return '<span class="status st-none">—</span>';
+    const held = minus(inv.amount_received, s.amount_swept);
+    switch (s.status) {
+      case "queued": return `<span class="status st-queued" title="${esc(s.error || "Waiting to be sent")}">queued</span>`;
+      case "broadcast": return `<span class="status st-sweeping">sweeping</span>`;
+      case "swept": return s.tx_url ? `<a class="status st-swept" href="${esc(s.tx_url)}" target="_blank" rel="noopener">swept ↗</a>` : `<span class="status st-swept" title="Flushed by someone else to the project wallet">swept</span>`;
+      case "failed": return `<span class="status st-failed" title="${esc(s.error || "")}">failed</span>`;
+      case "skipped": return `<span class="status st-held" title="${esc(`${held} ${inv.currency} held at the deposit address`)}">held</span>`;
+      default: return `<span class="status st-none">${esc(s.status)}</span>`;
+    }
+  }
+
+  function amountCell(inv) {
+    const base = `${esc(inv.amount_due)} <span class="dim">${esc(inv.currency)}</span>`;
+    if (inv.deposit_mode !== "forwarder" || units(inv.amount_received) === units(inv.amount_due)) return base;
+    if (units(inv.amount_received) === 0n) return base;
+    const rec = units(inv.amount_received), due = units(inv.amount_due);
+    let tag = "";
+    if (rec < due) tag = `<span class="tag warn">partial</span>`;
+    else if (inv.status === "expired") tag = `<span class="tag warn">paid late</span>`;
+    else if (inv.status === "paid" && rec > units(inv.amount_paid || inv.amount_due)) tag = `<span class="tag">overpaid</span>`;
+    else if (rec > due) tag = `<span class="tag">overpaid</span>`;
+    return `${esc(inv.amount_received)} / ${base}${tag}`;
+  }
+
+  function forwarderActions(inv) {
+    if (inv.deposit_mode !== "forwarder") return "";
+    const out = [];
+    const minSweep = (state.forwarderStatus || state.forwarder)?.sweep_min_amount || "0";
+    const rec = units(inv.amount_received);
+    if (["pending", "confirming", "expired"].includes(inv.status) && rec > 0n) {
+      out.push(`<button class="btn btn-xs btn-ghost" data-accept="${esc(inv.id)}">Accept</button>`);
+    }
+    const unswept = inv.sweep ? minus(inv.amount_received, inv.sweep.amount_swept) : inv.amount_received;
+    const sweepable = ["failed", "skipped"].includes(inv.sweep?.status) || (units(unswept) > 0n && !["queued", "broadcast"].includes(inv.sweep?.status) && ["paid", "expired"].includes(inv.status));
+    if (sweepable && units(unswept) > 0n) {
+      const below = units(unswept) < units(minSweep);
+      if (!below || isAdmin()) out.push(`<button class="btn btn-xs btn-ghost" data-sweep="${esc(inv.id)}" data-force="${below ? "1" : ""}">Sweep now</button>`);
+    }
+    if (isAdmin()) out.push(`<button class="btn btn-xs btn-ghost" data-recover="${esc(inv.id)}" data-recover-info="${esc(inv.pay_address)}">Recover…</button>`);
+    return out.join("");
+  }
+
   async function loadInvoices() {
     const q = new URLSearchParams({ limit: "100", ...(state.statusFilter ? { status: state.statusFilter } : {}) });
-    const { data } = await papi(`/invoices?${q}`);
-    const sim = project()?.simulation_enabled;
+    const p = project();
+    // The banner data is DB-only (requirements=0): the refresh loop never makes the server call the chain.
+    const [{ data }] = await Promise.all([
+      papi(`/invoices?${q}`),
+      p?.deposit_mode === "forwarder" ? papi("/forwarder?requirements=0").then((f) => (state.forwarderStatus = f)) : Promise.resolve((state.forwarderStatus = null)),
+    ]);
+    const sim = p?.simulation_enabled;
+    const showSweep = p?.deposit_mode === "forwarder" || data.some((i) => i.deposit_mode === "forwarder");
+    $$("[data-sweep-col]").forEach((el) => (el.hidden = !showSweep));
+    const fw = state.forwarderStatus;
+    $("budget-banner").hidden = !(showSweep && fw?.budget_exhausted);
+    $("budget-banner").textContent = "Sweeps are paused: the daily fee budget for this project is reached. Funds stay safe at their addresses and sweeps resume automatically.";
+    $("feepayer-banner").hidden = !(showSweep && fw && !fw.fee_wallet);
     $("invoices-empty").hidden = data.length > 0;
     $("invoices").innerHTML = data.map((inv) => {
       const changed = state.knownStatuses.has(inv.id) && state.knownStatuses.get(inv.id) !== inv.status;
@@ -250,16 +320,53 @@
       return `<tr class="${changed ? "flash" : ""}">
         <td><a class="mono" href="${esc(inv.checkout_url)}" target="_blank" rel="noopener">${esc(short(inv.id, 10, 4))}</a>${inv.description ? `<div class="dim">${esc(inv.description)}</div>` : ""}</td>
         <td class="mono">${esc(inv.order_id || "—")}</td>
-        <td class="amt">${esc(inv.amount_due)} <span class="dim">${esc(inv.currency)}</span></td>
-        <td><span class="status st-${esc(inv.status)}">${esc(inv.status)}</span>${inv.settled_manually ? `<span class="tag" title="Settled manually from an unmatched transfer${inv.amount_paid ? `: received ${esc(inv.amount_paid)}` : ""}">manual</span>` : ""}</td>
+        <td class="amt">${amountCell(inv)}</td>
+        <td><span class="status st-${esc(inv.status)}">${esc(inv.status)}</span>${inv.settled_manually ? `<span class="tag" title="Settled manually${inv.amount_paid ? `: received ${esc(inv.amount_paid)}` : ""}">manual</span>` : ""}</td>
+        ${showSweep ? `<td>${sweepCell(inv)}</td>` : ""}
         <td class="dim" title="${esc(inv.created_at)}">${esc(ago(inv.created_at))}</td>
         <td><div class="actions">
           ${inv.tx_url ? `<a class="btn btn-xs btn-ghost" href="${esc(inv.tx_url)}" target="_blank" rel="noopener">Tx ↗</a>` : ""}
+          ${forwarderActions(inv)}
           <button class="btn btn-xs btn-ghost" data-copy="${esc(inv.checkout_url)}">Copy link</button>
           ${sim && (inv.status === "pending" || inv.status === "confirming") ? `<button class="btn btn-xs btn-ghost" data-simulate="${esc(inv.id)}">Simulate paid</button>` : ""}
         </div></td></tr>`;
     }).join("");
   }
+
+  async function loadForwarder() {
+    state.forwarder = await papi("/forwarder");
+    return state.forwarder;
+  }
+
+  async function loadModeCard() {
+    const p = state.settings.project;
+    const fw = await loadForwarder();
+    const card = $("mode-card");
+    const current = p.deposit_mode || "amount";
+    const radios = $$('input[name="deposit_mode"]', card);
+    if (!card.contains(document.activeElement)) radios.forEach((r) => (r.checked = r.value === current));
+    const editable = isAdmin() && !p.env_managed;
+    radios.forEach((r) => (r.disabled = !editable));
+    $("mode-env").hidden = !p.env_managed;
+    $("forwarder-checks").innerHTML = fw.requirements.checks
+      .map((c) => `<li class="${c.ok ? "" : "bad"}">${esc(c.message)}</li>`).join("");
+    $("forwarder-kv").innerHTML = `
+      <dt>Factory</dt><dd class="mono">${esc(fw.factory || "not configured")}</dd>
+      <dt>Fee wallet</dt><dd class="mono">${fw.fee_wallet ? `${esc(fw.fee_wallet.address)} <span class="status st-${esc(fw.fee_wallet.level || "none")}">${esc(fw.fee_wallet.level || "unknown")}</span>` : "not configured"}</dd>
+      <dt>Sweeps</dt><dd>${esc(fw.sweeps.queued)} queued · ${esc(fw.sweeps.in_flight)} in flight · ${esc(fw.sweeps.failed)} failed · ${esc(fw.sweeps.held)} held</dd>`;
+    $("forwarder-notice").textContent = fw.notice;
+    $("forwarder-wallet-note").hidden = current !== "forwarder";
+    updateModeSave();
+  }
+  function updateModeSave() {
+    const fw = state.forwarder;
+    const p = state.settings?.project;
+    if (!fw || !p) return;
+    const picked = $$('input[name="deposit_mode"]', $("mode-card")).find((r) => r.checked)?.value || "amount";
+    $("forwarder-info").hidden = picked !== "forwarder" && p.deposit_mode !== "forwarder";
+    $("save-mode").disabled = p.env_managed || picked === p.deposit_mode || (picked === "forwarder" && !fw.requirements.ok);
+  }
+  $("mode-card").addEventListener("change", updateModeSave);
 
   async function loadTransfers() {
     const { data } = await papi("/transfers");
@@ -320,6 +427,7 @@
     $("members").innerHTML = s.members.length
       ? s.members.map((m) => `<li><span class="avatar">${esc((m.name || m.email).slice(0, 1).toUpperCase())}</span><div><b>${esc(m.name || m.email)}</b><span class="dim">${esc(m.email)}</span></div></li>`).join("")
       : `<li class="dim">No members yet${isAdmin() ? " — add one in Admin → Users." : "."}</li>`;
+    await loadModeCard();
   }
 
   async function loadHealth() {
@@ -333,6 +441,13 @@
       live.title = ok
         ? `Last chain poll: ${data.watcher?.last_poll_at ? ago(data.watcher.last_poll_at) : "starting…"}`
         : `Payments are not being detected: ${data?.watcher?.last_error || "gateway unreachable"}`;
+    }
+    const sw = data?.sweeper;
+    const pill = $("sweep-pill");
+    pill.hidden = !sw || !sw.enabled || sw.ok;
+    if (sw && !sw.ok) {
+      pill.lastChild.textContent = sw.failed ? `${sw.failed} sweep${sw.failed === 1 ? "" : "s"} failed` : "Sweeps delayed";
+      pill.title = `${sw.queued} queued, ${sw.in_flight} in flight, ${sw.failed} failed. Funds stay at their deposit addresses until swept.`;
     }
   }
 
@@ -365,6 +480,30 @@
         <td><div class="actions"><button class="btn btn-xs btn-ghost" data-edit-user="${esc(u.id)}">Edit</button><button class="btn btn-xs btn-ghost" data-reset-user="${esc(u.id)}">Reset password</button></div></td></tr>`).join("");
   }
 
+  async function loadAdminFeeWallet() {
+    const d = await api("/admin/forwarder");
+    const card = $("fee-wallet-card");
+    if (!d.fee_payer.configured) {
+      card.innerHTML = `<h3>Fee wallet</h3><p class="dim small">No fee wallet key is configured. Create one with <code>npm run admin -- fee-wallet new</code>, set <code>FEE_PAYER_PRIVATE_KEY</code> (or <code>_FILE</code>), and send it a small amount of TRX.</p>`;
+      return;
+    }
+    const nets = Object.entries(d.networks);
+    card.innerHTML = `<div class="card-head"><h3>Fee wallet</h3></div>
+      <dl class="kv"><dt>Address</dt><dd class="mono">${esc(d.fee_payer.address)} <button type="button" class="btn btn-xs btn-ghost" data-copy="${esc(d.fee_payer.address)}">Copy</button></dd></dl>
+      ${nets.length ? nets.map(([name, n]) => {
+        const w = n.fee_wallet || {};
+        const level = w.level || "not configured";
+        return `<div class="net-block"><h4>${esc(name)} <span class="status st-${esc(w.level || "none")}">${esc(level)}</span></h4>
+          <dl class="kv">
+            <dt>Balance</dt><dd>${w.error ? `<span class="dim">${esc(w.error)}</span>` : `${esc(w.balance_trx ?? "—")} TRX · ${esc(w.energy_available ?? 0)} energy`}</dd>
+            ${w.token_balance && w.token_balance !== "0" ? `<dt>Warning</dt><dd>This wallet holds the payment token. Move it out: this wallet's key is on the server.</dd>` : ""}
+            <dt>Factory</dt><dd class="mono">${esc(n.factory || "not configured")} ${n.factory ? (n.verified ? '<span class="tag">verified</span>' : '<span class="tag warn">not verified</span>') : ""}</dd>
+            <dt>Sweeps</dt><dd>${esc(n.sweeps.queued)} queued · ${esc(n.sweeps.in_flight)} in flight · ${esc(n.sweeps.failed)} failed · ${esc(n.sweeps.held)} held</dd>
+            <dt>Average fee</dt><dd>${n.avg_fee_trx ? `${esc(n.avg_fee_trx)} TRX (last 20 sweeps)` : "—"}</dd>
+          </dl></div>`;
+      }).join("") : '<p class="dim small">No network has a forwarder factory or forwarder invoices yet.</p>'}`;
+  }
+
   // ---------- refresh loop ----------
   let refreshing = false;
   async function refresh(force = false) {
@@ -379,7 +518,7 @@
         if (state.tab === "webhooks") jobs.push(loadWebhooks());
         if (state.tab === "settings" && force) jobs.push(loadSettings());
       }
-      if (state.view === "admin") jobs.push(state.atab === "users" ? loadAdminUsers() : loadAdminProjects());
+      if (state.view === "admin") jobs.push(state.atab === "users" ? loadAdminUsers() : state.atab === "fee-wallet" ? loadAdminFeeWallet() : loadAdminProjects());
       await Promise.all(jobs);
     } catch (err) {
       if (state.me) toast(err.message);
@@ -406,6 +545,17 @@
         await papi(`/invoices/${encodeURIComponent(t.dataset.simulate)}/simulate-payment`, { method: "POST" });
         toast("Marked as paid (simulation)");
         refresh(true);
+      } else if ((t = el("[data-accept]"))) {
+        await acceptDeposit(t.dataset.accept);
+      } else if ((t = el("[data-sweep]"))) {
+        const force = t.dataset.force === "1";
+        if (force && !confirm("This balance is below the sweep minimum: the fee will be more than what moves. Sweep anyway?")) return;
+        await papi(`/invoices/${encodeURIComponent(t.dataset.sweep)}/sweep`, { method: "POST", body: { force } });
+        toast("Sweep queued");
+        refresh(true);
+      } else if ((t = el("[data-recover]"))) {
+        const form = openDialog("recover-dlg", (f) => (f.querySelector("[data-info]").textContent = `Deposit address ${t.dataset.recoverInfo}`));
+        form.dataset.invoice = t.dataset.recover;
       } else if ((t = el("[data-assign]"))) {
         const form = openDialog("assign-dlg", (f) => (f.querySelector("[data-info]").textContent = t.dataset.assignInfo));
         form.dataset.transfer = t.dataset.assign;
@@ -491,6 +641,20 @@
         loadSettings();
         return;
       }
+      case "save-mode": {
+        const picked = $$('input[name="deposit_mode"]', $("mode-card")).find((r) => r.checked)?.value;
+        if (!picked) return;
+        try {
+          await papi("/settings", { method: "PATCH", body: { deposit_mode: picked } });
+        } catch (err) {
+          if (err.code === "forwarder_requirements") await loadModeCard().catch(() => {});
+          throw err;
+        }
+        toast(picked === "forwarder" ? "New invoices get their own deposit address" : "New invoices use unique amounts");
+        await reloadMe();
+        await loadSettings();
+        return;
+      }
       case "test-webhook": {
         const r = await papi("/webhooks/test", { method: "POST" });
         toast(r.ok ? `Test event delivered (HTTP ${r.status})` : `Test failed: ${r.error}`);
@@ -535,6 +699,20 @@
     openUserDialog(state.adminUsers.find((u) => u.id === uid));
   }
 
+  async function acceptDeposit(id, force = false) {
+    try {
+      await papi(`/invoices/${encodeURIComponent(id)}/accept`, { method: "POST", body: { force } });
+    } catch (err) {
+      if (err.code === "needs_confirmation" && !force) {
+        if (confirm(`${err.message.replace(/ Send force=true to accept anyway\.$/, "")}\n\nMark this invoice as paid anyway?`)) return acceptDeposit(id, true);
+        return;
+      }
+      throw err;
+    }
+    toast("Invoice marked as paid");
+    refresh(true);
+  }
+
   // ---------- form handlers ----------
   handlers["invoice-dlg"] = async (form, f) => {
     const payload = { amount: String(f.get("amount")).trim() };
@@ -543,6 +721,22 @@
     const inv = await papi("/invoices", { method: "POST", body: payload });
     form.closest("dialog").close();
     window.open(inv.checkout_url, "_blank", "noopener");
+    if (inv.deposit_mode === "forwarder") {
+      reveal("Invoice created", "This invoice has its own deposit address. The customer sends the round amount to it.", [
+        { label: "Deposit address", value: inv.pay_address },
+        { label: `Amount (${inv.currency})`, value: inv.amount_due },
+        { label: "Checkout", value: inv.checkout_url },
+      ]);
+    }
+    refresh(true);
+  };
+
+  handlers["recover-dlg"] = async (form, f) => {
+    const asset = f.get("kind") === "trx" ? "trx" : String(f.get("token") || "").trim();
+    if (!asset) throw new Error("Enter the token contract address.");
+    const res = await api(`/admin/invoices/${encodeURIComponent(form.dataset.invoice)}/recover`, { method: "POST", body: { asset } });
+    form.closest("dialog").close();
+    toast(`Recovery sent (${res.txId.slice(0, 10)}…)`);
     refresh(true);
   };
 

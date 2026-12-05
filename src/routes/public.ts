@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import type { Config } from "../config.js";
 import type { InvoiceRow, InvoiceService } from "../invoices.js";
 import type { ProjectService } from "../projects.js";
+import type { Sweeper } from "../sweeper.js";
 import type { PaymentWatcher } from "../watcher.js";
 import { invoiceToPublicJson } from "../serialize.js";
 import { adminPage } from "../views/admin.js";
@@ -36,9 +37,10 @@ interface Deps {
   invoices: InvoiceService;
   projects: ProjectService;
   watcher: PaymentWatcher;
+  sweeper: Sweeper;
 }
 
-export async function publicRoutes(app: FastifyInstance, { config, invoices, projects, watcher }: Deps) {
+export async function publicRoutes(app: FastifyInstance, { config, invoices, projects, watcher, sweeper }: Deps) {
   /** The checkout shows the project's (store's) name and colour, not the gateway's. */
   const checkoutContext = (inv: InvoiceRow): CheckoutContext => {
     const project = projects.get(inv.project_id);
@@ -75,7 +77,13 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
   app.get("/", async (_req, reply) => reply.redirect("/admin"));
   app.get("/health", async (_req, reply) => {
     const w = watcher.health();
-    return reply.code(w.ok ? 200 : 503).send({ ok: w.ok, watcher: w });
+    // The HTTP status depends on the watcher only: a stuck sweeper loses no payments, and a restart would not fix it.
+    const s = sweeper.health();
+    return reply.code(w.ok ? 200 : 503).send({
+      ok: w.ok,
+      watcher: w,
+      sweeper: { enabled: s.enabled, ok: s.ok, queued: s.queued, in_flight: s.in_flight, failed: s.failed, held: s.held },
+    });
   });
   app.get("/admin", async (_req, reply) => reply.type("text/html; charset=utf-8").send(adminPage(config)));
 

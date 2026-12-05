@@ -16,13 +16,18 @@ const BG = `<div class="bg"><div class="orb orb-a"></div><div class="orb orb-b">
 
 export function checkoutPage(config: CheckoutContext, inv: PublicInvoice, i18n: Translator) {
   const { t } = i18n;
+  const forwarder = inv.deposit_mode === "forwarder";
   const [whole, frac = ""] = inv.amount_due.split(".");
-  // Highlight the trailing "fingerprint" digits that identify this payment.
-  const fracShown = frac.padEnd(Math.min(config.token.decimals, 6), "0");
-  const head = fracShown.slice(0, 2);
-  const tail = fracShown.slice(2);
+  // Amount mode: highlight the trailing "fingerprint" digits that identify this payment.
+  // Forwarder mode: the address identifies the payment, so the amount is shown round (at least two decimals).
+  const fracShown = forwarder ? frac.padEnd(Math.min(config.token.decimals, 2), "0") : frac.padEnd(Math.min(config.token.decimals, 6), "0");
+  // Forwarder mode shows every significant decimal (10.555 stays 10.555): the big number is what customers type.
+  const head = forwarder ? fracShown : fracShown.slice(0, 2);
+  const tail = forwarder ? "" : fracShown.slice(2);
+  const roundAmount = forwarder ? `${whole}${fracShown ? `.${fracShown}` : ""}` : inv.amount_due;
   const isTestnet = config.network !== "mainnet";
   const symbol = inv.currency;
+  const partial = forwarder && inv.status === "pending" && inv.amount_detected !== "0";
 
   const body = `
 ${BG}
@@ -37,9 +42,9 @@ ${BG}
 
     <div class="view view-pay">
       ${inv.description ? `<p class="desc">${esc(inv.description)}</p>` : ""}
-      <div class="amount-label">${esc(t("sendExactly"))}</div>
-      <button class="amount" dir="ltr" data-copy="${esc(inv.amount_due)}" title="${esc(t("copyAmount"))}">
-        <span class="num">${esc(whole)}${fracShown ? `.<span>${esc(head)}</span><mark>${esc(tail)}</mark>` : ""}</span>
+      <div class="amount-label">${esc(t(forwarder ? "sendAmount" : "sendExactly"))}</div>
+      <button class="amount" id="amount-btn" dir="ltr" data-copy="${esc(partial ? inv.amount_remaining : inv.amount_due)}" title="${esc(t("copyAmount"))}">
+        <span class="num">${esc(whole)}${fracShown ? `.<span>${esc(head)}</span>${tail ? `<mark>${esc(tail)}</mark>` : ""}` : ""}</span>
         <span class="ccy">${esc(symbol)}</span>
         <span class="copy-ico">${copyIcon}</span>
       </button>
@@ -47,7 +52,10 @@ ${BG}
         <span class="chip chip-net"><i class="dot"></i>TRON · TRC-20</span>
         <span class="chip" id="timer" aria-live="polite">--:--</span>
       </div>
-      <p class="hint">${esc(t("hint"))}</p>
+      <p class="partial" id="partial" role="status"${partial ? "" : " hidden"}>${
+        partial ? esc(t("partialReceived", { received: inv.amount_detected, amount: roundAmount, symbol, remaining: inv.amount_remaining })) : ""
+      }</p>
+      <p class="hint">${esc(forwarder ? t("hintForwarder", { amount: roundAmount, symbol }) : t("hint"))}</p>
 
       <div class="qr-wrap">
         <div class="qr"><img src="/pay/${esc(inv.id)}/qr.svg" alt="${esc(t("qrAlt"))}" width="200" height="200"><span class="qr-logo">₮</span></div>
@@ -97,7 +105,7 @@ ${BG}
     </div>
   </section>
 
-  <footer class="foot">${esc(t("footer"))} <a href="https://github.com/AQaddora/usdt-payment-gateway" target="_blank" rel="noopener noreferrer">TronGate</a></footer>
+  <footer class="foot">${esc(t(forwarder ? "footerForwarder" : "footer"))} <a href="https://github.com/AQaddora/usdt-payment-gateway" target="_blank" rel="noopener noreferrer">TronGate</a></footer>
   <div class="toast" id="toast" role="status"></div>
 </main>`;
 
@@ -113,6 +121,8 @@ ${BG}
       `data-expires="${esc(inv.expires_at)}"`,
       `data-server-time="${esc(inv.server_time)}"`,
       `data-amount="${esc(inv.amount_due)}"`,
+      `data-mode="${esc(inv.deposit_mode)}"`,
+      `data-remaining="${esc(inv.amount_remaining)}"`,
       `data-address="${esc(inv.pay_address)}"`,
       `data-decimals="${config.token.decimals}"`,
       `data-contract="${esc(config.token.contract)}"`,

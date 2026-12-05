@@ -173,25 +173,91 @@ const MIGRATIONS: string[] = [
   ALTER TABLE webhook_events ADD COLUMN project_id TEXT;
   CREATE INDEX idx_webhooks_project ON webhook_events(project_id, created_at);
   `,
+  `
+  -- v5: forwarder deposit mode (a deposit address per invoice, swept to the project wallet).
+  ALTER TABLE projects ADD COLUMN deposit_mode TEXT NOT NULL DEFAULT 'amount' CHECK (deposit_mode IN ('amount','forwarder'));
+  ALTER TABLE projects ADD COLUMN forwarder_factory TEXT;
+
+  -- Factories whose on-chain code was verified against the committed artifact. Addresses are only ever derived from these.
+  CREATE TABLE forwarder_factories (
+    network         TEXT NOT NULL,
+    address         TEXT NOT NULL,
+    implementation  TEXT NOT NULL,
+    clone_code_hash TEXT NOT NULL,
+    deploy_tx_id    TEXT,
+    verified_at     INTEGER NOT NULL,
+    PRIMARY KEY (network, address)
+  );
+
+  ALTER TABLE invoices ADD COLUMN deposit_mode TEXT NOT NULL DEFAULT 'amount' CHECK (deposit_mode IN ('amount','forwarder'));
+  ALTER TABLE invoices ADD COLUMN forwarder_factory TEXT;
+  ALTER TABLE invoices ADD COLUMN forwarder_salt TEXT;
+  ALTER TABLE invoices ADD COLUMN forwarder_destination TEXT;
+  ALTER TABLE invoices ADD COLUMN amount_received INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN amount_detected INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN deposit_balance INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN deposit_changed_at INTEGER;
+  ALTER TABLE invoices ADD COLUMN deposit_scanned_at INTEGER;
+  ALTER TABLE invoices ADD COLUMN deposit_cursor INTEGER;
+  ALTER TABLE invoices ADD COLUMN sweep_status TEXT CHECK (sweep_status IN ('queued','broadcast','swept','failed','skipped'));
+  ALTER TABLE invoices ADD COLUMN sweep_tx_id TEXT;
+  ALTER TABLE invoices ADD COLUMN sweep_attempts INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN sweep_next_attempt_at INTEGER;
+  ALTER TABLE invoices ADD COLUMN sweep_error TEXT;
+  ALTER TABLE invoices ADD COLUMN amount_swept INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN swept_at INTEGER;
+
+  -- A deposit address belongs to exactly one invoice.
+  CREATE UNIQUE INDEX idx_invoices_deposit ON invoices(network, pay_address) WHERE deposit_mode = 'forwarder';
+  CREATE INDEX idx_invoices_deposit_watch ON invoices(network, expires_at) WHERE deposit_mode = 'forwarder';
+  CREATE INDEX idx_invoices_sweep ON invoices(sweep_status, sweep_next_attempt_at) WHERE sweep_status IN ('queued','broadcast');
+
+  -- Every transaction the fee payer signed, for audit, fee accounting and crash recovery.
+  CREATE TABLE sweep_txs (
+    tx_id           TEXT PRIMARY KEY,
+    invoice_id      TEXT NOT NULL REFERENCES invoices(id),
+    project_id      TEXT NOT NULL,
+    network         TEXT NOT NULL,
+    asset           TEXT NOT NULL,                       -- token contract (T...) or 'TRX'
+    reason          TEXT NOT NULL CHECK (reason IN ('paid','stray','manual','recover')),
+    status          TEXT NOT NULL CHECK (status IN ('signed','broadcast','success','failed','dropped')),
+    amount_expected TEXT,                                -- base units as text (other tokens can exceed 2^53)
+    amount_moved    TEXT,
+    fee_limit_sun   INTEGER NOT NULL,
+    expiration      INTEGER NOT NULL,
+    energy_used     INTEGER,
+    fee_sun         INTEGER,
+    error           TEXT,
+    created_at      INTEGER NOT NULL,
+    resolved_at     INTEGER
+  );
+  CREATE INDEX idx_sweep_txs_invoice ON sweep_txs(invoice_id, created_at);
+  -- At most one open transaction per deposit address and asset.
+  CREATE UNIQUE INDEX idx_sweep_txs_inflight ON sweep_txs(invoice_id, asset) WHERE status IN ('signed','broadcast');
+  `,
 ];
 
-export function openDatabase(path: string): DB {
+/** Schema version this build migrates to. */
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+export function openDatabase(path: string, opts: { targetVersion?: number } = {}): DB {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
-  migrate(db);
+  migrate(db, opts.targetVersion ?? MIGRATIONS.length);
   return db;
 }
 
-function migrate(db: DB) {
+/** Applies migrations up to `target` (tests use a lower target to build an old database). */
+export function migrate(db: DB, target = MIGRATIONS.length) {
   const current = db.pragma("user_version", { simple: true }) as number;
-  if (current >= MIGRATIONS.length) return;
+  if (current >= target) return;
   // Table rebuilds need foreign keys off (the pragma is a no-op inside a transaction).
   db.pragma("foreign_keys = OFF");
   try {
-    for (let v = current; v < MIGRATIONS.length; v++) {
+    for (let v = current; v < Math.min(target, MIGRATIONS.length); v++) {
       db.transaction(() => {
         db.exec(MIGRATIONS[v]!);
         const broken = db.pragma("foreign_key_check") as unknown[];

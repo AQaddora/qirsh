@@ -9,7 +9,7 @@ import { invoiceToJson } from "./serialize.js";
 
 export const SIGNATURE_HEADER = "TronGate-Signature";
 const BACKOFF_SECONDS = [10, 30, 120, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 24 * 3600];
-const DELIVERED_EVENTS: InvoiceEventType[] = ["invoice.confirming", "invoice.paid", "invoice.expired"];
+const DELIVERED_EVENTS: InvoiceEventType[] = ["invoice.confirming", "invoice.paid", "invoice.expired", "invoice.swept"];
 
 /** Signature format: `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` (Stripe-style). */
 export function signPayload(body: string, secret: string, timestamp = Math.floor(Date.now() / 1000)): string {

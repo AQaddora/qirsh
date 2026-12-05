@@ -58,7 +58,7 @@ export function adminPage(config: Config) {
   <main class="wrap" id="project-view" hidden>
     <div class="project-head">
       <div><h1 id="project-name"></h1><p class="dim" id="project-sub"></p></div>
-      <span class="live" id="live" title="Chain watcher status"><i></i>Live</span>
+      <div class="head-pills"><span class="live warn" id="sweep-pill" hidden><i></i>Sweeps</span><span class="live" id="live" title="Chain watcher status"><i></i>Live</span></div>
     </div>
     <section class="stats" id="stats">
       <div class="stat"><span>Total received</span><strong id="s-volume">–</strong><em id="s-count"></em></div>
@@ -86,8 +86,10 @@ export function adminPage(config: Config) {
         </div>
         <div class="panel-tools"><button class="btn btn-xs btn-ghost" id="export">Export CSV</button></div>
       </div>
+      <p class="banner" id="budget-banner" hidden></p>
+      <p class="banner" id="feepayer-banner" hidden>No fee wallet key is configured on the server. Payments are still detected and safe at their deposit addresses; sweeps wait until <code>FEE_PAYER_PRIVATE_KEY</code> is set.</p>
       <div class="table-wrap"><table>
-        <thead><tr><th>Invoice</th><th>Order</th><th class="r">Amount</th><th>Status</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Invoice</th><th>Order</th><th class="r">Amount</th><th>Status</th><th data-sweep-col hidden>Sweep</th><th>Created</th><th></th></tr></thead>
         <tbody id="invoices"></tbody>
       </table></div>
       <p class="empty" id="invoices-empty" hidden>No invoices yet. Create one to see the checkout.</p>
@@ -153,6 +155,21 @@ export function adminPage(config: Config) {
           <dl class="kv" id="wallet-kv"></dl>
         </div>
 
+        <div class="card-form" id="mode-card">
+          <h3>How customers pay</h3>
+          <p class="dim small" id="mode-env" hidden>Set by <code>DEPOSIT_MODE</code> in the server environment.</p>
+          <label class="radio"><input type="radio" name="deposit_mode" value="amount"> <span><b>Unique amount</b> (default)<br><span class="dim small">One wallet. Each invoice asks for a slightly different amount (for example 49.907423). No keys on the server.</span></span></label>
+          <label class="radio"><input type="radio" name="deposit_mode" value="forwarder"> <span><b>Address per invoice</b> (forwarder)<br><span class="dim small">Each invoice gets its own deposit address and a round amount. Funds can only be swept to this project's wallet.</span></span></label>
+          <div class="forwarder-info" id="forwarder-info">
+            <ul class="checks-list" id="forwarder-checks"></ul>
+            <dl class="kv" id="forwarder-kv"></dl>
+            <p class="note small" id="forwarder-notice"></p>
+            <p class="dim small">Each payment costs the fee wallet about 11 to 13 TRX to sweep. Small balances that did not pay an invoice are held at their address until someone presses <b>Sweep now</b>.</p>
+            <p class="dim small" id="forwarder-wallet-note" hidden>Changing the wallet only affects new invoices: existing invoices keep paying the wallet they were created with.</p>
+          </div>
+          <div class="form-actions" data-admin-only hidden><button type="button" class="btn btn-sm btn-primary" data-action="save-mode" id="save-mode">Save</button></div>
+        </div>
+
         <div class="card-form">
           <h3>Team</h3>
           <p class="dim small">People who can see and manage this project's payments.</p>
@@ -197,6 +214,7 @@ if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount
     <nav class="tabs" role="tablist" id="admin-tabs">
       <button class="tab active" data-atab="projects">Projects</button>
       <button class="tab" data-atab="users">Users</button>
+      <button class="tab" data-atab="fee-wallet">Fee wallet</button>
     </nav>
     <section class="panel" data-apanel="projects">
       <div class="panel-head"><p class="panel-note">Each project is one store or app: its own wallet, API keys, webhook and team.</p>
@@ -210,6 +228,10 @@ if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount
         <thead><tr><th>User</th><th>Role</th><th>Projects</th><th>Last sign-in</th><th></th></tr></thead>
         <tbody id="admin-users"></tbody>
       </table></div>
+    </section>
+    <section class="panel panel-pad" data-apanel="fee-wallet" hidden>
+      <p class="panel-note">Forwarder mode only. The fee wallet pays TRX for sweeps and can send funds nowhere but each project's own wallet. Keep a small TRX float in it and nothing else.</p>
+      <div class="card-form" id="fee-wallet-card"></div>
     </section>
   </main>
 </div>
@@ -268,6 +290,15 @@ ${dialog(
   `<label>Current password<input name="current_password" type="password" autocomplete="current-password" required></label>
     <label>New password <small>(12+ characters)</small><input name="new_password" type="password" autocomplete="new-password" minlength="12" required></label>`,
   "Change password",
+)}
+${dialog(
+  "recover-dlg",
+  "Recover from a deposit address",
+  `<p class="dim small" data-info></p>
+    <label>Asset<select name="kind"><option value="trx">TRX</option><option value="token">Another TRC-20 token</option></select></label>
+    <label>Token contract <small>(for a token)</small><input name="token" pattern="^T[1-9A-HJ-NP-Za-km-z]{33}$" placeholder="T…" spellcheck="false" autocomplete="off"></label>
+    <p class="dim small">Sends one transaction from the fee wallet. The funds can only go to the invoice's wallet.</p>`,
+  "Recover",
 )}
 ${dialog("key-dlg", "New API key", `<label>Label <small>(optional)</small><input name="label" maxlength="60" placeholder="Production server"></label>`, "Create key")}
 

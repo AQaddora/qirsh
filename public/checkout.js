@@ -16,6 +16,9 @@
   const toast = document.getElementById("toast");
   let status = card.dataset.status;
   let pollDelay = 4000;
+  const forwarderMode = body.dataset.mode === "forwarder";
+  // Forwarder mode: what is still missing after a partial payment (drives TronLink and the copy button).
+  let remaining = body.dataset.remaining || body.dataset.amount;
 
   // ---------- copy to clipboard ----------
   let toastTimer;
@@ -57,8 +60,21 @@
 
   // ---------- status ----------
   const ORDER = ["pending", "confirming", "paid"];
+  const renderPartial = (data) => {
+    if (!forwarderMode || !data.amount_remaining) return;
+    remaining = data.amount_remaining;
+    const banner = document.getElementById("partial");
+    const received = data.amount_detected && data.amount_detected !== "0";
+    const show = Boolean(received) && data.status === "pending" && remaining !== "0";
+    banner.hidden = !show;
+    if (show) {
+      banner.textContent = t("partialReceived", { received: data.amount_detected, amount: data.amount_due, symbol: data.currency, remaining });
+      document.getElementById("amount-btn").dataset.copy = remaining;
+    }
+  };
   const render = (data) => {
     status = data.status;
+    renderPartial(data);
     card.dataset.status = status;
         const idx = ORDER.indexOf(status);
     document.querySelectorAll(".step").forEach((el) => {
@@ -113,7 +129,7 @@
       if (window.tronLink?.request) await window.tronLink.request({ method: "tron_requestAccounts" });
       const tw = findTronWeb();
       if (!tw || !tw.defaultAddress?.base58) throw new Error(t("unlockTronLink"));
-      const units = toUnits(body.dataset.amount, Number(body.dataset.decimals));
+      const units = toUnits(forwarderMode ? remaining : body.dataset.amount, Number(body.dataset.decimals));
       const contract = await tw.contract().at(body.dataset.contract);
       await contract.transfer(body.dataset.address, units).send({ feeLimit: 100_000_000 });
       showToast(t("txSent"));

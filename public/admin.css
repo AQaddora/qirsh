@@ -125,7 +125,7 @@ dialog::backdrop { background: rgba(4, 8, 16, .6); backdrop-filter: blur(3px); }
 /* Forms */
 .fl { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
 input[type="color"] { padding: 4px; height: 42px; cursor: pointer; }
-input[type="checkbox"] { width: auto; accent-color: var(--brand); margin: 0; }
+input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; accent-color: var(--brand); margin: 0; }
 input:disabled { opacity: .6; cursor: not-allowed; }
 .check { display: flex !important; align-items: center; gap: 8px !important; color: var(--text) !important; cursor: pointer; }
 fieldset { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 10px; }
@@ -197,3 +197,28 @@ tr.revoked td { opacity: .5; }
 @media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } .switcher select { max-width: 160px; } #user-name { display: none; } }
 @media (max-width: 520px) { .wrap { padding: 16px; } .bar { padding: 12px 16px; } .stat strong { font-size: 20px; } .addr-short { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- forwarder mode ---------- */
+.head-pills { display: inline-flex; align-items: center; gap: 12px; }
+.live.warn { color: var(--warn); }
+.live.warn i { background: var(--warn); }
+.banner { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; font-size: 13px; border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.st-queued, .st-sweeping { color: var(--info); background: color-mix(in srgb, var(--info) 13%, transparent); }
+.st-sweeping::before { animation: blink 1s infinite; }
+.st-swept { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); text-decoration: none; }
+.st-held, .st-none { color: var(--off); background: color-mix(in srgb, var(--off) 15%, transparent); }
+.st-ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.st-low { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
+.st-empty { color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+label.radio { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; margin: 8px 0; cursor: pointer; }
+label.radio input { margin-top: 4px; flex: none; }
+.radio:has(input:checked) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.radio:has(input:disabled) { cursor: default; }
+.checks-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.checks-list li { display: flex; gap: 8px; align-items: baseline; }
+.checks-list li::before { content: "✓"; color: var(--ok); font-weight: 700; }
+.checks-list li.bad::before { content: "✕"; color: var(--danger); }
+.note { padding: 8px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); }
+.net-block { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.net-block h4 { margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }

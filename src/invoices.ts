@@ -1,12 +1,15 @@
 import { randomInt } from "node:crypto";
-import type { Config, Network } from "./config.js";
+import { sweepMinimums, type Config, type Network } from "./config.js";
 import type { DB } from "./db.js";
+import type { ForwarderService } from "./forwarders.js";
 import { newId } from "./ids.js";
 import { formatAmount, parseAmount } from "./money.js";
 import type { ProjectRow } from "./projects.js";
 
 export type InvoiceStatus = "pending" | "confirming" | "paid" | "expired";
-export type InvoiceEventType = "invoice.created" | "invoice.confirming" | "invoice.paid" | "invoice.expired";
+export type InvoiceEventType = "invoice.created" | "invoice.confirming" | "invoice.paid" | "invoice.expired" | "invoice.swept";
+export type DepositMode = "amount" | "forwarder";
+export type SweepStatus = "queued" | "broadcast" | "swept" | "failed" | "skipped";
 
 export interface InvoiceRow {
   id: string;
@@ -33,6 +36,29 @@ export interface InvoiceRow {
   locale: string | null;
   settled_manually: number;
   order_ref: string | null;
+  // --- forwarder mode (v5). Amount-mode invoices keep the defaults.
+  deposit_mode: DepositMode;
+  /** Snapshot taken at creation. Sweeps use only these, never the project's current wallet or factory. */
+  forwarder_factory: string | null;
+  forwarder_salt: string | null;
+  forwarder_destination: string | null;
+  /** Confirmed total sent to the deposit address (base units). */
+  amount_received: number;
+  /** Same, including recent unconfirmed transfers. */
+  amount_detected: number;
+  /** Last head-state balance the lens reported (change detection only). */
+  deposit_balance: number;
+  deposit_changed_at: number | null;
+  deposit_scanned_at: number | null;
+  deposit_cursor: number | null;
+  sweep_status: SweepStatus | null;
+  sweep_tx_id: string | null;
+  sweep_attempts: number;
+  sweep_next_attempt_at: number | null;
+  sweep_error: string | null;
+  /** Confirmed total flushed to the wallet. */
+  amount_swept: number;
+  swept_at: number | null;
 }
 
 export interface CreateInvoiceInput {
@@ -64,11 +90,18 @@ export type StatusListener = (invoice: InvoiceRow, event: InvoiceEventType) => v
 export class InvoiceService {
   private listeners: StatusListener[] = [];
 
+  private forwarders?: ForwarderService;
+
   constructor(
     private readonly db: DB,
     private readonly config: Config,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Enables forwarder-mode invoice creation (deposit addresses come from this service). */
+  useForwarders(forwarders: ForwarderService) {
+    this.forwarders = forwarders;
+  }
 
   onEvent(listener: StatusListener) {
     this.listeners.push(listener);
@@ -83,6 +116,9 @@ export class InvoiceService {
    * random offset (< 0.01 USDT by default). That offset is how an incoming
    * transfer to the single merchant address is matched to exactly one invoice,
    * without the server ever holding private keys.
+   *
+   * In forwarder mode the invoice instead gets its own deposit address and the
+   * round amount; anything sent to that address belongs to the invoice.
    *
    * Idempotent on `orderId`: creating the same order twice returns the existing
    * invoice while it is still payable.
@@ -120,9 +156,22 @@ export class InvoiceService {
       }
 
       const now = this.now();
-      const amountDue = this.allocateUniqueAmount(project.merchant_address, token.contract, amountBase, now);
-      const row: InvoiceRow = {
-        id: newId("inv"),
+      const id = newId("inv");
+      const forwarderMode = project.deposit_mode === "forwarder";
+      if (forwarderMode) {
+        const { min } = sweepMinimums(this.config, project.network);
+        if (amountBase < min) {
+          throw new InvoiceError(`Amount must be at least ${formatAmount(min, token.decimals)} ${token.symbol} for this project.`, 400, "amount_too_small");
+        }
+        if (this.openForwarderInvoices(project.id) >= this.config.forwarder.maxOpenInvoices) {
+          throw new InvoiceError("Too many open invoices for this project. Try again shortly.", 503, "too_many_open_invoices");
+        }
+        if (!this.forwarders) throw new InvoiceError("Deposit addresses are unavailable right now.", 503, "forwarder_unavailable");
+      }
+      const forwarder = forwarderMode ? this.forwarders!.allocate(project, id) : undefined;
+      const amountDue = forwarder ? amountBase : this.allocateUniqueAmount(project.merchant_address, token.contract, amountBase, now);
+      const row = {
+        id,
         project_id: project.id,
         network: project.network,
         order_id: input.orderId ?? null,
@@ -130,7 +179,7 @@ export class InvoiceService {
         amount_base: amountBase,
         amount_due: amountDue,
         token_contract: token.contract,
-        pay_address: project.merchant_address,
+        pay_address: forwarder?.payAddress ?? project.merchant_address,
         description: input.description ?? null,
         metadata: input.metadata ? JSON.stringify(input.metadata) : null,
         success_url: input.successUrl ?? null,
@@ -146,19 +195,24 @@ export class InvoiceService {
         locale: input.locale ?? null,
         settled_manually: 0,
         order_ref: input.orderId ?? null,
+        deposit_mode: forwarder ? "forwarder" : "amount",
+        forwarder_factory: forwarder?.factory ?? null,
+        forwarder_salt: forwarder?.salt ?? null,
+        forwarder_destination: forwarder?.destination ?? null,
       };
       this.db
         .prepare(
           `INSERT INTO invoices (id, project_id, network, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
              metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at,
-             amount_paid, locale, settled_manually, order_ref)
+             amount_paid, locale, settled_manually, order_ref, deposit_mode, forwarder_factory, forwarder_salt, forwarder_destination)
            VALUES (@id, @project_id, @network, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
              @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at,
-             @amount_paid, @locale, @settled_manually, @order_ref)`,
+             @amount_paid, @locale, @settled_manually, @order_ref, @deposit_mode, @forwarder_factory, @forwarder_salt, @forwarder_destination)`,
         )
         .run(row);
-      this.emit(row, "invoice.created");
-      return { invoice: row, created: true };
+      const invoice = this.get(id)!;
+      this.emit(invoice, "invoice.created");
+      return { invoice, created: true };
     })();
   }
 
@@ -170,7 +224,7 @@ export class InvoiceService {
         this.db
           .prepare(
             `SELECT amount_due FROM invoices
-             WHERE pay_address = ? AND token_contract = ? AND amount_due > ? AND amount_due <= ?
+             WHERE pay_address = ? AND token_contract = ? AND amount_due > ? AND amount_due <= ? AND deposit_mode = 'amount'
                AND (status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?))`,
           )
           .all(payAddress, tokenContract, amountBase, amountBase + slots, now - LATE_SETTLEMENT_WINDOW_MS) as {
@@ -209,13 +263,29 @@ export class InvoiceService {
     return this.getByOrderId(projectId, idOrOrderId);
   }
 
-  list(projectId: string, opts: { status?: InvoiceStatus; limit?: number; before?: number; maxLimit?: number } = {}): InvoiceRow[] {
+  /** Open (pending or confirming) forwarder invoices of a project: what the deposit watcher polls. */
+  openForwarderInvoices(projectId: string): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM invoices WHERE project_id = ? AND deposit_mode = 'forwarder' AND status IN ('pending','confirming')")
+        .get(projectId) as { n: number }
+    ).n;
+  }
+
+  list(
+    projectId: string,
+    opts: { status?: InvoiceStatus; sweepStatus?: SweepStatus; limit?: number; before?: number; maxLimit?: number } = {},
+  ): InvoiceRow[] {
     const limit = clamp(opts.limit ?? 50, 1, opts.maxLimit ?? 200);
     const where: string[] = ["project_id = ?"];
     const params: unknown[] = [projectId];
     if (opts.status) {
       where.push("status = ?");
       params.push(opts.status);
+    }
+    if (opts.sweepStatus) {
+      where.push("sweep_status = ?");
+      params.push(opts.sweepStatus);
     }
     if (opts.before) {
       where.push("created_at < ?");
@@ -257,7 +327,7 @@ export class InvoiceService {
     return this.db
       .prepare(
         `SELECT * FROM invoices
-         WHERE pay_address = ? AND token_contract = ? AND amount_due = ?
+         WHERE pay_address = ? AND token_contract = ? AND amount_due = ? AND deposit_mode = 'amount'
            AND status IN ('pending','confirming','expired') AND tx_id IS NULL
            AND created_at - 120000 <= ? AND expires_at >= ?
          ORDER BY created_at ASC LIMIT 1`,
@@ -319,7 +389,9 @@ export class InvoiceService {
   hasOpenInvoices(payAddress: string, tokenContract: string): boolean {
     return Boolean(
       this.db
-        .prepare("SELECT 1 FROM invoices WHERE pay_address = ? AND token_contract = ? AND status IN ('pending','confirming') LIMIT 1")
+        .prepare(
+          "SELECT 1 FROM invoices WHERE pay_address = ? AND token_contract = ? AND deposit_mode = 'amount' AND status IN ('pending','confirming') LIMIT 1",
+        )
         .get(payAddress, tokenContract),
     );
   }
@@ -329,12 +401,76 @@ export class InvoiceService {
    * The watcher keeps polling these even after a project changes its wallet or is disabled.
    */
   walletsWithSettleableInvoices(): { network: Network; address: string; tokenContract: string }[] {
+    const now = this.now();
     return this.db
       .prepare(
         `SELECT DISTINCT network, pay_address AS address, token_contract AS tokenContract FROM invoices
-         WHERE status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?)`,
+         WHERE deposit_mode = 'amount' AND (status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?))
+         UNION
+         SELECT DISTINCT network, forwarder_destination AS address, token_contract AS tokenContract FROM invoices
+         WHERE deposit_mode = 'forwarder' AND forwarder_destination IS NOT NULL AND (
+           status IN ('pending','confirming') OR amount_received > amount_swept OR sweep_status IN ('queued','broadcast')
+           OR COALESCE(paid_at, expires_at) > ?)`,
       )
-      .all(this.now() - LATE_SETTLEMENT_WINDOW_MS) as { network: Network; address: string; tokenContract: string }[];
+      .all(now - LATE_SETTLEMENT_WINDOW_MS, now - 7 * 24 * 60 * 60_000) as { network: Network; address: string; tokenContract: string }[];
+  }
+
+  /**
+   * "Accept": settle a forwarder invoice manually with what its deposit address received. Underpaid, late and
+   * duplicate payments need `force`: settling something the rules did not settle is always a human decision.
+   */
+  acceptDeposit(
+    projectId: string,
+    id: string,
+    force = false,
+  ): { ok: true; invoice: InvoiceRow } | { ok: false; code: "not_found" | "invalid_state" | "needs_confirmation"; message: string } {
+    return this.db.transaction(() => {
+      const inv = this.get(id);
+      if (!inv || inv.project_id !== projectId) return { ok: false as const, code: "not_found" as const, message: "Invoice not found." };
+      if (inv.deposit_mode !== "forwarder") {
+        return { ok: false as const, code: "invalid_state" as const, message: "Only invoices with a deposit address can be accepted. Use transfer assignment." };
+      }
+      if (!["pending", "confirming", "expired"].includes(inv.status)) {
+        return { ok: false as const, code: "invalid_state" as const, message: `Invoice is ${inv.status}.` };
+      }
+      if (inv.amount_received <= 0) return { ok: false as const, code: "invalid_state" as const, message: "Nothing was received at this address." };
+      const last = this.db
+        .prepare("SELECT tx_id, from_address, block_timestamp FROM transfers WHERE invoice_id = ? AND confirmed = 1 ORDER BY block_timestamp DESC LIMIT 1")
+        .get(inv.id) as { tx_id: string; from_address: string; block_timestamp: number } | undefined;
+      if (!last) return { ok: false as const, code: "invalid_state" as const, message: "No confirmed transfer to this address yet." };
+      if (!force) {
+        const warnings: string[] = [];
+        if (inv.amount_received < inv.amount_due) warnings.push("less than the invoice amount was received");
+        if (last.block_timestamp > inv.expires_at) warnings.push("the payment was completed after the invoice expired");
+        if (this.hasPaidSibling(inv)) warnings.push("this order was already paid through another invoice");
+        if (warnings.length) {
+          return {
+            ok: false as const,
+            code: "needs_confirmation" as const,
+            message: `Check before accepting: ${warnings.join(" and ")}. Send force=true to accept anyway.`,
+          };
+        }
+      }
+      const paid = this.markPaid(inv.id, last.tx_id, last.from_address, { amountPaid: inv.amount_received, manual: true });
+      if (!paid) return { ok: false as const, code: "invalid_state" as const, message: "Invoice could not be settled." };
+      return { ok: true as const, invoice: paid };
+    })();
+  }
+
+  /** True when another invoice of the same project and order is already paid (the order was re-issued and paid). */
+  hasPaidSibling(inv: Pick<InvoiceRow, "id" | "project_id" | "order_ref">): boolean {
+    if (!inv.order_ref) return false;
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM invoices WHERE project_id = ? AND order_ref = ? AND id <> ? AND status = 'paid' LIMIT 1")
+        .get(inv.project_id, inv.order_ref, inv.id),
+    );
+  }
+
+  /** Emits an event for an invoice without a status change (the sweeper's `invoice.swept`). */
+  notify(id: string, event: InvoiceEventType) {
+    const row = this.get(id);
+    if (row) this.emit(row, event);
   }
 
   /**
