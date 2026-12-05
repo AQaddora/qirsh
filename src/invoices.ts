@@ -1,14 +1,17 @@
 import { randomInt } from "node:crypto";
-import type { Config } from "./config.js";
+import type { Config, Network } from "./config.js";
 import type { DB } from "./db.js";
 import { newId } from "./ids.js";
 import { formatAmount, parseAmount } from "./money.js";
+import type { ProjectRow } from "./projects.js";
 
 export type InvoiceStatus = "pending" | "confirming" | "paid" | "expired";
 export type InvoiceEventType = "invoice.created" | "invoice.confirming" | "invoice.paid" | "invoice.expired";
 
 export interface InvoiceRow {
   id: string;
+  project_id: string;
+  network: Network;
   order_id: string | null;
   status: InvoiceStatus;
   amount_base: number;
@@ -84,16 +87,21 @@ export class InvoiceService {
    * Idempotent on `orderId`: creating the same order twice returns the existing
    * invoice while it is still payable.
    */
-  create(input: CreateInvoiceInput): { invoice: InvoiceRow; created: boolean } {
-    const { decimals } = this.config.token;
-    const amountBase = parseAmount(input.amount, decimals);
+  create(project: ProjectRow, input: CreateInvoiceInput): { invoice: InvoiceRow; created: boolean } {
+    if (project.status !== "active") throw new InvoiceError("This project is disabled.", 403, "project_disabled");
+    const { token } = this.config.networks[project.network];
+    const amountBase = parseAmount(input.amount, token.decimals);
     if (amountBase <= 0) throw new InvoiceError("Amount must be greater than zero.");
 
-    const ttlMs = input.ttlMinutes ? clamp(input.ttlMinutes, 5, 24 * 60) * 60_000 : this.config.invoiceTtlMs;
+    const ttlMs = input.ttlMinutes
+      ? clamp(input.ttlMinutes, 5, 24 * 60) * 60_000
+      : project.invoice_ttl_minutes
+        ? project.invoice_ttl_minutes * 60_000
+        : this.config.invoiceTtlMs;
 
     return this.db.transaction(() => {
       if (input.orderId) {
-        const existing = this.getByOrderId(input.orderId);
+        const existing = this.getByOrderId(project.id, input.orderId);
         if (existing) {
           if (existing.status !== "expired") {
             if (existing.amount_base !== amountBase) {
@@ -112,15 +120,17 @@ export class InvoiceService {
       }
 
       const now = this.now();
-      const amountDue = this.allocateUniqueAmount(amountBase, now);
+      const amountDue = this.allocateUniqueAmount(project.merchant_address, token.contract, amountBase, now);
       const row: InvoiceRow = {
         id: newId("inv"),
+        project_id: project.id,
+        network: project.network,
         order_id: input.orderId ?? null,
         status: "pending",
         amount_base: amountBase,
         amount_due: amountDue,
-        token_contract: this.config.token.contract,
-        pay_address: this.config.merchantAddress,
+        token_contract: token.contract,
+        pay_address: project.merchant_address,
         description: input.description ?? null,
         metadata: input.metadata ? JSON.stringify(input.metadata) : null,
         success_url: input.successUrl ?? null,
@@ -139,10 +149,10 @@ export class InvoiceService {
       };
       this.db
         .prepare(
-          `INSERT INTO invoices (id, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
+          `INSERT INTO invoices (id, project_id, network, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
              metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at,
              amount_paid, locale, settled_manually, order_ref)
-           VALUES (@id, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
+           VALUES (@id, @project_id, @network, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
              @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at,
              @amount_paid, @locale, @settled_manually, @order_ref)`,
         )
@@ -153,7 +163,7 @@ export class InvoiceService {
   }
 
   /** Picks a random free amount in (base, base + slots]. Must run inside a transaction. */
-  private allocateUniqueAmount(amountBase: number, now: number): number {
+  private allocateUniqueAmount(payAddress: string, tokenContract: string, amountBase: number, now: number): number {
     const slots = this.config.uniqueAmountSlots;
     const taken = new Set(
       (
@@ -163,7 +173,7 @@ export class InvoiceService {
              WHERE pay_address = ? AND token_contract = ? AND amount_due > ? AND amount_due <= ?
                AND (status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?))`,
           )
-          .all(this.config.merchantAddress, this.config.token.contract, amountBase, amountBase + slots, now - LATE_SETTLEMENT_WINDOW_MS) as {
+          .all(payAddress, tokenContract, amountBase, amountBase + slots, now - LATE_SETTLEMENT_WINDOW_MS) as {
           amount_due: number;
         }[]
       ).map((r) => r.amount_due),
@@ -186,14 +196,23 @@ export class InvoiceService {
     return this.db.prepare("SELECT * FROM invoices WHERE id = ?").get(id) as InvoiceRow | undefined;
   }
 
-  getByOrderId(orderId: string): InvoiceRow | undefined {
-    return this.db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(orderId) as InvoiceRow | undefined;
+  getByOrderId(projectId: string, orderId: string): InvoiceRow | undefined {
+    return this.db.prepare("SELECT * FROM invoices WHERE project_id = ? AND order_id = ?").get(projectId, orderId) as
+      | InvoiceRow
+      | undefined;
   }
 
-  list(opts: { status?: InvoiceStatus; limit?: number; before?: number; maxLimit?: number } = {}): InvoiceRow[] {
+  /** Looks up by invoice id or order id, only inside one project. */
+  find(projectId: string, idOrOrderId: string): InvoiceRow | undefined {
+    const byId = this.get(idOrOrderId);
+    if (byId) return byId.project_id === projectId ? byId : undefined;
+    return this.getByOrderId(projectId, idOrOrderId);
+  }
+
+  list(projectId: string, opts: { status?: InvoiceStatus; limit?: number; before?: number; maxLimit?: number } = {}): InvoiceRow[] {
     const limit = clamp(opts.limit ?? 50, 1, opts.maxLimit ?? 200);
-    const where: string[] = [];
-    const params: unknown[] = [];
+    const where: string[] = ["project_id = ?"];
+    const params: unknown[] = [projectId];
     if (opts.status) {
       where.push("status = ?");
       params.push(opts.status);
@@ -202,22 +221,26 @@ export class InvoiceService {
       where.push("created_at < ?");
       params.push(opts.before);
     }
-    const sql = `SELECT * FROM invoices ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ?`;
+    const sql = `SELECT * FROM invoices WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT ?`;
     return this.db.prepare(sql).all(...params, limit) as InvoiceRow[];
   }
 
-  stats() {
+  stats(project: Pick<ProjectRow, "id" | "network">) {
     const rows = this.db
-      .prepare("SELECT status, COUNT(*) AS count, COALESCE(SUM(amount_due),0) AS volume FROM invoices GROUP BY status")
-      .all() as { status: InvoiceStatus; count: number; volume: number }[];
+      .prepare(
+        "SELECT status, COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due)),0) AS volume FROM invoices WHERE project_id = ? GROUP BY status",
+      )
+      .all(project.id) as { status: InvoiceStatus; count: number; volume: number }[];
     const by = Object.fromEntries(rows.map((r) => [r.status, r]));
     const paid = by.paid ?? { count: 0, volume: 0 };
     const total = rows.reduce((s, r) => s + r.count, 0);
     const since = this.now() - 24 * 60 * 60_000;
     const last24h = this.db
-      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount_due),0) AS volume FROM invoices WHERE status='paid' AND paid_at >= ?")
-      .get(since) as { count: number; volume: number };
-    const d = this.config.token.decimals;
+      .prepare(
+        "SELECT COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due)),0) AS volume FROM invoices WHERE project_id = ? AND status='paid' AND paid_at >= ?",
+      )
+      .get(project.id, since) as { count: number; volume: number };
+    const d = this.config.networks[project.network].token.decimals;
     return {
       total_invoices: total,
       paid_count: paid.count,
@@ -292,9 +315,26 @@ export class InvoiceService {
     return expired;
   }
 
-  /** True while any invoice is waiting for a payment (drives the unconfirmed-transfer lookup). */
-  hasOpenInvoices(): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM invoices WHERE status IN ('pending','confirming') LIMIT 1").get());
+  /** True while an invoice on this wallet is waiting for a payment (drives the unconfirmed-transfer lookup). */
+  hasOpenInvoices(payAddress: string, tokenContract: string): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM invoices WHERE pay_address = ? AND token_contract = ? AND status IN ('pending','confirming') LIMIT 1")
+        .get(payAddress, tokenContract),
+    );
+  }
+
+  /**
+   * Wallets that still have invoices able to settle (open, or expired within the late-settlement window).
+   * The watcher keeps polling these even after a project changes its wallet or is disabled.
+   */
+  walletsWithSettleableInvoices(): { network: Network; address: string; tokenContract: string }[] {
+    return this.db
+      .prepare(
+        `SELECT DISTINCT network, pay_address AS address, token_contract AS tokenContract FROM invoices
+         WHERE status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?)`,
+      )
+      .all(this.now() - LATE_SETTLEMENT_WINDOW_MS) as { network: Network; address: string; tokenContract: string }[];
   }
 
   /**
@@ -306,8 +346,8 @@ export class InvoiceService {
     if (!paid.order_ref) return;
     const now = this.now();
     const siblings = this.db
-      .prepare("SELECT id FROM invoices WHERE order_ref = ? AND id <> ? AND status = 'pending'")
-      .all(paid.order_ref, paid.id) as { id: string }[];
+      .prepare("SELECT id FROM invoices WHERE project_id = ? AND order_ref = ? AND id <> ? AND status = 'pending'")
+      .all(paid.project_id, paid.order_ref, paid.id) as { id: string }[];
     for (const { id } of siblings) {
       const res = this.db
         .prepare("UPDATE invoices SET status='expired', expires_at=?, updated_at=? WHERE id=? AND status='pending'")

@@ -13,7 +13,9 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p sdk/tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p sdk/tsconfig.json --noEmit",
+    "admin": "node --env-file-if-exists=.env dist/cli.js",
+    "admin:dev": "tsx --env-file-if-exists=.env src/cli.ts"
   },
   "keywords": [
     "tron",

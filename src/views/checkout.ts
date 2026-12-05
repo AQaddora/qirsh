@@ -1,6 +1,12 @@
-import type { Config } from "../config.js";
+import type { Network, NetworkInfo } from "../config.js";
 import type { invoiceToPublicJson } from "../serialize.js";
-import { brandMark, esc, layout } from "./html.js";
+import { brandMark, esc, layout, type Branded } from "./html.js";
+
+/** The project behind an invoice, as its checkout needs it. */
+export interface CheckoutContext extends Branded {
+  network: Network;
+  token: NetworkInfo["token"];
+}
 import type { Translator } from "./i18n.js";
 
 type PublicInvoice = ReturnType<typeof invoiceToPublicJson>;
@@ -8,7 +14,7 @@ type PublicInvoice = ReturnType<typeof invoiceToPublicJson>;
 const copyIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>`;
 const BG = `<div class="bg"><div class="orb orb-a"></div><div class="orb orb-b"></div><div class="grid"></div></div>`;
 
-export function checkoutPage(config: Config, inv: PublicInvoice, i18n: Translator) {
+export function checkoutPage(config: CheckoutContext, inv: PublicInvoice, i18n: Translator) {
   const { t } = i18n;
   const [whole, frac = ""] = inv.amount_due.split(".");
   // Highlight the trailing "fingerprint" digits that identify this payment.
@@ -116,7 +122,7 @@ ${BG}
   });
 }
 
-export function notFoundPage(config: Config, i18n: Translator) {
+export function notFoundPage(config: Branded, i18n: Translator) {
   const { t } = i18n;
   return layout(config, {
     title: `${t("notFoundTitle")} · ${config.brand.name}`,

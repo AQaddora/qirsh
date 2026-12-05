@@ -5,15 +5,16 @@ import { buildApp } from "./server.js";
 async function main() {
   const config = loadConfig();
   const db = openDatabase(config.databasePath);
-  const { app, watcher, webhooks } = await buildApp({ config, db });
+  const { app, watcher, webhooks, projects, users } = await buildApp({ config, db });
 
   watcher.start();
   webhooks.start();
   await app.listen({ port: config.port, host: config.host });
-  app.log.info(
-    { network: config.network, address: config.merchantAddress, token: config.token.contract },
-    `TronGate is accepting ${config.token.symbol} on ${config.network}. Dashboard: ${config.publicUrl}/admin`,
-  );
+  const active = projects.list().filter((p) => p.status === "active");
+  app.log.info({ projects: active.length }, `TronGate is running with ${active.length} active project(s). Dashboard: ${config.publicUrl}/admin`);
+  if (!users.hasAdmin()) {
+    app.log.warn("No admin account yet. Set ADMIN_EMAIL and ADMIN_PASSWORD, or run: npm run admin -- create-admin you@example.com");
+  }
 
   const shutdown = async (signal: string) => {
     app.log.info(`${signal} received, shutting down`);

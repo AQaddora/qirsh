@@ -11,7 +11,8 @@ Your backend creates an invoice, the customer pays on a hosted checkout page, an
 <img src="docs/screenshots/checkout-light.png" width="240" alt="Light theme checkout">
 <img src="docs/screenshots/paid.png" width="240" alt="Payment received screen">
 </p>
-<img src="docs/screenshots/dashboard.png" width="860" alt="Merchant dashboard">
+<img src="docs/screenshots/dashboard.png" width="860" alt="Project dashboard">
+<img src="docs/screenshots/admin-projects.png" width="425" alt="Admin: projects"> <img src="docs/screenshots/project-settings.png" width="425" alt="Project settings: webhook, API keys, wallet, team">
 
 ## Features
 
@@ -20,21 +21,26 @@ Your backend creates an invoice, the customer pays on a hosted checkout page, an
 - **Exact-amount matching.** Each invoice gets a unique amount (for example `49.907423`), so a single wallet address can serve any number of concurrent invoices.
 - **Safe settlement.** An invoice is marked paid only after the transfer is *solidified* (irreversible). The checkout shows *Confirming* as soon as the transfer appears on-chain.
 - **Signed webhooks.** HMAC-SHA256 with a timestamp (Stripe-style), sent through an outbox with retries for about 2 days.
+- **Many stores, one gateway.** Run any number of **projects** (one per store or app), each with its own wallet, network (mainnet or testnet), API keys, webhook endpoint and branding. Admins manage everything. Each project has its own **users**, who sign in and see only that project's payments.
 - **Merchant dashboard.** Revenue stats, invoices, a CSV export, on-chain transfers, and **manual reconciliation** (assign an *unmatched* transfer, such as a customer who sent a rounded amount, to its invoice). It also has a webhook log with retry and test invoices.
 - **Monitored.** `/health` returns `503` when the chain watcher has been failing, so Docker and uptime monitors catch a dead TronGrid connection before missed payments do.
 - **Easy for developers.** A REST API, a zero-dependency Node SDK, idempotent `order_id`, and simulated payments on testnet.
 - **Easy for agents.** It ships [skills](#integrate-with-a-coding-agent) that teach Claude Code (and other agents) how to integrate, deploy and test it.
-- **Small and auditable.** About 1,900 lines of TypeScript, 5 runtime dependencies, a SQLite database, and one Docker container.
+- **Small and auditable.** About 3,000 lines of TypeScript, 5 runtime dependencies, a SQLite database, and one Docker container.
 
 ## Quick start (testnet, 2 minutes)
 
 ```bash
 git clone https://github.com/AQaddora/usdt-payment-gateway trongate && cd trongate
 cp .env.example .env
-# Edit .env: MERCHANT_ADDRESS=<your T... address>, API_SECRET_KEY=$(openssl rand -hex 32), ALLOW_SIMULATION=true
+# Edit .env: ADMIN_EMAIL=you@example.com, ADMIN_PASSWORD=<12+ chars>
 docker compose up -d --build
-open http://localhost:8080/admin       # unlock with API_SECRET_KEY → "+ New invoice"
+open http://localhost:8080/admin       # sign in → Admin → "+ New project"
 ```
+
+Creating a project gives you its **API key** and **webhook secret**, which go into the store's backend. You can also create the project's **user**, who signs in to see that store's payments. Pick *Nile testnet* and tick *Allow simulated payments* to try the whole flow without real funds.
+
+**One store only?** Skip the dashboard setup and set `MERCHANT_ADDRESS`, `API_SECRET_KEY` and `WEBHOOK_URL`/`WEBHOOK_SECRET` in `.env`, as in earlier versions. They become a *Default* project that stays in sync with the file.
 
 Without Docker: `npm ci && npm run dev` (Node ≥ 22, reads `.env` automatically).
 
@@ -56,18 +62,19 @@ Without Docker: `npm ci && npm run dev` (Node ≥ 22, reads `.env` automatically
 
 ## API
 
-All endpoints need `Authorization: Bearer <API_SECRET_KEY>`.
+All endpoints need `Authorization: Bearer <project API key>`. A key belongs to exactly one project and only ever sees that project's invoices, transfers and webhooks. Create and revoke keys under the project's **Settings**.
 
 | Method | Path | |
 |---|---|---|
 | `POST` | `/api/v1/invoices` | Create (idempotent on `order_id`) |
 | `GET` | `/api/v1/invoices?status=&limit=` | List |
 | `GET` | `/api/v1/invoices/:id` | Get by invoice id **or** `order_id` |
-| `POST` | `/api/v1/invoices/:id/simulate-payment` | Testnet + `ALLOW_SIMULATION=true` only |
+| `POST` | `/api/v1/invoices/:id/simulate-payment` | Testnet projects with simulation enabled only |
 | `GET` | `/api/v1/transfers?unmatched=true` | On-chain transfers seen at your address |
 | `POST` | `/api/v1/transfers/:id/assign` | `{ "invoice_id": "<id or order_id>" }`. Settles an invoice manually |
 | `GET` | `/api/v1/exports/invoices.csv?status=` | Accounting export |
 | `GET` | `/api/v1/stats` · `/webhooks` · `/account` | Dashboard data |
+| `POST` | `/api/v1/webhooks/test` | Sends a signed `ping` event to the project's webhook URL |
 | `POST` | `/api/v1/webhooks/:id/retry` | Re-deliver an event |
 | `GET` | `/health` | Public. `503` if the chain watcher is failing |
 
@@ -103,7 +110,7 @@ A paid invoice also carries `amount_paid`, the amount actually received on-chain
 
 Events: `invoice.confirming`, `invoice.paid`, `invoice.expired`. Body: `{ id, type, created_at, data: { invoice } }`.
 
-The `TronGate-Signature` header looks like `t=<unix>,v1=<hex>`, where `v1 = HMAC_SHA256(WEBHOOK_SECRET, "<t>.<raw body>")`. Verify it on the **raw** body, reject timestamps more than 5 minutes old, and make your handler idempotent.
+The `TronGate-Signature` header looks like `t=<unix>,v1=<hex>`, where `v1 = HMAC_SHA256(<project webhook secret>, "<t>.<raw body>")`. Verify it on the **raw** body, reject timestamps more than 5 minutes old, and make your handler idempotent.
 
 ```ts
 import { constructWebhookEvent, coversOrderTotal } from "trongate-sdk";
@@ -140,21 +147,25 @@ See [`.env.example`](.env.example). The main settings:
 
 | Variable | Default | |
 |---|---|---|
-| `NETWORK` | `nile` | `mainnet`, `nile` or `shasta` |
-| `MERCHANT_ADDRESS` | (required) | Your wallet. Checksum-validated at startup |
-| `API_SECRET_KEY` | (required) | 24+ characters |
-| `WEBHOOK_URL` / `WEBHOOK_SECRET` | | Your store's webhook endpoint |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | | First admin, created on start if none exists. Or `npm run admin -- create-admin you@example.com` |
+| `NETWORK` | `nile` | Default network for new projects: `mainnet`, `nile` or `shasta` |
+| `MERCHANT_ADDRESS` / `API_SECRET_KEY` | | Optional single-store mode (a *Default* project managed from env) |
+| `WEBHOOK_URL` / `WEBHOOK_SECRET` | | Webhook of the single-store project |
+| `SESSION_TTL_HOURS` | `12` | Dashboard sign-in lifetime |
+| `ALLOW_PRIVATE_WEBHOOKS` | `false` | Allow webhook URLs on localhost or private networks (development only) |
 | `TRONGRID_API_KEY` | | Recommended on mainnet |
 | `PUBLIC_URL` | `http://localhost:8080` | Used to build `checkout_url` |
 | `INVOICE_TTL_MINUTES` | `30` | |
-| `BRAND_NAME` / `BRAND_COLOR` | `TronGate` / `#26a17b` | Checkout branding |
+| `BRAND_NAME` / `BRAND_COLOR` | `TronGate` / `#26a17b` | Gateway branding. Checkouts show each project's own name and colour |
 | `TOKEN_CONTRACT` / `TOKEN_SYMBOL` / `TOKEN_DECIMALS` | USDT for the network | Accept another TRC-20 token instead |
 
 ## Security model
 
 - The server has no keys and cannot move funds. The worst outcome of a compromised server is that it reports wrong payment statuses. Even then, your store fulfils only on signed webhooks and can cross-check `tx_id` on Tronscan.
 - It only counts transfers of the configured token contract, to your address, for the exact amount, inside the invoice window, and only once they are solidified.
-- The API key is compared in constant time. Webhooks are signed with HMAC and protected against replay. All amounts use integer base units, never floats.
+- Projects are isolated: one active project per wallet and network, API keys scoped to one project (stored as SHA-256 hashes), and every query filtered by project. Only admins can change a project's wallet or network.
+- Dashboard users sign in with email and password (scrypt). Sessions are random tokens in an `HttpOnly`, `SameSite=Strict` cookie (hashed at rest), every write needs a CSRF header, and sign-in is rate-limited. Disabling a user or changing a password ends their sessions.
+- Webhook URLs set by project users can't point at localhost or private networks (SSRF guard). Webhooks are signed with HMAC and protected against replay. All amounts use integer base units, never floats.
 - The checkout runs under a strict CSP: no inline scripts and no third-party origins. Invoice IDs carry about 131 bits of entropy, and `metadata` is never shown to the shopper.
 - Redirect URLs must be `http(s)`, and public endpoints are rate-limited.
 
@@ -171,7 +182,7 @@ npm run typecheck
 npm run dev       # tsx watch
 ```
 
-Layout: `src/invoices.ts` (invoice state machine and unique amounts), `src/watcher.ts` (chain polling), `src/webhooks.ts` (signed outbox), `src/routes/*` (HTTP), `src/views/*` and `public/*` (checkout and dashboard, no build step), `sdk/`, `skills/`.
+Layout: `src/projects.ts` (projects and API keys), `src/users.ts` (dashboard users and sessions), `src/invoices.ts` (invoice state machine and unique amounts), `src/watcher.ts` (chain polling for every project wallet), `src/webhooks.ts` (signed outbox), `src/routes/*` (HTTP), `src/views/*` and `public/*` (checkout and dashboard, no build step), `sdk/`, `skills/`.
 
 ## License
 

@@ -18,7 +18,7 @@ Shopper ◀──redirect to success_url──
 
 1. **Gateway URL** and that it is running (`GET <url>/health` → `{"ok":true}`). If there is no gateway yet, use the `trongate-deploy` skill first.
 2. The store's **stack** and where orders live (DB model/table, status field).
-3. Where secrets go (`.env`, platform secrets). You need `TRONGATE_URL`, `TRONGATE_API_KEY` (= the gateway's `API_SECRET_KEY`) and `TRONGATE_WEBHOOK_SECRET` (= the gateway's `WEBHOOK_SECRET`).
+3. Where secrets go (`.env`, platform secrets). You need `TRONGATE_URL`, `TRONGATE_API_KEY` (the project's API key from dashboard → Settings → API keys, or the gateway's `API_SECRET_KEY` in single-store mode) and `TRONGATE_WEBHOOK_SECRET` (the project's webhook signing secret from the same page, or `WEBHOOK_SECRET`). Each store should be its own project, with its own key and secret.
 
 Then read the reference for the stack: [Node / Express](references/node.md) · [Next.js](references/nextjs.md) · [PHP / Laravel / WooCommerce](references/php.md) · [Python](references/python.md). For anything else, follow the HTTP contract below.
 
@@ -99,7 +99,7 @@ If the package isn't published to npm in the user's setup, vendor `sdk/src/index
 
 ## Testing the integration
 
-Use the `trongate-test-payments` skill: run the gateway on `nile` with `ALLOW_SIMULATION=true`, then `POST /api/v1/invoices/{id}/simulate-payment` fires a real signed `invoice.paid` webhook without moving funds.
+Use the `trongate-test-payments` skill: use a `nile` project with simulated payments enabled (or the gateway with `ALLOW_SIMULATION=true` in single-store mode), then `POST /api/v1/invoices/{id}/simulate-payment` fires a real signed `invoice.paid` webhook without moving funds.
 
 ## Errors
 

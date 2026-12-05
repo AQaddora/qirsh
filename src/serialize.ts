@@ -6,16 +6,18 @@ const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString
 
 /** The invoice as returned to the merchant's backend (authenticated API + webhooks). */
 export function invoiceToJson(inv: InvoiceRow, config: Config) {
-  const d = config.token.decimals;
+  const net = config.networks[inv.network];
+  const d = net.token.decimals;
   return {
     id: inv.id,
     object: "invoice" as const,
+    project_id: inv.project_id,
     status: inv.status,
     order_id: inv.order_id ?? inv.order_ref,
     amount: formatAmount(inv.amount_base, d),
     amount_due: formatAmount(inv.amount_due, d),
-    currency: config.token.symbol,
-    network: config.network === "mainnet" ? "tron" : `tron-${config.network}`,
+    currency: net.token.symbol,
+    network: inv.network === "mainnet" ? "tron" : `tron-${inv.network}`,
     token_contract: inv.token_contract,
     pay_address: inv.pay_address,
     checkout_url: `${config.publicUrl}/pay/${inv.id}`,
@@ -24,7 +26,7 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
     success_url: inv.success_url,
     cancel_url: inv.cancel_url,
     tx_id: inv.tx_id,
-    tx_url: inv.tx_id ? `${config.explorerTxUrl}${inv.tx_id}` : null,
+    tx_url: inv.tx_id ? `${net.explorerTxUrl}${inv.tx_id}` : null,
     from_address: inv.from_address,
     amount_paid: inv.amount_paid == null ? null : formatAmount(inv.amount_paid, d),
     settled_manually: Boolean(inv.settled_manually),

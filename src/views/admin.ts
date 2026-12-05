@@ -1,31 +1,65 @@
 import type { Config } from "../config.js";
 import { brandMark, esc, layout } from "./html.js";
 
+const dialog = (id: string, title: string, inner: string, submit: string, extraClass = "") => `
+<dialog id="${id}">
+  <form method="dialog" class="dlg ${extraClass}" data-form="${id}">
+    <h3>${title}</h3>
+    ${inner}
+    <p class="err" hidden></p>
+    <div class="dlg-actions">
+      <button class="btn btn-ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn btn-primary" value="submit">${submit}</button>
+    </div>
+  </form>
+</dialog>`;
+
+const networkOptions = `<option value="mainnet">Mainnet (real USDT)</option><option value="nile">Nile testnet</option><option value="shasta">Shasta testnet</option>`;
+
 export function adminPage(config: Config) {
   const body = `
-<div class="login" id="login">
-  <form class="login-card" id="login-form" autocomplete="off">
+<div class="login" id="login" hidden>
+  <form class="login-card" id="login-form">
     ${brandMark(config)}
-    <h1>Merchant dashboard</h1>
-    <p>Enter your <code>API_SECRET_KEY</code>. It stays in this browser tab only.</p>
-    <input type="password" id="key" placeholder="sk_…" required autofocus>
-    <button class="btn btn-primary" type="submit">Unlock</button>
+    <h1>Sign in</h1>
+    <p>Merchant and admin dashboard.</p>
+    <label class="fl">Email<input type="email" name="email" autocomplete="username" required autofocus></label>
+    <label class="fl">Password<input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="btn btn-primary" type="submit">Sign in</button>
     <p class="err" id="login-err" hidden></p>
   </form>
 </div>
 
 <div class="app" id="app" hidden>
   <header class="bar">
-    ${brandMark(config)}
+    <div class="bar-left">
+      ${brandMark(config)}
+      <div class="switcher" id="switcher">
+        <select id="project-select" aria-label="Project"></select>
+      </div>
+    </div>
     <div class="bar-meta">
-      <span class="pill ${config.network === "mainnet" ? "pill-live" : "pill-test"}">${config.network === "mainnet" ? "Live · mainnet" : `Test · ${esc(config.network)}`}</span>
-      <code class="addr-short" title="${esc(config.merchantAddress)}">${esc(config.merchantAddress.slice(0, 6))}…${esc(config.merchantAddress.slice(-6))}</code>
-      <button class="btn btn-sm btn-primary" id="new-invoice">+ New invoice</button>
-      <button class="btn btn-sm btn-ghost" id="logout" title="Lock">Lock</button>
+      <span class="pill" id="net-pill"></span>
+      <code class="addr-short" id="addr-short"></code>
+      <button class="btn btn-sm btn-primary" id="new-invoice" data-project-only>+ New invoice</button>
+      <button class="btn btn-sm btn-ghost" id="admin-toggle" data-admin-only hidden>Admin</button>
+      <div class="menu">
+        <button class="btn btn-sm btn-ghost" id="user-btn"><span class="avatar" id="avatar"></span><span id="user-name"></span></button>
+        <div class="menu-pop" id="user-menu" hidden>
+          <div class="menu-head"><b id="menu-email"></b><span id="menu-role" class="dim"></span></div>
+          <button data-action="change-password">Change password</button>
+          <button data-action="logout">Sign out</button>
+        </div>
+      </div>
     </div>
   </header>
 
-  <main class="wrap">
+  <!-- ===================== project view ===================== -->
+  <main class="wrap" id="project-view" hidden>
+    <div class="project-head">
+      <div><h1 id="project-name"></h1><p class="dim" id="project-sub"></p></div>
+      <span class="live" id="live" title="Chain watcher status"><i></i>Live</span>
+    </div>
     <section class="stats" id="stats">
       <div class="stat"><span>Total received</span><strong id="s-volume">–</strong><em id="s-count"></em></div>
       <div class="stat"><span>Last 24 hours</span><strong id="s-24h">–</strong><em id="s-24h-count"></em></div>
@@ -33,10 +67,11 @@ export function adminPage(config: Config) {
       <div class="stat"><span>Conversion</span><strong id="s-conv">–</strong><em id="s-total"></em></div>
     </section>
 
-    <nav class="tabs" role="tablist">
+    <nav class="tabs" role="tablist" id="project-tabs">
       <button class="tab active" data-tab="invoices">Invoices</button>
       <button class="tab" data-tab="transfers">Transfers</button>
       <button class="tab" data-tab="webhooks">Webhooks</button>
+      <button class="tab" data-tab="settings">Settings</button>
       <button class="tab" data-tab="integrate">Integrate</button>
     </nav>
 
@@ -49,7 +84,7 @@ export function adminPage(config: Config) {
           <button class="filter" data-status="paid">Paid</button>
           <button class="filter" data-status="expired">Expired</button>
         </div>
-        <div class="panel-tools"><span class="live" id="live" title="Chain watcher status"><i></i>Live</span><button class="btn btn-xs btn-ghost" id="export">Export CSV</button></div>
+        <div class="panel-tools"><button class="btn btn-xs btn-ghost" id="export">Export CSV</button></div>
       </div>
       <div class="table-wrap"><table>
         <thead><tr><th>Invoice</th><th>Order</th><th class="r">Amount</th><th>Status</th><th>Created</th><th></th></tr></thead>
@@ -59,7 +94,7 @@ export function adminPage(config: Config) {
     </section>
 
     <section class="panel" data-panel="transfers" hidden>
-      <p class="panel-note">Incoming ${esc(config.token.symbol)} transfers seen on-chain. <b>Unmatched</b> transfers didn't fit any invoice (wrong amount or too late). Reconcile them manually.</p>
+      <p class="panel-note">Incoming transfers seen on-chain for this project's wallet. <b>Unmatched</b> transfers didn't fit any invoice (wrong amount or too late). Reconcile them manually.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Transaction</th><th>From</th><th class="r">Amount</th><th>Invoice</th><th>Time</th></tr></thead>
         <tbody id="transfers"></tbody>
@@ -68,12 +103,62 @@ export function adminPage(config: Config) {
     </section>
 
     <section class="panel" data-panel="webhooks" hidden>
-      <p class="panel-note" id="wh-note"></p>
+      <div class="panel-head"><p class="panel-note" id="wh-note"></p><div class="panel-tools"><button class="btn btn-xs btn-ghost" id="wh-test">Send test event</button></div></div>
       <div class="table-wrap"><table>
         <thead><tr><th>Event</th><th>Invoice</th><th>Status</th><th>Attempts</th><th>Last result</th><th></th></tr></thead>
         <tbody id="webhooks"></tbody>
       </table></div>
       <p class="empty" id="webhooks-empty" hidden>No webhook events yet.</p>
+    </section>
+
+    <section class="panel panel-pad" data-panel="settings" hidden>
+      <div class="settings">
+        <form class="card-form" id="general-form">
+          <h3>General</h3>
+          <p class="dim small">Your store name and colour appear on the hosted checkout.</p>
+          <label class="fl">Project name<input name="name" maxlength="80" required></label>
+          <div class="row2">
+            <label class="fl">Brand colour<input name="brand_color" type="color" value="#26a17b"></label>
+            <label class="fl">Invoice lifetime (minutes)<input name="invoice_ttl_minutes" type="number" min="5" max="1440" required></label>
+          </div>
+          <div class="form-actions"><button class="btn btn-sm btn-primary">Save</button></div>
+        </form>
+
+        <form class="card-form" id="webhook-form">
+          <h3>Webhook</h3>
+          <p class="dim small">We POST signed <code>invoice.paid</code>, <code>invoice.confirming</code> and <code>invoice.expired</code> events here.</p>
+          <label class="fl">Endpoint URL<input name="webhook_url" type="url" placeholder="https://shop.example/webhooks/trongate" maxlength="2048"></label>
+          <label class="fl">Signing secret
+            <div class="secret"><code id="wh-secret" data-masked="1">••••••••••••••••••••</code>
+              <button type="button" class="btn btn-xs btn-ghost" data-action="reveal-secret">Reveal</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-action="copy-secret">Copy</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-action="rotate-secret">Rotate</button>
+            </div>
+          </label>
+          <div class="form-actions"><button type="button" class="btn btn-sm btn-ghost" data-action="test-webhook">Send test event</button><button class="btn btn-sm btn-primary">Save</button></div>
+        </form>
+
+        <div class="card-form">
+          <div class="card-head"><h3>API keys</h3><button type="button" class="btn btn-xs btn-primary" data-action="new-key">+ New key</button></div>
+          <p class="dim small">Use a key from your store's backend only. Never put it in browser code.</p>
+          <div class="table-wrap flat"><table>
+            <thead><tr><th>Key</th><th>Label</th><th>Last used</th><th></th></tr></thead>
+            <tbody id="keys"></tbody>
+          </table></div>
+        </div>
+
+        <div class="card-form">
+          <div class="card-head"><h3>Wallet</h3><button type="button" class="btn btn-xs btn-ghost" data-action="edit-project" data-admin-only hidden>Edit</button></div>
+          <p class="dim small">Payments go straight to this address. TronGate never holds keys or funds.</p>
+          <dl class="kv" id="wallet-kv"></dl>
+        </div>
+
+        <div class="card-form">
+          <h3>Team</h3>
+          <p class="dim small">People who can see and manage this project's payments.</p>
+          <ul class="people" id="members"></ul>
+        </div>
+      </div>
     </section>
 
     <section class="panel" data-panel="integrate" hidden>
@@ -89,37 +174,109 @@ const inv = event.data.invoice;
 if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount) &gt;= cents(order.total)) {
   markOrderPaid(inv.order_id); // idempotent: webhooks can be delivered more than once
 }</code></pre>
-          <p>Use the SDK in <code>sdk/</code>, or point your coding agent at the skills in <code>skills/</code>.</p>
+          <p>Use the SDK in <code>sdk/</code>, or point your coding agent at the skills in <code>skills/</code> of the TronGate repo.</p>
         </div>
       </div>
     </section>
   </main>
+
+  <main class="wrap" id="empty-view" hidden>
+    <div class="empty-state">
+      <h2>No projects yet</h2>
+      <p class="dim" id="empty-text">An admin needs to add you to a project.</p>
+      <button class="btn btn-primary" data-action="new-project" data-admin-only hidden>+ Create the first project</button>
+    </div>
+  </main>
+
+  <!-- ===================== admin console ===================== -->
+  <main class="wrap" id="admin-view" hidden>
+    <div class="project-head">
+      <div><h1>Admin</h1><p class="dim">Projects, wallets and the people who run them.</p></div>
+      <span class="live" id="live-admin" title="Chain watcher status"><i></i>Live</span>
+    </div>
+    <nav class="tabs" role="tablist" id="admin-tabs">
+      <button class="tab active" data-atab="projects">Projects</button>
+      <button class="tab" data-atab="users">Users</button>
+    </nav>
+    <section class="panel" data-apanel="projects">
+      <div class="panel-head"><p class="panel-note">Each project is one store or app: its own wallet, API keys, webhook and team.</p>
+        <div class="panel-tools"><button class="btn btn-xs btn-primary" data-action="new-project">+ New project</button></div></div>
+      <div class="project-grid" id="admin-projects"></div>
+    </section>
+    <section class="panel" data-apanel="users" hidden>
+      <div class="panel-head"><p class="panel-note">Admins see every project. Members only see the projects they're added to.</p>
+        <div class="panel-tools"><button class="btn btn-xs btn-primary" data-action="new-user">+ New user</button></div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>User</th><th>Role</th><th>Projects</th><th>Last sign-in</th><th></th></tr></thead>
+        <tbody id="admin-users"></tbody>
+      </table></div>
+    </section>
+  </main>
 </div>
 
-<dialog id="assign-dlg">
-  <form method="dialog" id="assign-form" class="dlg">
-    <h3>Assign transfer to an invoice</h3>
-    <p class="dim" id="assign-info"></p>
-    <label>Invoice ID or order ID<input name="invoice_id" required maxlength="128" placeholder="inv_… or ORDER-1001"></label>
-    <p class="dim small">The invoice will be marked <b>paid</b> with this transaction and an <code>invoice.paid</code> webhook is sent. The amount actually received is recorded as <code>amount_paid</code>.</p>
-    <p class="err" id="assign-err" hidden></p>
-    <div class="dlg-actions">
-      <button class="btn btn-ghost" value="cancel" formnovalidate>Cancel</button>
-      <button class="btn btn-primary" value="assign">Assign &amp; mark paid</button>
-    </div>
-  </form>
-</dialog>
-<dialog id="dlg">
-  <form method="dialog" id="dlg-form" class="dlg">
-    <h3>New invoice</h3>
-    <label>Amount (${esc(config.token.symbol)})<input name="amount" inputmode="decimal" placeholder="25.00" required pattern="^(0|[1-9]\\d*)(\\.\\d{1,${config.token.decimals}})?$"></label>
+${dialog(
+  "invoice-dlg",
+  "New invoice",
+  `<label>Amount (<span data-symbol>USDT</span>)<input name="amount" inputmode="decimal" placeholder="25.00" required pattern="^(0|[1-9]\\d*)(\\.\\d{1,6})?$"></label>
     <label>Order ID <small>(optional)</small><input name="order_id" placeholder="ORDER-1001" maxlength="128"></label>
-    <label>Description <small>(optional)</small><input name="description" placeholder="2× Hoodie" maxlength="500"></label>
-    <p class="err" id="dlg-err" hidden></p>
-    <div class="dlg-actions">
-      <button class="btn btn-ghost" value="cancel" formnovalidate>Cancel</button>
-      <button class="btn btn-primary" id="dlg-submit" value="create">Create &amp; open checkout</button>
+    <label>Description <small>(optional)</small><input name="description" placeholder="2× Hoodie" maxlength="500"></label>`,
+  "Create &amp; open checkout",
+)}
+${dialog(
+  "assign-dlg",
+  "Assign transfer to an invoice",
+  `<p class="dim" data-info></p>
+    <label>Invoice ID or order ID<input name="invoice_id" required maxlength="128" placeholder="inv_… or ORDER-1001"></label>
+    <p class="dim small">The invoice will be marked <b>paid</b> with this transaction and an <code>invoice.paid</code> webhook is sent. The amount actually received is recorded as <code>amount_paid</code>.</p>`,
+  "Assign &amp; mark paid",
+)}
+${dialog(
+  "project-dlg",
+  "New project",
+  `<label>Project name<input name="name" required maxlength="80" placeholder="My Store"></label>
+    <div class="row2">
+      <label>Network<select name="network">${networkOptions}</select></label>
+      <label>Status<select name="status"><option value="active">Active</option><option value="disabled">Disabled</option></select></label>
     </div>
+    <label>Merchant wallet (TRON address)<input name="merchant_address" required pattern="^T[1-9A-HJ-NP-Za-km-z]{33}$" placeholder="T…" spellcheck="false" autocomplete="off"></label>
+    <label data-create-only>Webhook URL <small>(optional)</small><input name="webhook_url" type="url" placeholder="https://shop.example/webhooks/trongate"></label>
+    <label class="check"><input type="checkbox" name="allow_simulation"> Allow simulated payments (testnets only)</label>
+    <fieldset data-create-only><legend>Project user</legend>
+      <div class="row2">
+        <label>Email<input name="owner_email" type="email" placeholder="owner@store.com"></label>
+        <label>Name <small>(optional)</small><input name="owner_name" maxlength="80"></label>
+      </div>
+      <p class="dim small">They'll sign in here to see this project's payments. An existing user is simply added to the project.</p>
+    </fieldset>`,
+  "Save",
+)}
+${dialog(
+  "user-dlg",
+  "New user",
+  `<label data-create-only>Email<input name="email" type="email" required></label>
+    <div class="row2">
+      <label>Name<input name="name" maxlength="80"></label>
+      <label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>
+    </div>
+    <fieldset><legend>Projects</legend><div class="checks" data-projects></div></fieldset>
+    <label class="check" data-edit-only><input type="checkbox" name="disabled"> Disabled (cannot sign in)</label>`,
+  "Save",
+)}
+${dialog(
+  "password-dlg",
+  "Change password",
+  `<label>Current password<input name="current_password" type="password" autocomplete="current-password" required></label>
+    <label>New password <small>(12+ characters)</small><input name="new_password" type="password" autocomplete="new-password" minlength="12" required></label>`,
+  "Change password",
+)}
+${dialog("key-dlg", "New API key", `<label>Label <small>(optional)</small><input name="label" maxlength="60" placeholder="Production server"></label>`, "Create key")}
+
+<dialog id="reveal-dlg">
+  <form method="dialog" class="dlg">
+    <h3 data-title>Save this now</h3>
+    <p class="dim small" data-note>This is shown only once.</p>
+    <div class="reveal-list" data-items></div>
+    <div class="dlg-actions"><button class="btn btn-primary" value="ok">I've saved it</button></div>
   </form>
 </dialog>
 <div class="toast" id="toast" role="status"></div>`;
@@ -129,6 +286,6 @@ if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount
     css: ["admin.css"],
     js: ["admin.js"],
     body,
-    bodyAttrs: `data-public-url="${esc(config.publicUrl)}" data-symbol="${esc(config.token.symbol)}" data-simulation="${config.allowSimulation ? "1" : ""}"`,
+    bodyAttrs: `data-public-url="${esc(config.publicUrl)}"`,
   });
 }

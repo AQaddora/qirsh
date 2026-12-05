@@ -2,7 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Config } from "./config.js";
 import type { DB } from "./db.js";
 import { newId } from "./ids.js";
+import { assertPublicUrl } from "./net-guard.js";
 import type { InvoiceEventType, InvoiceRow } from "./invoices.js";
+import type { ProjectService } from "./projects.js";
 import { invoiceToJson } from "./serialize.js";
 
 export const SIGNATURE_HEADER = "TronGate-Signature";
@@ -34,6 +36,7 @@ export function verifySignature(
 export interface WebhookEventRow {
   id: string;
   invoice_id: string;
+  project_id: string | null;
   type: string;
   payload: string;
   status: "pending" | "delivered" | "failed";
@@ -57,6 +60,7 @@ export class WebhookDispatcher {
   constructor(
     private readonly db: DB,
     private readonly config: Config,
+    private readonly projects: ProjectService,
     private readonly log: Logger,
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
@@ -64,7 +68,9 @@ export class WebhookDispatcher {
 
   /** Records an event in the outbox. Delivery happens asynchronously with retries. */
   enqueue(invoice: InvoiceRow, type: InvoiceEventType) {
-    if (!this.config.webhookUrl || !DELIVERED_EVENTS.includes(type)) return;
+    if (!DELIVERED_EVENTS.includes(type)) return;
+    const project = this.projects.get(invoice.project_id);
+    if (!project?.webhook_url) return;
     const now = this.now();
     const id = newId("evt");
     const payload = JSON.stringify({
@@ -75,10 +81,10 @@ export class WebhookDispatcher {
     });
     this.db
       .prepare(
-        `INSERT INTO webhook_events (id, invoice_id, type, payload, status, attempts, next_attempt_at, created_at)
-         VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)`,
+        `INSERT INTO webhook_events (id, invoice_id, project_id, type, payload, status, attempts, next_attempt_at, created_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
       )
-      .run(id, invoice.id, type, payload, now, now);
+      .run(id, invoice.id, project.id, type, payload, now, now);
     setImmediate(() => void this.flush());
   }
 
@@ -91,21 +97,24 @@ export class WebhookDispatcher {
     if (this.timer) clearInterval(this.timer);
   }
 
-  list(limit = 50): WebhookEventRow[] {
-    return this.db.prepare("SELECT * FROM webhook_events ORDER BY created_at DESC LIMIT ?").all(limit) as WebhookEventRow[];
+  list(projectId?: string, limit = 50): WebhookEventRow[] {
+    if (!projectId) return this.db.prepare("SELECT * FROM webhook_events ORDER BY created_at DESC LIMIT ?").all(limit) as WebhookEventRow[];
+    return this.db
+      .prepare("SELECT * FROM webhook_events WHERE project_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(projectId, limit) as WebhookEventRow[];
   }
 
   /** Re-queues an event (e.g. after fixing the merchant endpoint). */
-  retry(id: string): boolean {
+  retry(projectId: string, id: string): boolean {
     const res = this.db
-      .prepare("UPDATE webhook_events SET status='pending', next_attempt_at=? WHERE id=?")
-      .run(this.now(), id);
+      .prepare("UPDATE webhook_events SET status='pending', next_attempt_at=? WHERE id=? AND project_id=?")
+      .run(this.now(), id, projectId);
     if (res.changes) setImmediate(() => void this.flush());
     return res.changes > 0;
   }
 
   async flush(): Promise<void> {
-    if (this.running || !this.config.webhookUrl || !this.config.webhookSecret) return;
+    if (this.running) return;
     this.running = true;
     try {
       const due = this.db
@@ -117,17 +126,52 @@ export class WebhookDispatcher {
     }
   }
 
+  /** Sends a signed `ping` event right away so a merchant can check their endpoint and signature code. */
+  async ping(projectId: string): Promise<{ ok: boolean; status: number | null; error: string | null }> {
+    const project = this.projects.get(projectId);
+    if (!project?.webhook_url) return { ok: false, status: null, error: "No webhook URL configured." };
+    const id = newId("evt");
+    const payload = JSON.stringify({ id, type: "ping", created_at: new Date(this.now()).toISOString(), data: { project_id: project.id } });
+    try {
+      if (!this.config.allowPrivateWebhooks && !project.env_managed) await assertPublicUrl(project.webhook_url);
+      const res = await this.fetchImpl(project.webhook_url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent": "TronGate-Webhooks/1.0",
+          [SIGNATURE_HEADER]: signPayload(payload, project.webhook_secret),
+          "TronGate-Event-Id": id,
+        },
+        body: payload,
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+      return { ok: res.ok, status: res.status, error: res.ok ? null : `HTTP ${res.status}` };
+    } catch (err) {
+      return { ok: false, status: null, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   private async deliver(evt: WebhookEventRow) {
-    const url = this.config.webhookUrl!;
+    // URL and secret are read at delivery time, so fixing a project's endpoint applies to queued retries.
+    const project = evt.project_id ? this.projects.get(evt.project_id) : undefined;
+    if (!project?.webhook_url) {
+      this.db
+        .prepare("UPDATE webhook_events SET status='failed', last_error=? WHERE id=?")
+        .run("No webhook URL configured for this project", evt.id);
+      return;
+    }
+    const url = project.webhook_url;
     let statusCode: number | null = null;
     let error: string | null = null;
     try {
+      if (!this.config.allowPrivateWebhooks && !project.env_managed) await assertPublicUrl(url);
       const res = await this.fetchImpl(url, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "user-agent": "TronGate-Webhooks/1.0",
-          [SIGNATURE_HEADER]: signPayload(evt.payload, this.config.webhookSecret!),
+          [SIGNATURE_HEADER]: signPayload(evt.payload, project.webhook_secret),
           "TronGate-Event-Id": evt.id,
         },
         body: evt.payload,

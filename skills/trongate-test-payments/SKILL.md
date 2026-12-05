@@ -7,11 +7,13 @@ description: Test a TronGate USDT (TRC-20) integration end to end — simulated 
 
 ## Level 1 — Simulated payments (no wallet needed)
 
-Run the gateway on a testnet with simulation on:
+Use a testnet project with simulation on. On a hosted gateway: Admin → **+ New project** → *Nile testnet* + *Allow simulated payments*, then use that project's API key and webhook secret. Locally, single-store mode is quickest:
 
 ```bash
 NETWORK=nile ALLOW_SIMULATION=true WEBHOOK_URL=http://localhost:3000/webhooks/trongate ... npm run dev
 ```
+
+(Webhook URLs on localhost/private networks are only allowed for env-configured projects, or with `ALLOW_PRIVATE_WEBHOOKS=true`. Use the dashboard's **Send test event** button to check the endpoint and signature code.)
 
 ```bash
 # create

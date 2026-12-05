@@ -59,14 +59,15 @@ export async function setup(env: Record<string, string> = {}) {
     WEBHOOK_SECRET,
     PUBLIC_URL: "https://pay.example.com",
     DATABASE_PATH: ":memory:",
+    ALLOW_PRIVATE_WEBHOOKS: "true",
     ...env,
   });
   const db = openDatabase(":memory:");
   const chain = new FakeChain();
-  const delivered: { headers: Record<string, string>; body: string }[] = [];
+  const delivered: { url: string; headers: Record<string, string>; body: string }[] = [];
   let webhookStatus = 200;
-  const webhookFetch = (async (_url: string | URL, init?: RequestInit) => {
-    delivered.push({ headers: init!.headers as Record<string, string>, body: String(init!.body) });
+  const webhookFetch = (async (url: string | URL, init?: RequestInit) => {
+    delivered.push({ url: String(url), headers: init!.headers as Record<string, string>, body: String(init!.body) });
     return new Response("ok", { status: webhookStatus });
   }) as typeof fetch;
 

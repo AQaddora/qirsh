@@ -6,6 +6,8 @@ export type Locale = "en" | "ar";
 export interface Invoice {
   id: string;
   object: "invoice";
+  /** The project (store) this invoice belongs to. */
+  project_id: string;
   status: InvoiceStatus;
   order_id: string | null;
   /** The price you asked for, e.g. "25". */
