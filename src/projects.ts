@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { Config, Network, NetworkInfo } from "./config.js";
+import { sweepFeeDefault, type Config, type Network, type NetworkInfo } from "./config.js";
 import type { DB } from "./db.js";
 import { newId } from "./ids.js";
 import { InvoiceError } from "./invoices.js";
@@ -23,7 +23,13 @@ export interface ProjectRow {
   deposit_mode: "amount" | "forwarder";
   /** Factory used for new forwarder invoices. Set when the mode is enabled. */
   forwarder_factory: string | null;
+  /** Sweep fee per forwarder invoice, base units. NULL follows SWEEP_FEE_DEFAULT. */
+  sweep_fee: number | null;
+  /** Who pays the sweep fee: deducted from what the wallet receives, or added to what the customer pays. */
+  sweep_fee_payer: SweepFeePayer;
 }
+
+export type SweepFeePayer = "merchant" | "customer";
 
 export interface ApiKeyRow {
   id: string;
@@ -47,6 +53,9 @@ export interface ProjectInput {
   status?: "active" | "disabled";
   depositMode?: "amount" | "forwarder";
   forwarderFactory?: string | null;
+  /** Base units; null resets to SWEEP_FEE_DEFAULT. */
+  sweepFee?: number | null;
+  sweepFeePayer?: SweepFeePayer;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -74,6 +83,23 @@ export class ProjectService {
 
   get(id: string): ProjectRow | undefined {
     return this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
+  }
+
+  /**
+   * The fee collector must never be a project wallet: fees and a store's revenue would mix in one address, and a
+   * deposit address bound to it could not tell the two apart. Checked for every project at startup (the collector
+   * comes from the environment) and whenever a project's wallet or network changes.
+   */
+  assertCollectorsDistinct(): void {
+    for (const p of this.list()) {
+      const collector = this.config.networks[p.network]?.feeCollector;
+      if (collector && p.merchant_address === collector) {
+        throw new Error(
+          `Invalid configuration: FEE_COLLECTOR_ADDRESS for ${p.network} is the wallet of project "${p.name}" (${p.id}). ` +
+            "The fee collector must be a separate wallet.",
+        );
+      }
+    }
   }
 
   list(ids?: string[]): ProjectRow[] {
@@ -104,15 +130,17 @@ export class ProjectService {
       updated_at: now,
       deposit_mode: input.depositMode ?? "amount",
       forwarder_factory: input.forwarderFactory ?? null,
+      sweep_fee: input.sweepFee ?? null,
+      sweep_fee_payer: input.sweepFeePayer ?? "merchant",
     };
     this.validate(row);
     this.guardUnique(() =>
       this.db
         .prepare(
           `INSERT INTO projects (id, name, network, merchant_address, webhook_url, webhook_secret, brand_color, invoice_ttl_minutes,
-             allow_simulation, status, env_managed, created_at, updated_at, deposit_mode, forwarder_factory)
+             allow_simulation, status, env_managed, created_at, updated_at, deposit_mode, forwarder_factory, sweep_fee, sweep_fee_payer)
            VALUES (@id, @name, @network, @merchant_address, @webhook_url, @webhook_secret, @brand_color, @invoice_ttl_minutes,
-             @allow_simulation, @status, @env_managed, @created_at, @updated_at, @deposit_mode, @forwarder_factory)`,
+             @allow_simulation, @status, @env_managed, @created_at, @updated_at, @deposit_mode, @forwarder_factory, @sweep_fee, @sweep_fee_payer)`,
         )
         .run(row),
     );
@@ -135,6 +163,8 @@ export class ProjectService {
       updated_at: this.now(),
       deposit_mode: input.depositMode ?? current.deposit_mode,
       forwarder_factory: input.forwarderFactory === undefined ? current.forwarder_factory : input.forwarderFactory,
+      sweep_fee: input.sweepFee === undefined ? current.sweep_fee : input.sweepFee,
+      sweep_fee_payer: input.sweepFeePayer ?? current.sweep_fee_payer,
     };
     if (next.deposit_mode === "forwarder" && next.network !== current.network && input.forwarderFactory === undefined) {
       // A factory belongs to one network: moving a forwarder project needs that network's factory.
@@ -154,7 +184,8 @@ export class ProjectService {
         .prepare(
           `UPDATE projects SET name=@name, network=@network, merchant_address=@merchant_address, webhook_url=@webhook_url,
              brand_color=@brand_color, invoice_ttl_minutes=@invoice_ttl_minutes, allow_simulation=@allow_simulation,
-             status=@status, updated_at=@updated_at, deposit_mode=@deposit_mode, forwarder_factory=@forwarder_factory WHERE id=@id`,
+             status=@status, updated_at=@updated_at, deposit_mode=@deposit_mode, forwarder_factory=@forwarder_factory,
+             sweep_fee=@sweep_fee, sweep_fee_payer=@sweep_fee_payer WHERE id=@id`,
         )
         .run(next),
     );
@@ -178,6 +209,11 @@ export class ProjectService {
     }
     if (p.webhook_url && !/^https?:\/\//i.test(p.webhook_url)) throw new InvoiceError("webhook_url must be an http(s) URL.");
     if (p.deposit_mode !== "amount" && p.deposit_mode !== "forwarder") throw new InvoiceError("deposit_mode must be amount or forwarder.");
+    if (p.sweep_fee != null && !(Number.isSafeInteger(p.sweep_fee) && p.sweep_fee >= 0)) throw new InvoiceError("sweep_fee must be zero or a positive amount.");
+    if (p.sweep_fee_payer !== "merchant" && p.sweep_fee_payer !== "customer") throw new InvoiceError("sweep_fee_payer must be merchant or customer.");
+    if (p.merchant_address === this.config.networks[p.network].feeCollector) {
+      throw new InvoiceError("The project wallet must not be the operator's fee collector address.", 409, "wallet_is_fee_collector");
+    }
     if (p.deposit_mode === "forwarder" && !(p.forwarder_factory && isValidTronAddress(p.forwarder_factory))) {
       throw new InvoiceError("Forwarder mode needs a forwarder factory for the project's network.", 409, "forwarder_requirements");
     }
@@ -326,4 +362,9 @@ export class ProjectService {
       return project;
     })();
   }
+}
+
+/** The sweep fee a project is set to pay per forwarder invoice, base units: its own value or SWEEP_FEE_DEFAULT. */
+export function projectSweepFee(project: Pick<ProjectRow, "sweep_fee" | "network">, config: Config): number {
+  return project.sweep_fee ?? sweepFeeDefault(config, project.network);
 }

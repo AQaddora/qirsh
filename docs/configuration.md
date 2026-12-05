@@ -68,6 +68,9 @@ All optional. Unique-amount mode needs none of them. See the [operator guide](op
 |---|---|---|
 | `FEE_PAYER_PRIVATE_KEY_FILE` | | Path to a file with the fee wallet's private key (64 hex characters). Preferred |
 | `FEE_PAYER_PRIVATE_KEY` | | The key itself. Set this or the `_FILE` form, never both. Never a merchant wallet's key |
+| `FEE_PAYER_PRIVATE_KEY_FILE_MAINNET` | | Key file used only for mainnet. Overrides the general key there |
+| `FEE_PAYER_PRIVATE_KEY_FILE_NILE` | | Key file used only for Nile. Overrides the general key there |
+| `FEE_PAYER_PRIVATE_KEY_FILE_SHASTA` | | Key file used only for Shasta. Overrides the general key there |
 | `FORWARDER_FACTORY_MAINNET` | | Factory contract on mainnet. Verified on-chain before any address is derived from it |
 | `FORWARDER_FACTORY_NILE` | | Factory contract on Nile |
 | `FORWARDER_FACTORY_SHASTA` | | Factory contract on Shasta |
@@ -78,11 +81,29 @@ All optional. Unique-amount mode needs none of them. See the [operator guide](op
 | `FORWARDER_MAX_OPEN_INVOICES` | `2000` | Open forwarder invoices per project, 1 to 1000000. Above it, creation answers `503 too_many_open_invoices` |
 | `FEE_WALLET_MIN_TRX` | `100` | The dashboard and logs warn when the fee wallet holds less |
 
-Rules checked at start:
+Each network signs with its own key file when `FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK>` is set, and with the general key (`FEE_PAYER_PRIVATE_KEY` or `FEE_PAYER_PRIVATE_KEY_FILE`) otherwise. TRON transactions carry no chain id, so a key that signs for a testnet can be tricked into signing transactions that are valid on mainnet. With one key file per network, one instance can serve mainnet and Nile without sharing a key. Separate instances per network are still the simplest setup.
 
-- `DEPOSIT_MODE=forwarder` needs a fee key and `FORWARDER_FACTORY_<NETWORK>`.
-- TRX amounts take at most 6 decimals; `SWEEP_MIN_AMOUNT` and `SWEEP_STRAY_MIN_AMOUNT` take at most the token's decimals.
-- If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning. TRON transactions carry no chain id, so use a separate instance and key for testnets.
+### Network fees
+
+All optional. With no collector, no fee is charged. See [Network fees](network-fees.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `FEE_COLLECTOR_ADDRESS` | | The operator's wallet that receives sweep fees (USDT), on every network. Its key must not be on the server. Unset means no fees |
+| `FEE_COLLECTOR_ADDRESS_MAINNET` | | Collector for mainnet. Overrides `FEE_COLLECTOR_ADDRESS` there |
+| `FEE_COLLECTOR_ADDRESS_NILE` | | Collector for Nile |
+| `FEE_COLLECTOR_ADDRESS_SHASTA` | | Collector for Shasta |
+| `SWEEP_FEE_DEFAULT` | `0` | Fee per forwarder invoice, in token units (for example `1.5`), for projects that have not set their own `sweep_fee`. `0` charges nothing |
+| `TRX_USDT_RATE` | | What one TRX costs in the token, for example `0.28`. Only used by the dashboard to recommend a fee and to compare fees collected with TRX spent. An admin can override it on the *Fee wallet* tab |
+
+Changing any of these affects new invoices only. Each invoice keeps the fee and collector it was created with.
+
+### Rules checked at start
+
+- `DEPOSIT_MODE=forwarder` needs a fee key for `NETWORK` (general or per-network) and `FORWARDER_FACTORY_<NETWORK>`.
+- TRX amounts take at most 6 decimals. `SWEEP_MIN_AMOUNT`, `SWEEP_STRAY_MIN_AMOUNT` and `SWEEP_FEE_DEFAULT` take at most the token's decimals. `TRX_USDT_RATE` must be a positive decimal.
+- A fee collector must not be a fee wallet, the token contract, the forwarder factory or `MERCHANT_ADDRESS`.
+- If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning naming the `FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK>` variables to set.
 
 ## Landing and legal pages
 
@@ -96,15 +117,3 @@ Rules checked at start:
 | `LEGAL_EFFECTIVE_DATE` | | Free text shown as the effective date, for example `1 January 2027`. While empty, the same banner shows |
 
 The legal pages are templates. Have a lawyer review them before you rely on them. The source is in [`legal/`](../legal/).
-
-## Network fees (forwarder mode, pending)
-
-These variables arrive with the per-project network fee, which is still being built. Names may change before it ships. See [Network fees](network-fees.md).
-
-| Variable | Default | Description |
-|---|---|---|
-| `SWEEP_FEE_DEFAULT` | `0` | Default `sweep_fee` (USDT per invoice) for projects that do not set one. `0` charges nothing |
-| `FEE_COLLECTOR_ADDRESS` | | Operator wallet that receives the fees. Unset means no fees are charged |
-| `FEE_COLLECTOR_ADDRESS_<NETWORK>` | | Per-network override, for example `FEE_COLLECTOR_ADDRESS_NILE` |
-| `TRX_USDT_RATE` | | TRX price in USDT. Lets the dashboard recommend a fee from recent sweep costs |
-| `FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK>` | | A separate fee key file per network, for example `FEE_PAYER_PRIVATE_KEY_FILE_MAINNET` |

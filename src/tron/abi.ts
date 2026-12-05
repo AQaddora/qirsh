@@ -45,7 +45,7 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-/** First 4 bytes of keccak256(signature), e.g. selector("flush(address,bytes32,address)") = 3ce3efa9. */
+/** First 4 bytes of keccak256(signature), e.g. selector("feesPaid(address[])") = 3a28687d. */
 export function selector(signature: string): Uint8Array {
   return keccak_256(new TextEncoder().encode(signature)).slice(0, 4);
 }

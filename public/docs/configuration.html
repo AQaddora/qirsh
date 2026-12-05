@@ -251,6 +251,21 @@
 <td>The key itself. Set this or the <code>_FILE</code> form, never both. Never a merchant wallet&#39;s key</td>
 </tr>
 <tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE_MAINNET</code></td>
+<td></td>
+<td>Key file used only for mainnet. Overrides the general key there</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE_NILE</code></td>
+<td></td>
+<td>Key file used only for Nile. Overrides the general key there</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE_SHASTA</code></td>
+<td></td>
+<td>Key file used only for Shasta. Overrides the general key there</td>
+</tr>
+<tr>
 <td><code>FORWARDER_FACTORY_MAINNET</code></td>
 <td></td>
 <td>Factory contract on mainnet. Verified on-chain before any address is derived from it</td>
@@ -297,11 +312,56 @@
 </tr>
 </tbody></table>
 </div>
-<p>Rules checked at start:</p>
+<p>Each network signs with its own key file when <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code> is set, and with the general key (<code>FEE_PAYER_PRIVATE_KEY</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE</code>) otherwise. TRON transactions carry no chain id, so a key that signs for a testnet can be tricked into signing transactions that are valid on mainnet. With one key file per network, one instance can serve mainnet and Nile without sharing a key. Separate instances per network are still the simplest setup.</p>
+<h3 id="network-fees"><a class="anchor" href="#network-fees" aria-hidden="true" tabindex="-1">#</a>Network fees</h3>
+<p>All optional. With no collector, no fee is charged. See <a href="/docs/network-fees">Network fees</a>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>FEE_COLLECTOR_ADDRESS</code></td>
+<td></td>
+<td>The operator&#39;s wallet that receives sweep fees (USDT), on every network. Its key must not be on the server. Unset means no fees</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS_MAINNET</code></td>
+<td></td>
+<td>Collector for mainnet. Overrides <code>FEE_COLLECTOR_ADDRESS</code> there</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS_NILE</code></td>
+<td></td>
+<td>Collector for Nile</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS_SHASTA</code></td>
+<td></td>
+<td>Collector for Shasta</td>
+</tr>
+<tr>
+<td><code>SWEEP_FEE_DEFAULT</code></td>
+<td><code>0</code></td>
+<td>Fee per forwarder invoice, in token units (for example <code>1.5</code>), for projects that have not set their own <code>sweep_fee</code>. <code>0</code> charges nothing</td>
+</tr>
+<tr>
+<td><code>TRX_USDT_RATE</code></td>
+<td></td>
+<td>What one TRX costs in the token, for example <code>0.28</code>. Only used by the dashboard to recommend a fee and to compare fees collected with TRX spent. An admin can override it on the <em>Fee wallet</em> tab</td>
+</tr>
+</tbody></table>
+</div>
+<p>Changing any of these affects new invoices only. Each invoice keeps the fee and collector it was created with.</p>
+<h3 id="rules-checked-at-start"><a class="anchor" href="#rules-checked-at-start" aria-hidden="true" tabindex="-1">#</a>Rules checked at start</h3>
 <ul>
-<li><code>DEPOSIT_MODE=forwarder</code> needs a fee key and <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code>.</li>
-<li>TRX amounts take at most 6 decimals; <code>SWEEP_MIN_AMOUNT</code> and <code>SWEEP_STRAY_MIN_AMOUNT</code> take at most the token&#39;s decimals.</li>
-<li>If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning. TRON transactions carry no chain id, so use a separate instance and key for testnets.</li>
+<li><code>DEPOSIT_MODE=forwarder</code> needs a fee key for <code>NETWORK</code> (general or per-network) and <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code>.</li>
+<li>TRX amounts take at most 6 decimals. <code>SWEEP_MIN_AMOUNT</code>, <code>SWEEP_STRAY_MIN_AMOUNT</code> and <code>SWEEP_FEE_DEFAULT</code> take at most the token&#39;s decimals. <code>TRX_USDT_RATE</code> must be a positive decimal.</li>
+<li>A fee collector must not be a fee wallet, the token contract, the forwarder factory or <code>MERCHANT_ADDRESS</code>.</li>
+<li>If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning naming the <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code> variables to set.</li>
 </ul>
 <h2 id="landing-and-legal-pages"><a class="anchor" href="#landing-and-legal-pages" aria-hidden="true" tabindex="-1">#</a>Landing and legal pages</h2>
 <div class="table-wrap"><table>
@@ -345,43 +405,6 @@
 </tbody></table>
 </div>
 <p>The legal pages are templates. Have a lawyer review them before you rely on them. The source is in <a href="https://github.com/AQaddora/usdt-payment-gateway/tree/main/legal" rel="noopener noreferrer"><code>legal/</code></a>.</p>
-<h2 id="network-fees-forwarder-mode-pending"><a class="anchor" href="#network-fees-forwarder-mode-pending" aria-hidden="true" tabindex="-1">#</a>Network fees (forwarder mode, pending)</h2>
-<p>These variables arrive with the per-project network fee, which is still being built. Names may change before it ships. See <a href="/docs/network-fees">Network fees</a>.</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th>Variable</th>
-<th>Default</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>SWEEP_FEE_DEFAULT</code></td>
-<td><code>0</code></td>
-<td>Default <code>sweep_fee</code> (USDT per invoice) for projects that do not set one. <code>0</code> charges nothing</td>
-</tr>
-<tr>
-<td><code>FEE_COLLECTOR_ADDRESS</code></td>
-<td></td>
-<td>Operator wallet that receives the fees. Unset means no fees are charged</td>
-</tr>
-<tr>
-<td><code>FEE_COLLECTOR_ADDRESS_&lt;NETWORK&gt;</code></td>
-<td></td>
-<td>Per-network override, for example <code>FEE_COLLECTOR_ADDRESS_NILE</code></td>
-</tr>
-<tr>
-<td><code>TRX_USDT_RATE</code></td>
-<td></td>
-<td>TRX price in USDT. Lets the dashboard recommend a fee from recent sweep costs</td>
-</tr>
-<tr>
-<td><code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code></td>
-<td></td>
-<td>A separate fee key file per network, for example <code>FEE_PAYER_PRIVATE_KEY_FILE_MAINNET</code></td>
-</tr>
-</tbody></table>
-</div>
 
     <nav class="pager" aria-label="Previous and next page">
       <a class="pager-prev" href="/docs/hosting"><span>Previous</span>Hosting</a>
@@ -389,7 +412,7 @@
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/configuration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li><li><a href="#network-fees-forwarder-mode-pending">Network fees (forwarder mode, pending)</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li></ul></aside>
 </div>
 </body>
 </html>

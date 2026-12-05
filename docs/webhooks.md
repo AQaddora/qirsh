@@ -43,6 +43,26 @@ Answer `2xx` to event types you don't know. New types may be added.
 
 `data.invoice` is the full [invoice object](api.md#the-invoice-object) at the time of the event, shortened here. A `ping` carries `data: { "project_id": "prj_..." }` instead.
 
+### Forwarder invoices with a network fee
+
+When the operator charges a [network fee](network-fees.md) on a forwarder project, the invoice in every event carries it:
+
+```json
+{
+  "id": "inv_Luonp2fQ0b8rR1cS9yZ5w08",
+  "status": "paid",
+  "order_id": "ORDER-1001",
+  "amount": "49.9",
+  "amount_due": "51.4",
+  "amount_paid": "51.4",
+  "network_fee": { "amount": "1.5", "payer": "customer", "collector": "TCo11ector..." },
+  "amount_net": "49.9",
+  "deposit_mode": "forwarder"
+}
+```
+
+The rules do not change. Fulfil on `invoice.paid` only, and compare `amount_paid` with **your own price** for the order (here 49.90), not with `amount_due`: when the customer pays the fee, `amount_due` includes it. `amount_net` is what reached the project wallet, for your books. The later `invoice.swept` event adds `sweep.amount_swept` (to the wallet) and `sweep.fee_paid` (to the collector). It is for accounting and never triggers fulfilment. In unique-amount mode and without a fee, `network_fee` is `null`.
+
 ## Headers
 
 | Header | Value |

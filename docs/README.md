@@ -11,8 +11,8 @@ TronGate is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store'
 
 - [Hosting guide](hosting.md): Docker, Node with systemd, nginx or Caddy with HTTPS, backups, upgrades, monitoring.
 - [Configuration](configuration.md): every environment variable, its default and its limits.
-- [Operator guide](operator-guide.md): the admin console, projects, users, API keys, forwarder setup, the admin CLI.
-- [Network fees](network-fees.md): the per-project fee for forwarder sweeps (draft, pending implementation).
+- [Operator guide](operator-guide.md): the admin console, projects and their wallets, users, API keys, password confirmation, the activity log, forwarder setup, the admin CLI.
+- [Network fees](network-fees.md): the per-project USDT fee that covers forwarder sweeps, who pays it, and how it is bound to each deposit address.
 
 ## Integrate a store
 

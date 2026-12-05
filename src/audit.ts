@@ -8,6 +8,8 @@ export type AuditAction =
   | "project.network_changed"
   | "project.deposit_mode_changed"
   | "project.status_changed"
+  | "project.sweep_fee_changed"
+  | "project.sweep_fee_payer_changed"
   | "project.webhook_secret_rotated"
   | "project.api_key_revoked"
   | "user.role_changed"

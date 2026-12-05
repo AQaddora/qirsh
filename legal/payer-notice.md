@@ -12,7 +12,7 @@ Before you pay:
 
 - Send only USDT on the TRON network (TRC-20). Other networks or coins can be lost.
 - Send it to the address shown on the checkout page.
-- Send the exact amount shown, before the timer runs out.
+- Send the exact amount shown, before the timer runs out. If the checkout shows a network fee, it is already included in that amount and goes to {{OPERATOR_NAME}} to cover the cost of moving your payment to the merchant.
 
 Blockchain payments are final. Nobody can cancel or reverse them once they are sent. Tether, the issuer of USDT, can freeze addresses and the tokens held at them; neither {{OPERATOR_NAME}} nor this software controls that.
 

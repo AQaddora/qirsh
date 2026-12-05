@@ -1,15 +1,20 @@
 /**
  * Sweeper: moves confirmed funds from forwarder deposit addresses to the project wallet bound into each address.
  *
- * The fee payer only pays energy. Every flush can only pay `forwarder_destination` (the destination is hashed into
- * the deposit address), so the worst a bug here can do is waste TRX: the daily budget, the per-transaction fee cap
- * and the sweep minimums bound that. Nothing in this file changes an invoice's payment status.
+ * The fee payer only pays energy. Every flush can only pay `forwarder_destination`, plus at most the invoice's
+ * `fee_amount` in total to its `fee_collector` (destination, collector and fee are hashed into the deposit address
+ * and the address itself remembers what it has paid), so the worst a bug here can do is waste TRX: the daily
+ * budget, the per-transaction fee cap and the sweep minimums bound that. Nothing in this file changes an invoice's
+ * payment status.
+ *
+ * Books: `amount_swept` is everything that left the address, `fee_paid` the part of it that went to the collector.
  */
 import { sweepMinimums, type Config, type Network } from "./config.js";
 import type { DB } from "./db.js";
 import type { ForwarderService } from "./forwarders.js";
 import { InvoiceError, type InvoiceRow, type InvoiceService } from "./invoices.js";
 import { formatAmount } from "./money.js";
+import { FORWARDER_VERSION } from "./tron/create2.js";
 import type { Asset, FeeWalletStatus, FlushRequest, ForwarderChain, TxStatus } from "./tron/forwarder-chain.js";
 import { TronRpcError } from "./tron/rpc.js";
 import { TxVerificationError } from "./tron/tx.js";
@@ -29,7 +34,10 @@ export interface SweepTxRow {
   reason: "paid" | "stray" | "manual" | "recover";
   status: "signed" | "broadcast" | "success" | "failed" | "dropped";
   amount_expected: string | null;
+  /** Everything that left the address in this transaction (to the wallet and to the fee collector). */
   amount_moved: string | null;
+  /** The part of amount_moved that went to the fee collector. */
+  fee_taken: string | null;
   fee_limit_sun: number;
   expiration: number;
   energy_used: number | null;
@@ -72,6 +80,10 @@ const SOLIDIFY_GRACE_MS = 10 * MIN;
 /** A balance that outlives a "flushed by someone else" by this long reopens the books. */
 const HEAL_AFTER_MS = 15 * MIN;
 const HELD_MESSAGE = "held at the deposit address (below the automatic sweep minimum)";
+/** The dust rule: a balance that does not exceed the unpaid network fee is never swept automatically. */
+const HELD_FEE_MESSAGE = "held at the deposit address (the balance does not exceed the network fee)";
+const LEGACY_MESSAGE =
+  "this deposit address belongs to the previous contract version; flush it by hand through its factory (see contracts/README.md)";
 
 const assetKey = (a: Asset) => (a.kind === "trx" ? "TRX" : a.contract);
 const assetOf = (key: string): Asset => (key === "TRX" ? { kind: "trx" } : { kind: "token", contract: key });
@@ -127,9 +139,10 @@ export class Sweeper {
     if (inv.sweep_status === "queued" || inv.sweep_status === "broadcast" || inv.sweep_status === "failed") return;
     const outstanding = inv.amount_received - inv.amount_swept;
     if (outstanding <= 0) return;
-    if (outstanding < this.automaticMinimum(inv)) {
-      if (inv.sweep_status !== "skipped") {
-        this.db.prepare("UPDATE invoices SET sweep_status = 'skipped', sweep_error = ? WHERE id = ?").run(HELD_MESSAGE, inv.id);
+    const hold = isLegacy(inv) ? LEGACY_MESSAGE : outstanding < this.automaticMinimum(inv) ? HELD_MESSAGE : outstanding <= feeDue(inv) ? HELD_FEE_MESSAGE : undefined;
+    if (hold) {
+      if (inv.sweep_status !== "skipped" || inv.sweep_error !== hold) {
+        this.db.prepare("UPDATE invoices SET sweep_status = 'skipped', sweep_error = ? WHERE id = ?").run(hold, inv.id);
       }
       return;
     }
@@ -152,6 +165,7 @@ export class Sweeper {
     const inv = this.invoices.get(invoiceId);
     if (!inv || inv.project_id !== projectId) throw new InvoiceError("Invoice not found.", 404, "not_found");
     if (inv.deposit_mode !== "forwarder") throw new InvoiceError("This invoice has no deposit address to sweep.", 409, "invalid_state");
+    if (isLegacy(inv)) throw new InvoiceError(`This invoice cannot be swept here: ${LEGACY_MESSAGE}.`, 409, "legacy_forwarder");
     if (inv.sweep_status === "queued" || inv.sweep_status === "broadcast") return inv;
     const pending = Math.max(inv.amount_received - inv.amount_swept, inv.deposit_balance);
     if (pending <= 0) throw new InvoiceError("Nothing is waiting at this deposit address.", 409, "nothing_to_sweep");
@@ -162,6 +176,10 @@ export class Sweeper {
         409,
         "below_minimum",
       );
+    }
+    if (!opts.force && pending <= feeDue(inv)) {
+      // The contract takes no fee from a balance this small, so the operator would pay for the sweep alone.
+      throw new InvoiceError("The balance does not exceed the network fee, so no fee would be collected for this sweep. An admin can force it.", 409, "below_minimum");
     }
     this.overrides.set(inv.id, opts.force ? "forced" : "manual");
     this.db
@@ -174,10 +192,11 @@ export class Sweeper {
   async recover(invoiceId: string, asset: Asset): Promise<{ txId: string; amount: string }> {
     const inv = this.invoices.get(invoiceId);
     if (!inv || inv.deposit_mode !== "forwarder" || !inv.forwarder_factory) throw new InvoiceError("Invoice with a deposit address not found.", 404, "not_found");
+    if (isLegacy(inv)) throw new InvoiceError(`This invoice cannot be recovered here: ${LEGACY_MESSAGE}.`, 409, "legacy_forwarder");
     if (asset.kind === "token" && asset.contract === inv.token_contract) {
       throw new InvoiceError("Use Sweep now for the invoice's own token.", 409, "invalid_state");
     }
-    const chain = this.requireChain();
+    const chain = this.requireChain(inv.network);
     const req = this.request(inv, asset);
     const est = await chain.estimateFlush(req);
     if (!est.ok) throw new InvoiceError(`The flush would fail: ${est.reason}`, 409, "flush_reverts");
@@ -221,7 +240,8 @@ export class Sweeper {
       await this.resolveOpen();
       const row = this.db.prepare("SELECT * FROM sweep_txs WHERE tx_id = ?").get(txId) as SweepTxRow;
       if (row.status === "success") {
-        return { state: "success", txId, moved: BigInt(row.amount_moved ?? "0"), feeSun: row.fee_sun ?? 0, energyUsed: row.energy_used ?? 0, blockTimestamp: row.resolved_at ?? 0 };
+        const fee = BigInt(row.fee_taken ?? "0");
+        return { state: "success", txId, moved: BigInt(row.amount_moved ?? "0") - fee, fee, feeSun: row.fee_sun ?? 0, energyUsed: row.energy_used ?? 0, blockTimestamp: row.resolved_at ?? 0 };
       }
       if (row.status === "failed" || row.status === "dropped") {
         return { state: "failed", txId, reason: row.error ?? row.status, feeSun: row.fee_sun ?? 0, energyUsed: row.energy_used ?? 0 };
@@ -320,15 +340,18 @@ export class Sweeper {
    */
   private onSuccess(tx: SweepTxRow, _stale: InvoiceRow, st: Extract<TxStatus, { state: "success" }>) {
     const now = this.now();
-    const moved = safeNumber(st.moved);
+    // Everything that left the address: what reached the wallet plus the fee that reached the collector.
+    const total = st.moved + st.fee;
+    const moved = safeNumber(total);
+    const fee = safeNumber(st.fee);
     this.db.transaction(() => {
       const prev = (this.db.prepare("SELECT status FROM sweep_txs WHERE tx_id = ?").get(tx.tx_id) as { status: SweepTxRow["status"] } | undefined)?.status;
       const claimed = this.db
         .prepare(
-          `UPDATE sweep_txs SET status = 'success', amount_moved = ?, fee_sun = ?, energy_used = ?, resolved_at = ?, error = NULL
+          `UPDATE sweep_txs SET status = 'success', amount_moved = ?, fee_taken = ?, fee_sun = ?, energy_used = ?, resolved_at = ?, error = NULL
            WHERE tx_id = ? AND status IN ('signed','broadcast','dropped')`,
         )
-        .run(st.moved.toString(), st.feeSun, st.energyUsed, now, tx.tx_id);
+        .run(total.toString(), st.fee.toString(), st.feeSun, st.energyUsed, now, tx.tx_id);
       if (claimed.changes === 0) return; // already applied by another caller
       const inv = this.invoices.get(tx.invoice_id)!;
       if (tx.reason === "recover" || tx.asset !== inv.token_contract) return;
@@ -339,7 +362,8 @@ export class Sweeper {
       const credit = prev === "dropped" ? Math.max(0, Math.min(moved, inv.amount_received - inv.amount_swept)) : moved;
       this.db
         .prepare(
-          `UPDATE invoices SET amount_swept = amount_swept + ?, swept_at = CASE WHEN ? > 0 THEN ? ELSE swept_at END, deposit_changed_at = ?,
+          `UPDATE invoices SET amount_swept = amount_swept + ?, fee_paid = MIN(fee_amount, fee_paid + ?),
+             swept_at = CASE WHEN ? > 0 THEN ? ELSE swept_at END, deposit_changed_at = ?,
              sweep_status = CASE WHEN ? THEN 'swept' ELSE sweep_status END,
              sweep_error = CASE WHEN ? THEN NULL ELSE sweep_error END,
              sweep_attempts = CASE WHEN ? THEN 0 ELSE sweep_attempts END,
@@ -347,8 +371,8 @@ export class Sweeper {
              sweep_tx_id = CASE WHEN ? > 0 THEN ? ELSE sweep_tx_id END
            WHERE id = ?`,
         )
-        .run(credit, credit, now, now, ours ? 1 : 0, ours ? 1 : 0, ours ? 1 : 0, ours ? 1 : 0, credit, tx.tx_id, inv.id);
-      this.log.info({ invoiceId: inv.id, txId: tx.tx_id, moved: st.moved.toString(), credited: credit, feeSun: st.feeSun }, "sweep confirmed");
+        .run(credit, fee, credit, now, now, ours ? 1 : 0, ours ? 1 : 0, ours ? 1 : 0, ours ? 1 : 0, credit, tx.tx_id, inv.id);
+      this.log.info({ invoiceId: inv.id, txId: tx.tx_id, moved: st.moved.toString(), fee: st.fee.toString(), credited: credit, feeSun: st.feeSun }, "sweep confirmed");
       // Re-queues when more arrived meanwhile (or when a stranger flushed first and this moved nothing).
       this.reconcile(inv.id);
       if (credit > 0) this.invoices.notify(inv.id, "invoice.swept");
@@ -420,7 +444,12 @@ export class Sweeper {
   /** One sweep attempt for the invoice token. Returns the transaction id when one was signed and sent. */
   private async attempt(inv: InvoiceRow, opts: { exempt?: boolean }): Promise<string | undefined> {
     const chain = this.chain;
-    if (!chain?.feePayer) {
+    if (isLegacy(inv)) {
+      this.db.prepare("UPDATE invoices SET sweep_status = 'skipped', sweep_error = ?, sweep_next_attempt_at = NULL WHERE id = ?").run(LEGACY_MESSAGE, inv.id);
+      this.overrides.delete(inv.id);
+      return undefined;
+    }
+    if (!chain?.feePayerFor(inv.network)) {
       this.wait(inv.id, "FEE_PAYER_PRIVATE_KEY is not set", 5 * MIN);
       return undefined;
     }
@@ -448,6 +477,8 @@ export class Sweeper {
       }
       // The chain is right: someone else flushed part of it. Correct the books and sweep what is there.
       this.db.prepare("UPDATE invoices SET amount_swept = amount_received - ? WHERE id = ?").run(B, inv.id);
+      // Whoever flushed may have paid the fee already: ask the address itself.
+      await this.syncFeePaid(inv, chain);
       current = this.invoices.get(inv.id)!;
       this.log.warn({ invoiceId: inv.id, balance: B, outstanding }, "deposit balance below the books; corrected");
     }
@@ -455,8 +486,13 @@ export class Sweeper {
     const override = this.overrides.get(inv.id);
     const { min } = sweepMinimums(this.config, inv.network);
     const minimum = override === "forced" ? 1 : override === "manual" ? min : this.automaticMinimum(current);
-    if (B < minimum) {
-      this.db.prepare("UPDATE invoices SET sweep_status = 'skipped', sweep_error = ?, sweep_next_attempt_at = NULL WHERE id = ?").run(HELD_MESSAGE, inv.id);
+    // Dust rule: the contract takes the fee only from a balance larger than it. Sweeping less would cost the fee
+    // wallet TRX and collect nothing, so such a balance stays where it is until more arrives or an admin forces it.
+    const dust = override !== "forced" && B <= feeDue(current);
+    if (B < minimum || dust) {
+      this.db
+        .prepare("UPDATE invoices SET sweep_status = 'skipped', sweep_error = ?, sweep_next_attempt_at = NULL WHERE id = ?")
+        .run(B < minimum ? HELD_MESSAGE : HELD_FEE_MESSAGE, inv.id);
       this.overrides.delete(inv.id);
       return undefined;
     }
@@ -467,7 +503,19 @@ export class Sweeper {
       return undefined;
     }
     // Never send a flush that moves nothing: on an undeployed address it would pay for a deployment.
-    if (est.amount === 0n) return this.handleEmpty(inv, chain);
+    if (est.amount + est.fee === 0n) return this.handleEmpty(inv, chain);
+    // The contract cannot take more than the fee bound into the address; a dry run that says otherwise is a lie.
+    if (est.fee > BigInt(current.fee_amount)) {
+      this.countedFailure(inv.id, `dry run reports a fee of ${est.fee} base units, more than the ${current.fee_amount} bound into this address`);
+      return undefined;
+    }
+    if (est.fee === 0n && feeDue(current) > 0 && B > feeDue(current)) {
+      // The books expect a fee and the chain takes none: someone flushed (and paid it) before, or the collector
+      // cannot receive. Either way the wallet's funds are not held back for it.
+      await this.syncFeePaid(current, chain);
+      current = this.invoices.get(inv.id)!;
+      if (feeDue(current) > 0) this.log.warn({ invoiceId: inv.id, collector: current.fee_collector }, "the sweep would collect no fee although one is owed (the collector cannot receive?)");
+    }
 
     const feeLimitSun = this.feeLimit(est.energy, est.energyPriceSun);
     if (feeLimitSun === undefined) {
@@ -518,7 +566,7 @@ export class Sweeper {
 
     const reason = override ? "manual" : current.status === "paid" && current.amount_swept === 0 ? "paid" : "stray";
     this.db.transaction(() => {
-      this.insertTx(current, prepared, asset, reason, est.amount);
+      this.insertTx(current, prepared, asset, reason, est.amount + est.fee);
       this.db.prepare("UPDATE invoices SET sweep_status = 'broadcast', sweep_tx_id = ?, sweep_error = NULL WHERE id = ?").run(prepared.txId, inv.id);
     })();
     this.overrides.delete(inv.id);
@@ -554,7 +602,8 @@ export class Sweeper {
           return undefined;
         }
       }
-      // Flush is permissionless and pays only the destination: someone else swept it.
+      // Flush is permissionless and pays only the destination (and the bound fee): someone else swept it.
+      await this.syncFeePaid(inv, chain);
       this.zeroSeenAt.delete(inv.id);
       this.overrides.delete(inv.id);
       this.db
@@ -620,9 +669,37 @@ export class Sweeper {
     ).spent;
   }
 
+  /** The flush for an invoice, built only from its snapshot: these terms are what its address was derived from. */
   private request(inv: InvoiceRow, asset: Asset): FlushRequest {
     if (!inv.forwarder_factory || !inv.forwarder_destination || !inv.forwarder_salt) throw new Error(`invoice ${inv.id} has no forwarder snapshot`);
-    return { network: inv.network, factory: inv.forwarder_factory, destination: inv.forwarder_destination, salt: inv.forwarder_salt, asset };
+    if (isLegacy(inv)) throw new Error(`invoice ${inv.id}: ${LEGACY_MESSAGE}`);
+    const hasFee = inv.fee_amount > 0;
+    if (hasFee && !inv.fee_collector) throw new Error(`invoice ${inv.id} has a fee but no fee collector`);
+    return {
+      network: inv.network,
+      factory: inv.forwarder_factory,
+      destination: inv.forwarder_destination,
+      collector: hasFee ? inv.fee_collector : null,
+      feeToken: hasFee ? inv.token_contract : null,
+      fee: BigInt(inv.fee_amount),
+      salt: inv.forwarder_salt,
+      asset,
+    };
+  }
+
+  /**
+   * Reads what the deposit address has paid its collector (the factory's fee lens, solidified) and raises the books
+   * to it. Used when someone else flushed the address. Never lowers fee_paid and never throws.
+   */
+  private async syncFeePaid(inv: InvoiceRow, chain: ForwarderChain): Promise<void> {
+    if (inv.fee_amount <= 0 || inv.fee_paid >= inv.fee_amount || !inv.forwarder_factory) return;
+    try {
+      const [paid = 0n] = await chain.feesPaid({ network: inv.network, factory: inv.forwarder_factory, forwarders: [inv.pay_address], solid: true });
+      const value = Math.min(inv.fee_amount, safeNumber(paid));
+      if (value > 0) this.db.prepare("UPDATE invoices SET fee_paid = MAX(fee_paid, ?) WHERE id = ?").run(value, inv.id);
+    } catch (err) {
+      this.log.warn({ err: String(err), invoiceId: inv.id }, "could not read the fee paid by a deposit address");
+    }
   }
 
   private insertTx(inv: InvoiceRow, prepared: { txId: string; expiration: number; feeLimitSun: number }, asset: Asset, reason: SweepTxRow["reason"], expected: bigint) {
@@ -654,8 +731,8 @@ export class Sweeper {
     }
   }
 
-  private requireChain(): ForwarderChain {
-    if (!this.chain?.feePayer) throw new InvoiceError("FEE_PAYER_PRIVATE_KEY is not set on the server.", 409, "no_fee_payer");
+  private requireChain(network: Network): ForwarderChain {
+    if (!this.chain?.feePayerFor(network)) throw new InvoiceError("FEE_PAYER_PRIVATE_KEY is not set on the server.", 409, "no_fee_payer");
     return this.chain;
   }
 
@@ -664,6 +741,7 @@ export class Sweeper {
   private async refreshFeeWallets() {
     const networks = this.db.prepare("SELECT DISTINCT network FROM invoices WHERE deposit_mode = 'forwarder'").all() as { network: Network }[];
     for (const { network } of networks) {
+      if (!this.chain!.feePayerFor(network)) continue;
       try {
         const fw = await this.chain!.feeWallet(network);
         const before = this.feeWallets.get(network)?.level;
@@ -766,4 +844,14 @@ export class Sweeper {
         : null,
     };
   }
+}
+
+/** Deposit addresses of an older contract generation: this build cannot flush them. */
+function isLegacy(inv: Pick<InvoiceRow, "forwarder_version">): boolean {
+  return inv.forwarder_version !== FORWARDER_VERSION;
+}
+
+/** What the deposit address still owes its fee collector (base units). */
+function feeDue(inv: Pick<InvoiceRow, "fee_amount" | "fee_paid">): number {
+  return Math.max(0, inv.fee_amount - inv.fee_paid);
 }

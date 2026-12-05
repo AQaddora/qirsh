@@ -171,7 +171,7 @@ pay.example.com {
 
 ## Backups
 
-The database holds projects, users, API key hashes, webhook secrets, invoices, transfers and webhook logs. The money is on-chain and does not depend on it, but losing it means losing your records and every project's configuration.
+The database holds projects, users, API key hashes, webhook secrets, invoices, transfers, webhook logs and the activity log. The money is on-chain and does not depend on it, but losing it means losing your records and every project's configuration.
 
 The database runs in WAL mode, so copy it with SQLite's backup API, not with `cp`.
 
@@ -209,6 +209,8 @@ npm run admin -- recover-forwarder --network mainnet --factory T... --destinatio
   --invoices-file invoice-ids.txt          # add --send to flush
 ```
 
+Addresses created with a network fee also need the fee terms: add `--collector T... --fee 1.5` with the project's fee, or rely on the defaults (`FEE_COLLECTOR_ADDRESS` and `SWEEP_FEE_DEFAULT`). Use `--fee 0` for addresses without a fee. A wrong guess derives a different, empty address and sends nothing. See [Network fees](network-fees.md#recovering-an-address-with-a-fee).
+
 Invoice ids are in your stores' orders, webhook logs and checkout URLs. See [the contracts README](../contracts/README.md) for a manual flush on Tronscan.
 
 ## Upgrades
@@ -234,6 +236,8 @@ sudo systemctl restart trongate
 ```
 
 Database migrations run automatically at start. They only move forward, so to roll back, check out the previous version and restore the backup you took in step 2. Invoices created in between are lost from the database (not on-chain), so roll back quickly or not at all.
+
+If you use forwarder mode and upgrade from a version without network fees, deploy a v2 factory afterwards (`deploy-factory --network <n> --force`) and set the new `FORWARDER_FACTORY_<NETWORK>`. See [the operator guide](operator-guide.md#upgrading-from-forwarder-contracts-v1).
 
 ## Monitoring
 

@@ -96,7 +96,7 @@ if event.type == "invoice.paid":
 respond 200
 ```
 
-Compare amounts as integers (cents or base units), never as strings or floats. `"49.9"` and `"49.90"` are the same price. Webhooks can arrive more than once, so the update must be idempotent, for example `UPDATE orders SET status='paid' WHERE id=? AND status <> 'paid'`.
+Compare amounts as integers (cents or base units), never as strings or floats. `"49.9"` and `"49.90"` are the same price. Compare with your own order total, not with `amount_due`: in forwarder mode the customer may pay a network fee on top, which is part of `amount_due` but not of your price. Webhooks can arrive more than once, so the update must be idempotent, for example `UPDATE orders SET status='paid' WHERE id=? AND status <> 'paid'`.
 
 ## Complete examples
 
@@ -325,7 +325,7 @@ These are the same for every stack and both deposit modes.
 - **Verify the webhook on the raw body.** If a framework parses and re-serializes the JSON first, the signature will not match. Reject a missing or bad signature with `400`.
 - **Fulfil only on `invoice.paid`.** `invoice.confirming` means the transfer is on-chain but not final. `invoice.swept` (forwarder mode) is for accounting. Neither should ship anything.
 - **Make fulfilment idempotent.** The same event can arrive twice, and an `invoice.paid` can follow an `invoice.expired` for the same invoice.
-- **Check the amount.** Compare `amount_paid ?? amount` with the order total as integers. A manually settled invoice (`settled_manually: true`) can carry less than the order total.
+- **Check the amount.** Compare `amount_paid ?? amount` with your own order total as integers. Not with `amount_due`, which can include a customer-paid network fee, and not with `amount_net`, which excludes a merchant-paid one. A manually settled invoice (`settled_manually: true`) can carry less than the order total.
 - **Keep secrets on the server.** The API key and webhook secret never go into browser code, mobile apps, git or logs.
 - **`success_url` is not proof of payment.** Anyone can open it. Show the order status from your database there. If the webhook has not arrived yet, show "confirming" and, if you like, poll `GET /api/v1/invoices/{id}` from your server.
 - **Use HTTPS** to reach the gateway in production. The API key travels in the `Authorization` header.
@@ -370,32 +370,42 @@ In unique-amount mode `amount_due` is `amount` plus a small offset (at most `0.0
 
 The gateway operator can switch a project to forwarder mode: each invoice gets its own deposit address and the shopper pays the round amount. Your integration stays the same. The differences:
 
-- `deposit_mode` is `"forwarder"` and `amount_due` equals `amount`.
+- `deposit_mode` is `"forwarder"` and `amount_due` equals `amount`, unless the customer pays a network fee (below).
 - `pay_address` is the invoice's deposit address, not the merchant wallet. Never hard-code the wallet address in your UI or emails.
-- The invoice has a `forwarder` object (`factory`, `destination`, `salt`). Save it with the order, or at least the invoice id. With it, the funds can be recovered to the wallet even without the gateway.
+- The invoice has a `forwarder` object (`factory`, `destination`, `salt`, `version`, and the fee terms `collector`, `fee_token`, `fee_units`). Save it with the order, or at least the invoice id. With it, the funds can be recovered to the wallet even without the gateway.
 - A partial payment leaves the invoice `pending` and the checkout asks for the rest. Partial-at-expiry, late and duplicate payments are not settled automatically. The merchant settles them in the dashboard with **Accept**, which sends `invoice.paid` with `settled_manually: true` and the real `amount_paid`. Your amount check handles this.
 - After `invoice.paid` the gateway sweeps the funds to the wallet and sends `invoice.swept`. It changes nothing for fulfilment.
-- Creation can fail with `400 amount_too_small` (below the gateway's `SWEEP_MIN_AMOUNT`, default 1 USDT), `503 too_many_open_invoices` or `503 forwarder_unavailable`. Retry the 503s later and tell the operator if they persist.
+- Creation can fail with `400 amount_too_small` (below the gateway's `SWEEP_MIN_AMOUNT`, default 1 USDT, or too little left after a merchant-paid network fee), `503 too_many_open_invoices` or `503 forwarder_unavailable`. Retry the 503s later and tell the operator if they persist.
 
 ### Network fees
 
-> This section describes a feature that is being added to forwarder mode. Field names are final; check [Network fees](network-fees.md) for the current state.
+The operator can charge a fee per forwarder invoice to cover the TRX spent sweeping it. The fee is set per project, fixed into each invoice when it is created, and charged once per invoice. When it applies, the invoice carries:
 
-A forwarder project can charge a per-invoice network fee to cover sweep costs. When it does, invoices carry two extra fields:
+- `network_fee`: `{ "amount": "1.5", "payer": "merchant" | "customer", "collector": "T..." }`. `null` when no fee applies.
+- `amount_net`: what the project wallet receives, `amount_paid` (or `amount_due` before payment) minus the fee.
+- `sweep.fee_paid` after the sweep: what reached the operator's collector.
 
-- `network_fee`: `{ "amount": "1", "payer": "merchant" | "customer", "collector": "T..." }`
-- `amount_net`: what the project wallet receives after the fee.
+| | `payer: "merchant"` | `payer: "customer"` |
+|---|---|---|
+| Order of 49.90, fee 1.5: the shopper pays (`amount_due`) | `49.9` | `51.4`, and the checkout shows the fee as a separate line |
+| `amount_paid` when paid in full | `49.9` | `51.4` |
+| `amount_net` | `48.4` | `49.9` |
 
-With `payer: "customer"` the fee is added to what the shopper pays, so `amount_due` is higher than `amount`. With `payer: "merchant"` it is deducted from what the project receives.
+What to do:
 
-Fulfil against `amount_paid ?? amount` as before. Do not compare `amount_net` with your order total: it is the merchant's net income, for accounting.
+- Fulfil on `invoice.paid` only, as before. `invoice.swept` is for accounting.
+- Check `amount_paid ?? amount` against **your own price** (49.90 here). Do not check against `amount_due`: with `payer: "customer"` it includes the fee. Do not check against `amount_net`: with `payer: "merchant"` it is lower than your price by the fee, and that is not an underpayment.
+- Book `amount_net` as what reached the wallet and `network_fee.amount` as the operator's fee.
+- If a fee would surprise you, check `network_fee` on the invoice you just created before redirecting the shopper.
+
+The SDK's `coversOrderTotal(invoice, order.total)` already compares `amount_paid ?? amount` with your total. Details and edge cases: [Network fees](network-fees.md).
 
 ## Go-live checklist
 
 - [ ] The API key and webhook secret are server-side only, loaded from env or a secret store.
 - [ ] The amount comes from the order in your database.
 - [ ] The webhook handler reads the raw body and verifies `TronGate-Signature` with a constant-time compare and the 300 s window.
-- [ ] Fulfilment happens only on `invoice.paid`, once, and checks the amount as integers.
+- [ ] Fulfilment happens only on `invoice.paid`, once, and checks `amount_paid ?? amount` against your own order total as integers (not `amount_due`).
 - [ ] `invoice.expired` releases the order, and a later `invoice.paid` for the same order is still handled.
 - [ ] The `success_url` page does not mark orders paid.
 - [ ] The webhook route is excluded from CSRF and session middleware, and answers `2xx` within 10 seconds.

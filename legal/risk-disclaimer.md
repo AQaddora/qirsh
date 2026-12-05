@@ -31,12 +31,20 @@ A transfer on the TRON network cannot be cancelled or reversed once it is confir
 
 ## Forwarder mode costs and risks
 
-- Moving funds from each deposit address to the merchant's wallet costs TRX (roughly 7 to 14 TRX per sweep at current prices, more for the first sweep of an address). Prices change with the TRON network's energy model.
-- The operator may charge a network fee per invoice in USDT, paid by the merchant or added to what the customer pays. The fee and the address it goes to are fixed into each deposit address when the invoice is created and cannot be raised afterwards.
+- Moving funds from each deposit address to the merchant's wallet costs TRX (roughly 11 to 13 TRX (an estimate) per sweep at current prices, more for the first sweep of an address). Prices change with the TRON network's energy model.
+- The operator may charge a network fee per invoice, collected in USDT by the operator. It is either deducted from what the merchant's wallet receives or added to what the customer pays, and in that case shown on the checkout. The fee and the operator's collector address are fixed into each deposit address when the invoice is created. They cannot be raised or redirected afterwards, and the fee is taken at most once per deposit address.
+- No fee is taken from a balance that is not larger than the fee still owed: the whole balance goes to the merchant and the fee stays owed. The gateway holds such small balances at the deposit address instead of paying to sweep them.
+- If the operator's collector address cannot receive the token, the fee is skipped and the merchant's wallet receives the full balance.
 - Sweeps can be delayed when the fee wallet runs low or a daily budget is reached. Funds stay at their deposit address in the meantime and can only go to the merchant's wallet.
 - Small leftover balances may be held until someone sweeps them by hand, because sweeping costs more than they are worth.
 - Some exchanges do not credit deposits that come from a smart contract. Merchants should use a wallet they control, not an exchange deposit address.
 - The forwarder contracts are open source and tested, but they have not been audited by an independent firm. Smart contracts can contain bugs.
+
+## Wallets generated in the dashboard
+
+The dashboard can generate a project's wallet in the administrator's browser: a 12-word recovery phrase, a private key and an address. Only the address is sent to the server. The phrase and key are shown once and cannot be shown again or recovered by the operator or the software. Anyone who obtains them controls the funds in that wallet, and if they are lost, the funds are lost.
+
+The code that generates the wallet is served by the gateway. Someone who controls the server or the administrator's browser could tamper with it. Treat a generated wallet as a convenience for small amounts. For significant value, create the wallet in a wallet app such as TronLink or on a hardware wallet, and give the gateway only its address.
 
 ## Testnet and mainnet
 

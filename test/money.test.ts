@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAmount, parseAmount, unitsFromChain } from "../src/money.js";
+import { formatAmount, parseAmount, parseRate, sunToTokenUnits, unitsFromChain } from "../src/money.js";
 import { isValidTronAddress } from "../src/tron/address.js";
 
 describe("money", () => {
@@ -39,5 +39,29 @@ describe("tron address", () => {
     expect(isValidTronAddress("0x742d35Cc6634C0532925a3b844Bc454e4438f44e")).toBe(false);
     expect(isValidTronAddress("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6")).toBe(false);
     expect(isValidTronAddress(undefined)).toBe(false);
+  });
+});
+
+describe("TRX price arithmetic (fee recommendation)", () => {
+  it("parses a rate into an exact fraction", () => {
+    expect(parseRate("0.28")).toEqual({ num: 28n, den: 100n });
+    expect(parseRate("1")).toEqual({ num: 1n, den: 1n });
+    expect(parseRate(" 0.2871 ")).toEqual({ num: 2871n, den: 10_000n });
+    expect(parseRate("0.000000000000000001")).toEqual({ num: 1n, den: 10n ** 18n });
+    for (const bad of ["", "0", "0.0", "-1", "abc", "1e3", "1.", ".5", "0.0000000000000000001", "1234567890123456789"]) {
+      expect(() => parseRate(bad), bad).toThrow();
+    }
+  });
+
+  it("converts sun to token units with integers only, rounding up", () => {
+    const rate = parseRate("0.28");
+    expect(sunToTokenUnits(12_000_000n, rate, 6)).toBe(3_360_000n); // 12 TRX x 0.28 = 3.36
+    expect(sunToTokenUnits(1n, rate, 6)).toBe(1n); // 0.00000028 rounds up to one base unit
+    expect(sunToTokenUnits(0n, rate, 6)).toBe(0n);
+    expect(sunToTokenUnits(-5n, rate, 6)).toBe(0n);
+    expect(sunToTokenUnits(13_844_850, parseRate("0.2871"), 6)).toBe(3_974_857n); // 3.974856435 -> up
+    expect(sunToTokenUnits(3_000_000n, parseRate("0.1"), 6)).toBe(300_000n);
+    expect(sunToTokenUnits(10n ** 15n, parseRate("0.3"), 18)).toBe(3n * 10n ** 26n);
+    expect(typeof sunToTokenUnits(1n, rate, 6)).toBe("bigint");
   });
 });

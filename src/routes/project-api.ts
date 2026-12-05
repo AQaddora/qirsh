@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Config } from "../config.js";
 import type { DB } from "../db.js";
-import type { ProjectRow } from "../projects.js";
+import { projectSweepFee, type ProjectRow } from "../projects.js";
 import { newId } from "../ids.js";
 import { InvoiceError, type InvoiceService } from "../invoices.js";
 import { AmountError, formatAmount } from "../money.js";
@@ -168,6 +168,8 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
         status: t.status,
         amount_expected: t.amount_expected,
         amount_moved: t.amount_moved,
+        /** The part of amount_moved that went to the fee collector (base units). */
+        fee_taken: t.fee_taken,
         fee_limit_trx: formatAmount(t.fee_limit_sun, 6),
         fee_trx: t.fee_sun == null ? null : formatAmount(t.fee_sun, 6),
         energy_used: t.energy_used,
@@ -231,7 +233,7 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
     const rows = invoices.list(projectOf(req).id, { status: q.status, limit: 50_000, maxLimit: 50_000 });
     const header = [
       "id", "order_id", "status", "amount", "amount_due", "amount_paid", "currency", "tx_id", "from_address", "description", "created_at", "paid_at",
-      "deposit_mode", "pay_address", "amount_received", "sweep_status", "sweep_tx_id",
+      "deposit_mode", "pay_address", "amount_received", "sweep_status", "sweep_tx_id", "network_fee", "network_fee_payer", "amount_net",
     ];
     const lines = [header.join(",")];
     for (const r of rows) {
@@ -240,6 +242,7 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
         [
           j.id, j.order_id, j.status, j.amount, j.amount_due, j.amount_paid, j.currency, j.tx_id, j.from_address, j.description, j.created_at, j.paid_at,
           j.deposit_mode, j.pay_address, j.amount_received, j.sweep?.status ?? "", j.sweep?.tx_id ?? "",
+          j.network_fee?.amount ?? "", j.network_fee?.payer ?? "", j.amount_net,
         ]
           .map(csvCell)
           .join(","),
@@ -297,5 +300,12 @@ export function projectToJson(p: ProjectRow, config: Config) {
     created_at: new Date(p.created_at).toISOString(),
     deposit_mode: p.deposit_mode,
     forwarder_factory: p.forwarder_factory,
+    /** Sweep fee per forwarder invoice (token units). Charged only while fee_collector is set. */
+    sweep_fee: formatAmount(projectSweepFee(p, config), net.token.decimals),
+    /** False when an admin set this project's own fee; true while it follows SWEEP_FEE_DEFAULT. */
+    sweep_fee_is_default: p.sweep_fee == null,
+    sweep_fee_payer: p.sweep_fee_payer,
+    /** The operator's wallet that receives sweep fees on this network, or null (no fees). */
+    fee_collector: net.feeCollector ?? null,
   };
 }

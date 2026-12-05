@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { verifySignature } from "../src/webhooks.js";
-import { API_KEY, setup, WEBHOOK_SECRET } from "./helpers.js";
+import { API_KEY, COLLECTOR, setup, WEBHOOK_SECRET } from "./helpers.js";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
@@ -128,6 +128,26 @@ describe("payment detection", () => {
     t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now - 30_000 });
     await t.watcher.tick();
     expect(t.invoices.get(inv.id)!.status).toBe("expired");
+  });
+});
+
+describe("network fee fields in unique-amount mode", () => {
+  it("invoices and webhooks carry network_fee: null and amount_net, even when a fee collector is configured", async () => {
+    const t = await setup({ FEE_COLLECTOR_ADDRESS: COLLECTOR, SWEEP_FEE_DEFAULT: "1.5" });
+    const { body: inv } = await t.createInvoice({ amount: "25" });
+    expect(inv.network_fee).toBeNull();
+    expect(inv.amount_net).toBe(inv.amount_due);
+    expect(Number(inv.amount_due)).toBeLessThan(25.01); // no fee was added
+
+    t.chain.send({ value: t.units(inv.amount_due), at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    await t.webhooks.flush();
+    await settle();
+    const paid = t.delivered.map((d) => JSON.parse(d.body)).find((e) => e.type === "invoice.paid");
+    expect(paid.data.invoice).toMatchObject({ status: "paid", network_fee: null, amount_net: inv.amount_due, amount_paid: inv.amount_due, sweep: null, forwarder: null });
+    const pub = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` })).json();
+    expect(pub.network_fee).toBeNull();
   });
 });
 

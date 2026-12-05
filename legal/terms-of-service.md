@@ -26,11 +26,12 @@ We are not a bank, a money transmitter, an exchange or an escrow agent. We do no
 
 ## 2. Projects and accounts
 
-Each store or app is a "project" with its own wallet address, network, API keys, webhook endpoint and users. Our administrators create projects, set their wallet and network, choose the deposit mode, and can enable, disable or change them.
+Each store or app is a "project" with its own wallet address, network, API keys, webhook endpoint and users. Our administrators create projects, set their wallet and network, choose the deposit mode, set any network fee, and can enable, disable or change them. Changes to a project's wallet, network, deposit mode, status and network fee are recorded in an activity log that your project's users can see in the dashboard.
 
 You must:
 
 - give us a TRON wallet address that you control, and keep its keys safe. We never ask for them, and you must never send them to us;
+- if our administrator generates a wallet for your project in the dashboard, keep its 12-word recovery phrase and private key safe. They are created in the administrator's browser and only the wallet address reaches our server. We do not store them and cannot show them again or recover them. Whoever holds them controls the funds in that wallet. For large amounts, use a wallet you create yourself, for example in TronLink or on a hardware wallet;
 - keep your API keys and webhook signing secret on your servers only, and rotate them if you think they leaked;
 - keep the sign-in details of your dashboard users private, and tell us when someone should lose access;
 - give accurate information when you sign up and keep it current.
@@ -58,7 +59,16 @@ You must follow our [Acceptable Use Policy](/legal/acceptable-use). We may refus
 
 We may charge a fee for the Service. If we do, we tell you the amount and how it is collected before it applies to you.
 
-In forwarder mode, we may set a network fee per invoice to cover the TRX we spend moving funds from deposit addresses to your wallet. The fee is set per project (`sweep_fee`, in USDT per invoice) and is paid either by you, by deducting it from what your wallet receives (the default), or by your customer, by adding it to the amount they pay (`sweep_fee_payer`). The fee and our fee collector address are fixed into each deposit address when the invoice is created. Over the life of a deposit address, the fee taken from it can never exceed the fee that was fixed into it, and it can only go to that collector address. Each invoice shows the fee in its `network_fee` field. A change to the fee applies only to invoices created after the change.
+In forwarder mode, we may set a network fee per invoice to cover the TRX we spend moving funds from deposit addresses to your wallet. The fee is collected in USDT (or the token of the invoice) by us, the operator, at our fee collector address. It is set per project (`sweep_fee`, an amount per invoice) and is paid either by you, by deducting it from what your wallet receives (the default), or by your customer, by adding it to the amount they pay, in which case the checkout shows it to them before they pay (`sweep_fee_payer`). We will tell you the fee and who pays it before it applies to your project.
+
+The fee and our fee collector address are fixed into each deposit address when the invoice is created, together with your wallet. As a result:
+
+- over the life of a deposit address, the fee taken from it is either nothing or exactly the fee fixed into it, once, however many payments arrive or however often it is swept;
+- the fee can only go to that collector address, and everything else at the address can only go to your wallet;
+- no fee is taken from a balance that is not larger than the fee still owed; such a balance goes entirely to your wallet, and the fee stays owed by that address;
+- if our collector address cannot receive the token, the fee is skipped and your wallet receives the full balance.
+
+Each invoice shows the fee in its `network_fee` field and what your wallet receives in its `amount_net` field. A change to the fee, to who pays it, or to our collector address applies only to invoices created after the change. When you pay the fee, an invoice must be large enough to leave a minimum amount after the fee.
 
 Customers and you also pay ordinary TRON network costs for the transfers you each send. Those go to the network, not to us.
 

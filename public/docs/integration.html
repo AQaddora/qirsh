@@ -121,7 +121,7 @@ fulfil the order                       sends shopper to success_url</code></pre>
     if cents(received) &gt;= cents(order.total):  mark paid (only if not already paid), fulfil
     else:                                      hold for review
 respond 200</code></pre></div>
-<p>Compare amounts as integers (cents or base units), never as strings or floats. <code>&quot;49.9&quot;</code> and <code>&quot;49.90&quot;</code> are the same price. Webhooks can arrive more than once, so the update must be idempotent, for example <code>UPDATE orders SET status=&#39;paid&#39; WHERE id=? AND status &lt;&gt; &#39;paid&#39;</code>.</p>
+<p>Compare amounts as integers (cents or base units), never as strings or floats. <code>&quot;49.9&quot;</code> and <code>&quot;49.90&quot;</code> are the same price. Compare with your own order total, not with <code>amount_due</code>: in forwarder mode the customer may pay a network fee on top, which is part of <code>amount_due</code> but not of your price. Webhooks can arrive more than once, so the update must be idempotent, for example <code>UPDATE orders SET status=&#39;paid&#39; WHERE id=? AND status &lt;&gt; &#39;paid&#39;</code>.</p>
 <h2 id="complete-examples"><a class="anchor" href="#complete-examples" aria-hidden="true" tabindex="-1">#</a>Complete examples</h2>
 <h3 id="nodejs-with-express"><a class="anchor" href="#nodejs-with-express" aria-hidden="true" tabindex="-1">#</a>Node.js with Express</h3>
 <div class="code" data-lang="js"><pre><code class="language-js">import express from &quot;express&quot;;
@@ -330,7 +330,7 @@ def webhook():
 <li><strong>Verify the webhook on the raw body.</strong> If a framework parses and re-serializes the JSON first, the signature will not match. Reject a missing or bad signature with <code>400</code>.</li>
 <li><strong>Fulfil only on <code>invoice.paid</code>.</strong> <code>invoice.confirming</code> means the transfer is on-chain but not final. <code>invoice.swept</code> (forwarder mode) is for accounting. Neither should ship anything.</li>
 <li><strong>Make fulfilment idempotent.</strong> The same event can arrive twice, and an <code>invoice.paid</code> can follow an <code>invoice.expired</code> for the same invoice.</li>
-<li><strong>Check the amount.</strong> Compare <code>amount_paid ?? amount</code> with the order total as integers. A manually settled invoice (<code>settled_manually: true</code>) can carry less than the order total.</li>
+<li><strong>Check the amount.</strong> Compare <code>amount_paid ?? amount</code> with your own order total as integers. Not with <code>amount_due</code>, which can include a customer-paid network fee, and not with <code>amount_net</code>, which excludes a merchant-paid one. A manually settled invoice (<code>settled_manually: true</code>) can carry less than the order total.</li>
 <li><strong>Keep secrets on the server.</strong> The API key and webhook secret never go into browser code, mobile apps, git or logs.</li>
 <li><strong><code>success_url</code> is not proof of payment.</strong> Anyone can open it. Show the order status from your database there. If the webhook has not arrived yet, show &quot;confirming&quot; and, if you like, poll <code>GET /api/v1/invoices/{id}</code> from your server.</li>
 <li><strong>Use HTTPS</strong> to reach the gateway in production. The API key travels in the <code>Authorization</code> header.</li>
@@ -359,30 +359,59 @@ def webhook():
 <h2 id="forwarder-mode-from-the-stores-side"><a class="anchor" href="#forwarder-mode-from-the-stores-side" aria-hidden="true" tabindex="-1">#</a>Forwarder mode, from the store&#39;s side</h2>
 <p>The gateway operator can switch a project to forwarder mode: each invoice gets its own deposit address and the shopper pays the round amount. Your integration stays the same. The differences:</p>
 <ul>
-<li><code>deposit_mode</code> is <code>&quot;forwarder&quot;</code> and <code>amount_due</code> equals <code>amount</code>.</li>
+<li><code>deposit_mode</code> is <code>&quot;forwarder&quot;</code> and <code>amount_due</code> equals <code>amount</code>, unless the customer pays a network fee (below).</li>
 <li><code>pay_address</code> is the invoice&#39;s deposit address, not the merchant wallet. Never hard-code the wallet address in your UI or emails.</li>
-<li>The invoice has a <code>forwarder</code> object (<code>factory</code>, <code>destination</code>, <code>salt</code>). Save it with the order, or at least the invoice id. With it, the funds can be recovered to the wallet even without the gateway.</li>
+<li>The invoice has a <code>forwarder</code> object (<code>factory</code>, <code>destination</code>, <code>salt</code>, <code>version</code>, and the fee terms <code>collector</code>, <code>fee_token</code>, <code>fee_units</code>). Save it with the order, or at least the invoice id. With it, the funds can be recovered to the wallet even without the gateway.</li>
 <li>A partial payment leaves the invoice <code>pending</code> and the checkout asks for the rest. Partial-at-expiry, late and duplicate payments are not settled automatically. The merchant settles them in the dashboard with <strong>Accept</strong>, which sends <code>invoice.paid</code> with <code>settled_manually: true</code> and the real <code>amount_paid</code>. Your amount check handles this.</li>
 <li>After <code>invoice.paid</code> the gateway sweeps the funds to the wallet and sends <code>invoice.swept</code>. It changes nothing for fulfilment.</li>
-<li>Creation can fail with <code>400 amount_too_small</code> (below the gateway&#39;s <code>SWEEP_MIN_AMOUNT</code>, default 1 USDT), <code>503 too_many_open_invoices</code> or <code>503 forwarder_unavailable</code>. Retry the 503s later and tell the operator if they persist.</li>
+<li>Creation can fail with <code>400 amount_too_small</code> (below the gateway&#39;s <code>SWEEP_MIN_AMOUNT</code>, default 1 USDT, or too little left after a merchant-paid network fee), <code>503 too_many_open_invoices</code> or <code>503 forwarder_unavailable</code>. Retry the 503s later and tell the operator if they persist.</li>
 </ul>
 <h3 id="network-fees"><a class="anchor" href="#network-fees" aria-hidden="true" tabindex="-1">#</a>Network fees</h3>
-<blockquote>
-<p>This section describes a feature that is being added to forwarder mode. Field names are final; check <a href="/docs/network-fees">Network fees</a> for the current state.</p>
-</blockquote>
-<p>A forwarder project can charge a per-invoice network fee to cover sweep costs. When it does, invoices carry two extra fields:</p>
+<p>The operator can charge a fee per forwarder invoice to cover the TRX spent sweeping it. The fee is set per project, fixed into each invoice when it is created, and charged once per invoice. When it applies, the invoice carries:</p>
 <ul>
-<li><code>network_fee</code>: <code>{ &quot;amount&quot;: &quot;1&quot;, &quot;payer&quot;: &quot;merchant&quot; | &quot;customer&quot;, &quot;collector&quot;: &quot;T...&quot; }</code></li>
-<li><code>amount_net</code>: what the project wallet receives after the fee.</li>
+<li><code>network_fee</code>: <code>{ &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;merchant&quot; | &quot;customer&quot;, &quot;collector&quot;: &quot;T...&quot; }</code>. <code>null</code> when no fee applies.</li>
+<li><code>amount_net</code>: what the project wallet receives, <code>amount_paid</code> (or <code>amount_due</code> before payment) minus the fee.</li>
+<li><code>sweep.fee_paid</code> after the sweep: what reached the operator&#39;s collector.</li>
 </ul>
-<p>With <code>payer: &quot;customer&quot;</code> the fee is added to what the shopper pays, so <code>amount_due</code> is higher than <code>amount</code>. With <code>payer: &quot;merchant&quot;</code> it is deducted from what the project receives.</p>
-<p>Fulfil against <code>amount_paid ?? amount</code> as before. Do not compare <code>amount_net</code> with your order total: it is the merchant&#39;s net income, for accounting.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th><code>payer: &quot;merchant&quot;</code></th>
+<th><code>payer: &quot;customer&quot;</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Order of 49.90, fee 1.5: the shopper pays (<code>amount_due</code>)</td>
+<td><code>49.9</code></td>
+<td><code>51.4</code>, and the checkout shows the fee as a separate line</td>
+</tr>
+<tr>
+<td><code>amount_paid</code> when paid in full</td>
+<td><code>49.9</code></td>
+<td><code>51.4</code></td>
+</tr>
+<tr>
+<td><code>amount_net</code></td>
+<td><code>48.4</code></td>
+<td><code>49.9</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>What to do:</p>
+<ul>
+<li>Fulfil on <code>invoice.paid</code> only, as before. <code>invoice.swept</code> is for accounting.</li>
+<li>Check <code>amount_paid ?? amount</code> against <strong>your own price</strong> (49.90 here). Do not check against <code>amount_due</code>: with <code>payer: &quot;customer&quot;</code> it includes the fee. Do not check against <code>amount_net</code>: with <code>payer: &quot;merchant&quot;</code> it is lower than your price by the fee, and that is not an underpayment.</li>
+<li>Book <code>amount_net</code> as what reached the wallet and <code>network_fee.amount</code> as the operator&#39;s fee.</li>
+<li>If a fee would surprise you, check <code>network_fee</code> on the invoice you just created before redirecting the shopper.</li>
+</ul>
+<p>The SDK&#39;s <code>coversOrderTotal(invoice, order.total)</code> already compares <code>amount_paid ?? amount</code> with your total. Details and edge cases: <a href="/docs/network-fees">Network fees</a>.</p>
 <h2 id="go-live-checklist"><a class="anchor" href="#go-live-checklist" aria-hidden="true" tabindex="-1">#</a>Go-live checklist</h2>
 <ul>
 <li><input disabled="" type="checkbox"> The API key and webhook secret are server-side only, loaded from env or a secret store.</li>
 <li><input disabled="" type="checkbox"> The amount comes from the order in your database.</li>
 <li><input disabled="" type="checkbox"> The webhook handler reads the raw body and verifies <code>TronGate-Signature</code> with a constant-time compare and the 300 s window.</li>
-<li><input disabled="" type="checkbox"> Fulfilment happens only on <code>invoice.paid</code>, once, and checks the amount as integers.</li>
+<li><input disabled="" type="checkbox"> Fulfilment happens only on <code>invoice.paid</code>, once, and checks <code>amount_paid ?? amount</code> against your own order total as integers (not <code>amount_due</code>).</li>
 <li><input disabled="" type="checkbox"> <code>invoice.expired</code> releases the order, and a later <code>invoice.paid</code> for the same order is still handled.</li>
 <li><input disabled="" type="checkbox"> The <code>success_url</code> page does not mark orders paid.</li>
 <li><input disabled="" type="checkbox"> The webhook route is excluded from CSRF and session middleware, and answers <code>2xx</code> within 10 seconds.</li>

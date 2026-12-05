@@ -23,6 +23,10 @@ A project is one store or app. Each project has:
 
 Only one active project may use a given wallet on a given network. Admins can move a project to another wallet or network. Project members cannot.
 
+### The project wallet
+
+The wallet belongs to the store, not to the gateway. TronGate only ever knows its public address. An admin either pastes the address of a wallet the store already controls (TronLink, a hardware wallet, Trust Wallet and so on), or lets the dashboard **generate** one. A generated wallet is created in the admin's browser: a 12-word recovery phrase and its private key, compatible with TronLink (path `m/44'/195'/0'/0/0`). The admin writes the phrase down and the server receives only the address. The gateway cannot show the phrase again or recover it. For wallets that will hold large amounts, create them in TronLink or on a hardware wallet and paste the address. See the [Operator guide](operator-guide.md#choose-the-wallet).
+
 ### The single-store project from `.env`
 
 If you set `MERCHANT_ADDRESS` (and usually `API_SECRET_KEY`, `WEBHOOK_URL` and `WEBHOOK_SECRET`), TronGate creates a project called *Default* from those variables and keeps it in sync with them on every start. Its wallet, network, simulation flag, webhook URL and deposit mode can only be changed in the environment. Its API key is `API_SECRET_KEY`. This is the simplest way to run one store, and it can live next to projects created in the dashboard.
@@ -33,10 +37,14 @@ People sign in to the dashboard at `/admin` with an email and a password.
 
 | Role | Sees | Can change |
 |---|---|---|
-| Admin | Every project, the admin console, the fee wallet | Everything, including wallets, networks, deposit modes, users |
+| Admin | Every project, the admin console, the fee wallet, the activity log | Everything, including wallets, networks, deposit modes, network fees, users |
 | Member | Only the projects they were added to | Name, brand colour, invoice lifetime, webhook URL and secret, API keys of those projects |
 
 The first admin comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD`, or from `npm run admin -- create-admin you@example.com`. Passwords are at least 12 characters and stored with scrypt.
+
+### Dangerous actions and the activity log
+
+Some actions can redirect money or lock people out: changing a project's wallet, network or deposit mode, disabling a project, rotating a webhook secret, revoking a project's last API key, changing a user's role, disabling a user or resetting their password. They need the user to type their password again; one confirmation covers 5 minutes in that browser session. Each of them, each new project, each change to a project's network fee and each wrong password on a confirmation is written to the **activity log**: who, when, from which IP, which project, and the old and new values. Admins see the whole log under Admin → *Activity*; members see their own project's entries. The log never holds secrets.
 
 ## API keys and the webhook secret
 
@@ -84,7 +92,7 @@ Each project uses one of two ways to match payments.
 | Customer sends | `49.907423`, exactly | `49.90` |
 | Customer pays to | The project wallet | A deposit address made for this invoice |
 | Keys on the server | None | One fee-payer key, which pays TRX for sweeps |
-| Cost per payment | Nothing | One sweep, an estimated 11 to 13 TRX |
+| Cost per payment | Nothing | One sweep, an estimated 11 to 13 TRX, paid by the operator's fee wallet. The operator may charge a network fee in USDT for it |
 | Wrong amount | Unmatched, assigned by hand | Still belongs to the invoice; partial payments can be topped up |
 | Setup | A wallet address | A wallet, a funded fee wallet and a verified factory contract |
 
@@ -110,17 +118,19 @@ Each project uses one of two ways to match payments.
                         TronGate sees it, waits until it is
                         solidified -> invoice.paid
                                  |
- TronGate fee wallet -> factory.flush(wallet, salt, USDT)
+ TronGate fee wallet -> factory.flush(wallet, fee terms, salt, USDT)
  (pays TRX only)        deploys the forwarder if needed and
-                        sends the whole balance ------------->   49.90 USDT
+                        sends the balance ------------------->   49.90 USDT
+                        (minus the network fee, if the            (48.40 if the merchant
+                        project has one, to the collector)        pays a 1.50 fee)
                         -> invoice.swept
 ```
 
 ## Deposit addresses, the factory and sweeps
 
-A deposit address is the CREATE2 address of a small forwarder contract (an EIP-1167 clone). It can be computed before anything is deployed ("counterfactual"), so creating an invoice costs nothing on-chain. The project wallet is part of the salt that produces the address. A different wallet gives a different address, so whatever lands at a deposit address can only ever be sent to the wallet it was made for.
+A deposit address is the CREATE2 address of a small forwarder contract (an EIP-1167 clone). It can be computed before anything is deployed ("counterfactual"), so creating an invoice costs nothing on-chain. The project wallet is part of the salt that produces the address, together with the network fee terms (collector, fee token and fee amount). A different wallet or different fee terms give a different address, so whatever lands at a deposit address can only ever be sent to the wallet it was made for, apart from at most the bound fee, once, to the bound collector.
 
-The factory is the contract that deploys forwarders and moves their balance. It has no owner and no admin functions. Anyone may call `flush`, and it always pays the bound wallet. TronGate only uses a factory whose on-chain code matches the committed build in `contracts/artifacts/forwarders.json`. Details are in [the contracts README](../contracts/README.md) and [the design document](design/forwarders.md).
+The factory is the contract that deploys forwarders and moves their balance. It has no owner and no admin functions. Anyone may call `flush`, and it always pays the bound wallet (and the bound fee, if any). TronGate only uses a factory whose on-chain code matches the committed build in `contracts/artifacts/forwarders.json`. Details are in [the contracts README](../contracts/README.md) and [the design document](design/forwarders.md).
 
 A sweep is the transaction that moves the funds from a deposit address to the project wallet. Its status appears as `sweep.status` on the invoice:
 
@@ -130,13 +140,21 @@ A sweep is the transaction that moves the funds from a deposit address to the pr
 | `broadcast` | sweeping | Sent, waiting for the result |
 | `swept` | swept | The funds reached the project wallet |
 | `failed` | failed | The last attempt failed; it is retried, or someone presses *Sweep now* |
-| `skipped` | held | The balance is below the automatic minimum and stays at the address until someone presses *Sweep now* |
+| `skipped` | held | The balance stays at the address: it is below the automatic minimum, it does not exceed the invoice's unpaid network fee, or the address is from the previous contract version. *Sweep now* moves it where allowed |
 
 `sweep` is `null` before anything was queued. Stores fulfil on `invoice.paid`, never on the sweep: at `paid` the funds are final and can only go to the project wallet.
 
 ## The fee wallet
 
-The fee wallet is an ordinary TRON account whose private key the server holds (`FEE_PAYER_PRIVATE_KEY` or `FEE_PAYER_PRIVATE_KEY_FILE`). It pays the TRX for energy and bandwidth when deposit addresses are swept. It has no role in any contract. Keep a small TRX float in it and nothing else. See [SECURITY.md](../SECURITY.md) for what a stolen fee key can and cannot do.
+The fee wallet is an ordinary TRON account whose private key the server holds (`FEE_PAYER_PRIVATE_KEY` or `FEE_PAYER_PRIVATE_KEY_FILE`, or one key file per network with `FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK>`). It pays the TRX for energy and bandwidth when deposit addresses are swept. It has no role in any contract. Keep a small TRX float in it and nothing else. See [SECURITY.md](../SECURITY.md) for what a stolen fee key can and cannot do.
+
+## Network fees and the fee collector
+
+The operator can recover the TRX spent on sweeps by charging a **network fee** in USDT per forwarder invoice. It needs a **fee collector**: a wallet of the operator's, set with `FEE_COLLECTOR_ADDRESS`, whose key is not on the server. Without a collector there are no fees.
+
+The fee is set per project (`sweep_fee`, default `SWEEP_FEE_DEFAULT`) together with who pays it (`sweep_fee_payer`): the merchant, by receiving the payment minus the fee, or the customer, by paying the fee on top. The fee, the collector and the project wallet are hashed into each deposit address when the invoice is created. So a deposit address pays at most its bound fee, once, to its bound collector, and everything else only to the project wallet. Later changes to the settings affect new invoices only.
+
+Invoices show the fee in `network_fee` and what the wallet receives in `amount_net`. Stores still fulfil on `invoice.paid` and compare `amount_paid` with their own price. See [Network fees](network-fees.md).
 
 ## Webhooks
 

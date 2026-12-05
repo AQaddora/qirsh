@@ -171,6 +171,15 @@ export function adminPage(config: Config) {
             <dl class="kv" id="forwarder-kv"></dl>
             <p class="note small" id="forwarder-notice"></p>
             <p class="dim small">Each payment costs the fee wallet about 11 to 13 TRX to sweep. Small balances that did not pay an invoice are held at their address until someone presses <b>Sweep now</b>.</p>
+            <div class="fee-settings" id="fee-settings">
+              <h4>Network fee</h4>
+              <p class="dim small" id="fee-note"></p>
+              <div class="row2" data-admin-only hidden>
+                <label class="fl">Fee per invoice<input id="sweep-fee" inputmode="decimal" maxlength="40" placeholder="default"></label>
+                <label class="fl">Paid by<select id="sweep-fee-payer"><option value="merchant">The store (deducted from the payout)</option><option value="customer">The customer (added to the amount)</option></select></label>
+              </div>
+              <div class="form-actions" data-admin-only hidden><button type="button" class="btn btn-sm btn-ghost" data-action="save-fee">Save fee</button></div>
+            </div>
             <p class="dim small" id="forwarder-wallet-note" hidden>Changing the wallet only affects new invoices: existing invoices keep paying the wallet they were created with.</p>
           </div>
           <div class="form-actions" data-admin-only hidden><button type="button" class="btn btn-sm btn-primary" data-action="save-mode" id="save-mode">Save</button></div>
@@ -237,8 +246,15 @@ if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount
       </table></div>
     </section>
     <section class="panel panel-pad" data-apanel="fee-wallet" hidden>
-      <p class="panel-note">Forwarder mode only. The fee wallet pays TRX for sweeps and can send funds nowhere but each project's own wallet. Keep a small TRX float in it and nothing else.</p>
+      <p class="panel-note">Forwarder mode only. The fee wallet pays TRX for sweeps and can send funds nowhere but each project's own wallet (plus each invoice's network fee to your fee collector). Keep a small TRX float in it and nothing else.</p>
       <div class="card-form" id="fee-wallet-card"></div>
+      <form class="card-form" id="rate-form">
+        <h3>TRX price</h3>
+        <p class="dim small">Used only to recommend a network fee and to compare fees collected with TRX spent. TronGate asks no price service: enter what one TRX costs in the payment token (for example 0.28). Leave empty to use <code>TRX_USDT_RATE</code>.</p>
+        <label class="fl">1 TRX =<input name="trx_usdt_rate" inputmode="decimal" maxlength="40" placeholder="not set"></label>
+        <p class="dim small" id="rate-source"></p>
+        <div class="form-actions"><button class="btn btn-sm btn-primary">Save</button></div>
+      </form>
     </section>
     <section class="panel" data-apanel="activity" hidden>
       <p class="panel-note">Who changed wallets, networks, modes, secrets, keys and users, and when. Secrets are never recorded.</p>

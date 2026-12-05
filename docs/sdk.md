@@ -70,14 +70,25 @@ Timeouts reject with the `AbortSignal` timeout error, not a `TronGateError`.
 |---|---|
 | `constructWebhookEvent(rawBody, header, secret, toleranceSeconds = 300)` | Verifies the signature and returns the parsed `WebhookEvent`. Throws `TronGateError` with code `invalid_signature` (status 400) on a bad or stale signature. `rawBody` is a `string` or `Buffer`; `header` may be a string, an array (the first value is used) or undefined |
 | `verifyWebhookSignature(rawBody, header, secret, toleranceSeconds = 300)` | The same check, returning `true` or `false` |
-| `coversOrderTotal(invoice, orderTotal)` | `true` when `invoice.amount_paid ?? invoice.amount` is at least `orderTotal` (a decimal string such as `"49.90"`). Compares integer units, never floats |
+| `coversOrderTotal(invoice, orderTotal)` | `true` when `invoice.amount_paid ?? invoice.amount` is at least `orderTotal` (a decimal string such as `"49.90"`). Compares integer units, never floats. Pass your own order total, never `amount_due`: with a customer-paid network fee, `amount_due` includes the fee |
 | `SIGNATURE_HEADER` | `"trongate-signature"`, the lower-case header name as Node exposes it |
 
 Pass the raw body exactly as received. Re-serialized JSON will not verify.
 
 ## Types
 
-The file exports TypeScript types for everything it returns: `Invoice`, `InvoiceStatus`, `CreateInvoiceParams`, `WebhookEvent`, `WebhookEventType`, `Locale` and `TronGateOptions`. `Invoice` includes the forwarder fields (`deposit_mode`, `amount_received`, `sweep`, `forwarder`).
+The file exports TypeScript types for everything it returns: `Invoice`, `InvoiceStatus`, `CreateInvoiceParams`, `WebhookEvent`, `WebhookEventType`, `Locale` and `TronGateOptions`. `Invoice` includes the forwarder fields (`deposit_mode`, `amount_received`, `sweep`, `forwarder`) and the network fee fields:
+
+| Field | Type |
+|---|---|
+| `network_fee` | `{ amount: string; payer: "merchant" \| "customer"; collector: string } \| null` |
+| `amount_net` | `string`: what the project wallet receives, `amount_paid` (or `amount_due`) minus the fee |
+| `sweep.amount_swept`, `sweep.fee_paid` | `string`: what reached the wallet, and what reached the operator's fee collector |
+| `forwarder.version` | `number`: `2` for current deposit addresses, `1` for addresses from before sweep fees |
+| `forwarder.collector`, `forwarder.fee_token` | `string \| null`: the fee terms bound into the address |
+| `forwarder.fee_units` | `string`: the bound fee in base units, `"0"` without a fee |
+
+Fulfil on `invoice.paid` only, with `coversOrderTotal(invoice, order.total)`. Use `amount_net` for your books. See [Network fees](network-fees.md).
 
 ## Express example
 

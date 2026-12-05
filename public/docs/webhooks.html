@@ -97,6 +97,20 @@
   }
 }</code></pre></div>
 <p><code>data.invoice</code> is the full <a href="/docs/api#the-invoice-object">invoice object</a> at the time of the event, shortened here. A <code>ping</code> carries <code>data: { &quot;project_id&quot;: &quot;prj_...&quot; }</code> instead.</p>
+<h3 id="forwarder-invoices-with-a-network-fee"><a class="anchor" href="#forwarder-invoices-with-a-network-fee" aria-hidden="true" tabindex="-1">#</a>Forwarder invoices with a network fee</h3>
+<p>When the operator charges a <a href="/docs/network-fees">network fee</a> on a forwarder project, the invoice in every event carries it:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+  &quot;status&quot;: &quot;paid&quot;,
+  &quot;order_id&quot;: &quot;ORDER-1001&quot;,
+  &quot;amount&quot;: &quot;49.9&quot;,
+  &quot;amount_due&quot;: &quot;51.4&quot;,
+  &quot;amount_paid&quot;: &quot;51.4&quot;,
+  &quot;network_fee&quot;: { &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;customer&quot;, &quot;collector&quot;: &quot;TCo11ector...&quot; },
+  &quot;amount_net&quot;: &quot;49.9&quot;,
+  &quot;deposit_mode&quot;: &quot;forwarder&quot;
+}</code></pre></div>
+<p>The rules do not change. Fulfil on <code>invoice.paid</code> only, and compare <code>amount_paid</code> with <strong>your own price</strong> for the order (here 49.90), not with <code>amount_due</code>: when the customer pays the fee, <code>amount_due</code> includes it. <code>amount_net</code> is what reached the project wallet, for your books. The later <code>invoice.swept</code> event adds <code>sweep.amount_swept</code> (to the wallet) and <code>sweep.fee_paid</code> (to the collector). It is for accounting and never triggers fulfilment. In unique-amount mode and without a fee, <code>network_fee</code> is <code>null</code>.</p>
 <h2 id="headers"><a class="anchor" href="#headers" aria-hidden="true" tabindex="-1">#</a>Headers</h2>
 <div class="table-wrap"><table>
 <thead>

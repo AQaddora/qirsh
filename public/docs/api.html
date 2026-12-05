@@ -70,7 +70,7 @@
 <tr>
 <td>400</td>
 <td><code>amount_too_small</code></td>
-<td>Forwarder projects: below <code>SWEEP_MIN_AMOUNT</code> (default 1 USDT)</td>
+<td>Forwarder projects: below <code>SWEEP_MIN_AMOUNT</code> (default 1 USDT), or, when the merchant pays a <a href="/docs/network-fees">network fee</a>, less than <code>SWEEP_MIN_AMOUNT</code> would be left after the fee. The message names the smallest amount</td>
 </tr>
 <tr>
 <td>401</td>
@@ -120,7 +120,12 @@
 <tr>
 <td>409</td>
 <td><code>below_minimum</code></td>
-<td><code>sweep</code> without <code>force</code> on a balance below <code>SWEEP_MIN_AMOUNT</code></td>
+<td><code>sweep</code> without <code>force</code> on a balance below <code>SWEEP_MIN_AMOUNT</code>, or on a balance that does not exceed the invoice&#39;s unpaid network fee</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>legacy_forwarder</code></td>
+<td><code>sweep</code> on an invoice whose deposit address belongs to the previous contract version (<code>forwarder.version: 1</code>). Flush it by hand, see <a href="/docs/network-fees#invoices-from-before-sweep-fees-v1">Network fees</a></td>
 </tr>
 <tr>
 <td>429</td>
@@ -145,7 +150,7 @@
 <tr>
 <td>503</td>
 <td><code>forwarder_unavailable</code></td>
-<td>Forwarder projects: the project&#39;s factory is not verified on this server right now</td>
+<td>Forwarder projects: the project&#39;s factory is not verified on this server right now (for example a v1 factory after an upgrade), or the fee collector is misconfigured. Retry later and tell the operator if it persists</td>
 </tr>
 </tbody></table>
 </div>
@@ -181,6 +186,8 @@
   &quot;order_id&quot;: &quot;ORDER-1001&quot;,
   &quot;amount&quot;: &quot;49.9&quot;,
   &quot;amount_due&quot;: &quot;49.907423&quot;,
+  &quot;network_fee&quot;: null,
+  &quot;amount_net&quot;: &quot;49.907423&quot;,
   &quot;currency&quot;: &quot;USDT&quot;,
   &quot;network&quot;: &quot;tron&quot;,
   &quot;token_contract&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
@@ -245,7 +252,17 @@
 <tr>
 <td><code>amount_due</code></td>
 <td>string</td>
-<td>What the customer must send. Unique-amount mode: <code>amount</code> plus a small unique offset. Forwarder mode: equal to <code>amount</code></td>
+<td>What the customer must send. Unique-amount mode: <code>amount</code> plus a small unique offset. Forwarder mode: equal to <code>amount</code>, plus the network fee when the customer pays it</td>
+</tr>
+<tr>
+<td><code>network_fee</code></td>
+<td>object or null</td>
+<td>Forwarder mode with a fee: <code>{ &quot;amount&quot;, &quot;payer&quot;, &quot;collector&quot; }</code>, see below. <code>null</code> in unique-amount mode and when no fee applies</td>
+</tr>
+<tr>
+<td><code>amount_net</code></td>
+<td>string</td>
+<td>What the project wallet receives for this invoice: <code>amount_paid</code> (or <code>amount_due</code> before payment) minus the network fee. Equal to <code>amount_paid</code> or <code>amount_due</code> when <code>network_fee</code> is <code>null</code>. For accounting, never for the fulfilment check</td>
 </tr>
 <tr>
 <td><code>currency</code></td>
@@ -346,24 +363,49 @@
   &quot;status&quot;: &quot;swept&quot;,
   &quot;tx_id&quot;: &quot;a41c...&quot;,
   &quot;tx_url&quot;: &quot;https://tronscan.org/#/transaction/a41c...&quot;,
-  &quot;amount_swept&quot;: &quot;49.9&quot;,
+  &quot;amount_swept&quot;: &quot;48.4&quot;,
+  &quot;fee_paid&quot;: &quot;1.5&quot;,
   &quot;swept_at&quot;: &quot;2026-12-04T07:06:30.000Z&quot;,
   &quot;attempts&quot;: 0,
   &quot;error&quot;: null
 }</code></pre></div>
-<p><code>status</code> is <code>queued</code>, <code>broadcast</code> (sent, waiting for the result), <code>swept</code>, <code>failed</code> or <code>skipped</code> (a small balance held at the address, below the automatic minimum, until someone presses <strong>Sweep now</strong>). <code>tx_id</code> is <code>null</code> when someone other than the gateway flushed the address. The sweep is for accounting. Never fulfil on it.</p>
+<p><code>status</code> is <code>queued</code>, <code>broadcast</code> (sent, waiting for the result), <code>swept</code>, <code>failed</code> or <code>skipped</code>. <code>skipped</code> is shown as <em>held</em> in the dashboard: a small balance below the automatic minimum, a balance that does not exceed the unpaid network fee, or a v1 address the gateway does not sweep; <code>error</code> says which. <code>amount_swept</code> is what reached the project wallet and <code>fee_paid</code> what reached the operator&#39;s fee collector (<code>&quot;0&quot;</code> or the full fee). <code>tx_id</code> is <code>null</code> when someone other than the gateway flushed the address. The sweep is for accounting. Never fulfil on it.</p>
 <h3 id="forwarder-forwarder-mode"><a class="anchor" href="#forwarder-forwarder-mode" aria-hidden="true" tabindex="-1">#</a><code>forwarder</code> (forwarder mode)</h3>
-<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;factory&quot;: &quot;TQx8...&quot;, &quot;destination&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;, &quot;salt&quot;: &quot;0x5f1e...&quot; }</code></pre></div>
-<p>With these three values anyone can recompute <code>pay_address</code> and flush it to <code>destination</code>, even without TronGate. Keep them with the order.</p>
-<h3 id="network_fee-and-amount_net-pending"><a class="anchor" href="#network_fee-and-amount_net-pending" aria-hidden="true" tabindex="-1">#</a><code>network_fee</code> and <code>amount_net</code> (pending)</h3>
-<blockquote>
-<p>These fields belong to the per-project network fee for forwarder mode, which is being added. See <a href="/docs/network-fees">Network fees</a> for the current state before you rely on them.</p>
-</blockquote>
-<ul>
-<li><code>network_fee</code>: <code>{ &quot;amount&quot;: &quot;1&quot;, &quot;payer&quot;: &quot;merchant&quot; | &quot;customer&quot;, &quot;collector&quot;: &quot;T...&quot; }</code>, or absent/null when the project charges no fee.</li>
-<li><code>amount_net</code>: what the project wallet receives after the fee.</li>
-</ul>
-<p>Fulfil against <code>amount_paid ?? amount</code>, not <code>amount_net</code>.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;factory&quot;: &quot;TQx8...&quot;,
+  &quot;destination&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+  &quot;salt&quot;: &quot;0x5f1e...&quot;,
+  &quot;version&quot;: 2,
+  &quot;collector&quot;: &quot;TCo11ector...&quot;,
+  &quot;fee_token&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
+  &quot;fee_units&quot;: &quot;1500000&quot;
+}</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>factory</code>, <code>destination</code>, <code>salt</code></td>
+<td>The factory, the project wallet the address pays out to, and the salt derived from the invoice id</td>
+</tr>
+<tr>
+<td><code>version</code></td>
+<td>Contract generation. <code>2</code> for current invoices; <code>1</code> for invoices created before sweep fees, which the gateway no longer sweeps (<code>409 legacy_forwarder</code>)</td>
+</tr>
+<tr>
+<td><code>collector</code>, <code>fee_token</code>, <code>fee_units</code></td>
+<td>The fee terms bound into the address: the collector, the token the fee is taken in, and the fee in base units as the factory takes it. <code>null</code>, <code>null</code> and <code>&quot;0&quot;</code> for an address without a fee</td>
+</tr>
+</tbody></table>
+</div>
+<p>With these values anyone can recompute <code>pay_address</code> and flush it, even without TronGate: the funds can only reach <code>destination</code>, plus at most <code>fee_units</code> of <code>fee_token</code> to <code>collector</code>, once. Keep them with the order.</p>
+<h3 id="network_fee-forwarder-mode"><a class="anchor" href="#network_fee-forwarder-mode" aria-hidden="true" tabindex="-1">#</a><code>network_fee</code> (forwarder mode)</h3>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;merchant&quot;, &quot;collector&quot;: &quot;TCo11ector...&quot; }</code></pre></div>
+<p>The fee the gateway operator charges for sweeping this invoice&#39;s deposit address, fixed when the invoice was created. With <code>payer: &quot;customer&quot;</code> it is included in <code>amount_due</code> and shown on the checkout. With <code>payer: &quot;merchant&quot;</code> the customer pays <code>amount</code> and the fee comes out of what the project wallet receives. It is charged once per invoice, however many payments arrive. See <a href="/docs/network-fees">Network fees</a> for the rules and worked examples.</p>
+<p>For the fulfilment check, compare <code>amount_paid ?? amount</code> with your own price for the order. Do not compare with <code>amount_due</code> (it includes a customer-paid fee) or with <code>amount_net</code> (it excludes a merchant-paid fee).</p>
 <h2 id="invoices"><a class="anchor" href="#invoices" aria-hidden="true" tabindex="-1">#</a>Invoices</h2>
 <h3 id="create-an-invoice"><a class="anchor" href="#create-an-invoice" aria-hidden="true" tabindex="-1">#</a>Create an invoice</h3>
 <p><code>POST /api/v1/invoices</code></p>
@@ -479,7 +521,8 @@
 <p>Queues a sweep of the invoice&#39;s deposit address to the project wallet. Returns the invoice with <code>sweep.status</code> <code>queued</code> (or unchanged if a sweep is already queued or in flight).</p>
 <ul>
 <li><code>force</code> from an API key: <code>403 forbidden</code>. The fee wallet belongs to the gateway operator.</li>
-<li>Balance below <code>SWEEP_MIN_AMOUNT</code> without <code>force</code>: <code>409 below_minimum</code>.</li>
+<li>Balance below <code>SWEEP_MIN_AMOUNT</code>, or not larger than the invoice&#39;s unpaid network fee, without <code>force</code>: <code>409 below_minimum</code>. Such a sweep would collect no fee, so only an admin may force it.</li>
+<li>An address of the previous contract version (<code>forwarder.version: 1</code>): <code>409 legacy_forwarder</code>, with or without <code>force</code>.</li>
 <li>Nothing waiting: <code>409 nothing_to_sweep</code>.</li>
 <li>Not a forwarder invoice: <code>409 invalid_state</code>.</li>
 </ul>
@@ -498,6 +541,7 @@
       &quot;status&quot;: &quot;success&quot;,
       &quot;amount_expected&quot;: &quot;49900000&quot;,
       &quot;amount_moved&quot;: &quot;49900000&quot;,
+      &quot;fee_taken&quot;: &quot;1500000&quot;,
       &quot;fee_limit_trx&quot;: &quot;50&quot;,
       &quot;fee_trx&quot;: &quot;12.3456&quot;,
       &quot;energy_used&quot;: 118000,
@@ -507,7 +551,7 @@
     }
   ]
 }</code></pre></div>
-<p><code>asset</code> is the token contract, or <code>TRX</code>. <code>reason</code> is <code>paid</code> (the payment that settled the invoice), <code>stray</code> (a partial, late or extra balance), <code>manual</code> (<strong>Sweep now</strong>) or <code>recover</code> (TRX or another token sent by mistake). <code>status</code> is <code>signed</code>, <code>broadcast</code>, <code>success</code>, <code>failed</code> or <code>dropped</code>. <code>amount_expected</code> and <code>amount_moved</code> are strings in base units (6 decimals for USDT). <code>fee_trx</code> and <code>energy_used</code> are null until the transaction is resolved.</p>
+<p><code>asset</code> is the token contract, or <code>TRX</code>. <code>reason</code> is <code>paid</code> (the payment that settled the invoice), <code>stray</code> (a partial, late or extra balance), <code>manual</code> (<strong>Sweep now</strong>) or <code>recover</code> (TRX or another token sent by mistake). <code>status</code> is <code>signed</code>, <code>broadcast</code>, <code>success</code>, <code>failed</code> or <code>dropped</code>. <code>amount_expected</code>, <code>amount_moved</code> and <code>fee_taken</code> are strings in base units (6 decimals for USDT). <code>amount_moved</code> is everything that left the address; <code>fee_taken</code> is the part of it that went to the fee collector (<code>&quot;0&quot;</code> when no fee was taken, <code>null</code> until the transaction is resolved). <code>fee_trx</code> and <code>energy_used</code> are null until the transaction is resolved.</p>
 <h2 id="stats"><a class="anchor" href="#stats" aria-hidden="true" tabindex="-1">#</a>Stats</h2>
 <p><code>GET /api/v1/stats</code></p>
 <div class="code" data-lang="json"><pre><code class="language-json">{
@@ -554,7 +598,8 @@
 <h2 id="export"><a class="anchor" href="#export" aria-hidden="true" tabindex="-1">#</a>Export</h2>
 <p><code>GET /api/v1/exports/invoices.csv</code></p>
 <p>Optional <code>?status=</code>. Up to 50,000 invoices, newest first, as <code>text/csv</code> with a dated file name. Columns:</p>
-<div class="code" data-lang="text"><pre><code class="language-text">id,order_id,status,amount,amount_due,amount_paid,currency,tx_id,from_address,description,created_at,paid_at,deposit_mode,pay_address,amount_received,sweep_status,sweep_tx_id</code></pre></div>
+<div class="code" data-lang="text"><pre><code class="language-text">id,order_id,status,amount,amount_due,amount_paid,currency,tx_id,from_address,description,created_at,paid_at,deposit_mode,pay_address,amount_received,sweep_status,sweep_tx_id,network_fee,network_fee_payer,amount_net</code></pre></div>
+<p><code>network_fee</code> and <code>network_fee_payer</code> are empty when no fee applies.</p>
 <p>Cells that start with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, a tab or a carriage return get a leading <code>&#39;</code>, so spreadsheets don&#39;t run them as formulas.</p>
 <h2 id="webhook-log"><a class="anchor" href="#webhook-log" aria-hidden="true" tabindex="-1">#</a>Webhook log</h2>
 <h3 id="list-webhook-events"><a class="anchor" href="#list-webhook-events" aria-hidden="true" tabindex="-1">#</a>List webhook events</h3>
@@ -606,9 +651,13 @@
   &quot;env_managed&quot;: false,
   &quot;created_at&quot;: &quot;2026-11-20T10:00:00.000Z&quot;,
   &quot;deposit_mode&quot;: &quot;amount&quot;,
-  &quot;forwarder_factory&quot;: null
+  &quot;forwarder_factory&quot;: null,
+  &quot;sweep_fee&quot;: &quot;0&quot;,
+  &quot;sweep_fee_is_default&quot;: true,
+  &quot;sweep_fee_payer&quot;: &quot;merchant&quot;,
+  &quot;fee_collector&quot;: null
 }</code></pre></div>
-<p>The webhook secret and key hashes are never returned.</p>
+<p><code>sweep_fee</code> is the network fee new forwarder invoices of this project get, <code>sweep_fee_is_default</code> is <code>true</code> while it follows the gateway&#39;s <code>SWEEP_FEE_DEFAULT</code>, and <code>fee_collector</code> is the operator&#39;s collector on this network. The fee is charged only while <code>fee_collector</code> is set and only in forwarder mode. The webhook secret and key hashes are never returned.</p>
 <h2 id="public-routes"><a class="anchor" href="#public-routes" aria-hidden="true" tabindex="-1">#</a>Public routes</h2>
 <p>These need no API key.</p>
 <div class="table-wrap"><table>
@@ -673,6 +722,7 @@
   &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
   &quot;status&quot;: &quot;pending&quot;,
   &quot;amount_due&quot;: &quot;49.907423&quot;,
+  &quot;network_fee&quot;: null,
   &quot;currency&quot;: &quot;USDT&quot;,
   &quot;network&quot;: &quot;tron&quot;,
   &quot;pay_address&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
@@ -688,7 +738,7 @@
   &quot;amount_remaining&quot;: &quot;49.907423&quot;,
   &quot;server_time&quot;: &quot;2026-12-04T07:01:10.000Z&quot;
 }</code></pre></div>
-<p><code>success_url</code> is only filled in once the invoice is paid. In forwarder mode <code>amount_detected</code> includes unconfirmed transfers and <code>amount_remaining</code> is what is still missing.</p>
+<p><code>success_url</code> is only filled in once the invoice is paid. In forwarder mode <code>amount_detected</code> includes unconfirmed transfers and <code>amount_remaining</code> is what is still missing. <code>network_fee</code> is <code>{ &quot;amount&quot;: &quot;1.5&quot; }</code> only when the customer pays the fee (it is part of <code>amount_due</code>, and the checkout shows it as a separate line); otherwise <code>null</code>. The collector address is never shown to the payer.</p>
 <h3 id="get-health"><a class="anchor" href="#get-health" aria-hidden="true" tabindex="-1">#</a><code>GET /health</code></h3>
 <div class="code" data-lang="json"><pre><code class="language-json">{
   &quot;ok&quot;: true,
@@ -703,7 +753,172 @@
 }</code></pre></div>
 <p>Status <code>200</code> while the chain watcher works, <code>503</code> when polling has been failing for more than 5 poll intervals (at least 2 minutes). <code>last_error</code> says why. The HTTP status depends on the watcher only. In forwarder mode the <code>sweeper</code> counts show queued, in-flight, failed and held sweeps.</p>
 <h2 id="the-dashboard-api"><a class="anchor" href="#the-dashboard-api" aria-hidden="true" tabindex="-1">#</a>The dashboard API</h2>
-<p><code>/dashboard/api/*</code> is the dashboard&#39;s own API. It uses a session cookie and a CSRF header, and it changes with the dashboard. Don&#39;t build integrations on it. Use <code>/api/v1</code> with an API key.</p>
+<p><code>/dashboard/api/*</code> is the dashboard&#39;s own API. It uses the <code>tg_session</code> cookie from <code>POST /dashboard/api/login</code>, and every request that changes something must also send the header <code>X-TronGate-CSRF: 1</code> (else <code>403 csrf</code>). It changes with the dashboard. Don&#39;t build store integrations on it. Use <code>/api/v1</code> with an API key.</p>
+<p>The routes below are documented because operators script them or meet their errors in the dashboard. Paths are relative to <code>/dashboard/api</code>. <code>/admin/*</code> routes answer <code>403</code> to members.</p>
+<h3 id="password-re-entry"><a class="anchor" href="#password-re-entry" aria-hidden="true" tabindex="-1">#</a>Password re-entry</h3>
+<p>Dangerous actions need the signed-in user to have re-entered their password in the last 5 minutes:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Route</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Change a project&#39;s wallet</td>
+<td><code>POST /admin/projects/:pid/wallet</code></td>
+</tr>
+<tr>
+<td>Change a project&#39;s network or deposit mode, or disable it</td>
+<td><code>PATCH /projects/:pid/settings</code> or <code>PATCH /admin/projects/:pid</code></td>
+</tr>
+<tr>
+<td>Rotate the webhook secret</td>
+<td><code>POST /projects/:pid/webhook-secret/rotate</code></td>
+</tr>
+<tr>
+<td>Revoke a project&#39;s last active API key</td>
+<td><code>DELETE /projects/:pid/keys/:kid</code></td>
+</tr>
+<tr>
+<td>Change a user&#39;s role, or disable a user</td>
+<td><code>PATCH /admin/users/:uid</code></td>
+</tr>
+<tr>
+<td>Reset a user&#39;s password</td>
+<td><code>POST /admin/users/:uid/reset-password</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>Without a fresh password these answer:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;error&quot;: { &quot;code&quot;: &quot;reauth_required&quot;, &quot;message&quot;: &quot;Confirm your password to continue.&quot; } }</code></pre></div>
+<p>with status <code>403</code>. The dashboard then asks for the password and retries.</p>
+<p><code>POST /me/reauth</code> opens the window. It is rate-limited to 10 attempts a minute.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;password&quot;: &quot;correct horse battery staple&quot; }</code></pre></div>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;ok&quot;: true, &quot;reauth_until&quot;: &quot;2026-12-05T18:33:10.000Z&quot;, &quot;window_seconds&quot;: 300 }</code></pre></div>
+<p>A wrong password answers <code>401 invalid_credentials</code> and is written to the activity log. The window belongs to the session that opened it and ends at sign-out, session expiry or a password change.</p>
+<p><code>GET /me/reauth</code> tells whether the session is inside the window:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;fresh&quot;: true, &quot;reauth_until&quot;: &quot;2026-12-05T18:33:10.000Z&quot; }</code></pre></div>
+<h3 id="change-a-projects-wallet"><a class="anchor" href="#change-a-projects-wallet" aria-hidden="true" tabindex="-1">#</a>Change a project&#39;s wallet</h3>
+<p><code>POST /admin/projects/:pid/wallet</code> (admins, fresh password)</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;merchant_address&quot;: &quot;TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH&quot;, &quot;confirm_suffix&quot;: &quot;WYdH&quot; }</code></pre></div>
+<p><code>confirm_suffix</code> is the last 4 characters of the new address, typed by the admin. Only the public address is sent: when the dashboard generates the wallet, the phrase and the private key stay in the browser. The body takes no other fields.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;project&quot;: { &quot;id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;, &quot;object&quot;: &quot;project&quot;, &quot;pay_address&quot;: &quot;TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH&quot; },
+  &quot;previous_address&quot;: &quot;TQnuBBKVUiSA6bNfnJvqvmiX2K5U4LP3cn&quot;,
+  &quot;note&quot;: &quot;New invoices pay the new wallet. Invoices created before this change still show the old address.&quot;
+}</code></pre></div>
+<p><code>project</code> is the full project object, shortened here. For a forwarder project the note says that invoices created before the change keep deposit addresses that can only sweep to the old wallet.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Code</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>400</td>
+<td><code>confirmation_mismatch</code></td>
+<td><code>confirm_suffix</code> is not the last 4 characters of <code>merchant_address</code></td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>invalid_request</code></td>
+<td>Not a valid TRON address (the checksum is checked), or an unknown field</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>reauth_required</code></td>
+<td>No password re-entry in the last 5 minutes</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>unchanged</code></td>
+<td>The address is already the project&#39;s wallet</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>env_managed</code></td>
+<td>The single-store project: change <code>MERCHANT_ADDRESS</code> instead</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>wallet_in_use</code></td>
+<td>Another active project uses this wallet on the same network</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>wallet_is_fee_collector</code></td>
+<td>The address is the operator&#39;s fee collector</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>forwarder_requirements</code></td>
+<td>A forwarder project, and the new wallet fails a forwarder check (the failing checks are in <code>error.checks</code>)</td>
+</tr>
+</tbody></table>
+</div>
+<p>The change is recorded in the activity log as <code>project.wallet_changed</code>.</p>
+<h3 id="activity-log"><a class="anchor" href="#activity-log" aria-hidden="true" tabindex="-1">#</a>Activity log</h3>
+<p><code>GET /admin/audit</code> (admins) returns the whole log, newest first. Query: <code>limit</code> (1 to 500, default 100), <code>project_id</code>, and <code>before</code> (an ISO 8601 time, for paging).</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;object&quot;: &quot;list&quot;,
+  &quot;data&quot;: [
+    {
+      &quot;id&quot;: &quot;aud_x2Lr9QpTn4Vb7KcM&quot;,
+      &quot;created_at&quot;: &quot;2026-12-05T18:28:41.000Z&quot;,
+      &quot;actor&quot;: { &quot;id&quot;: &quot;usr_7hQ2mVx9Lb3Rk8Tn&quot;, &quot;email&quot;: &quot;admin@example.com&quot; },
+      &quot;project_id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;,
+      &quot;action&quot;: &quot;project.wallet_changed&quot;,
+      &quot;target&quot;: null,
+      &quot;old&quot;: &quot;TQnuBBKVUiSA6bNfnJvqvmiX2K5U4LP3cn&quot;,
+      &quot;new&quot;: &quot;TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH&quot;,
+      &quot;ip&quot;: &quot;203.0.113.7&quot;
+    }
+  ]
+}</code></pre></div>
+<p><code>GET /projects/:pid/audit</code> returns one project&#39;s entries to its members and to admins. <code>limit</code> is 1 to 200, default 50. Members do not see <code>ip</code>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>action</code></th>
+<th>Recorded when</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>project.created</code></td>
+<td>A project is created (<code>new</code> is the network and wallet)</td>
+</tr>
+<tr>
+<td><code>project.wallet_changed</code>, <code>project.network_changed</code>, <code>project.deposit_mode_changed</code>, <code>project.status_changed</code></td>
+<td>One of these settings changes</td>
+</tr>
+<tr>
+<td><code>project.sweep_fee_changed</code>, <code>project.sweep_fee_payer_changed</code></td>
+<td>The project&#39;s network fee or its payer changes. The fee is in base units; <code>null</code> means it follows <code>SWEEP_FEE_DEFAULT</code></td>
+</tr>
+<tr>
+<td><code>project.webhook_secret_rotated</code></td>
+<td>The webhook secret is rotated (the secret itself is never recorded)</td>
+</tr>
+<tr>
+<td><code>project.api_key_revoked</code></td>
+<td>An API key is revoked (<code>target</code> is the key id, <code>old</code> its prefix)</td>
+</tr>
+<tr>
+<td><code>user.role_changed</code>, <code>user.disabled</code>, <code>user.enabled</code>, <code>user.password_reset</code></td>
+<td>A user is changed by an admin (<code>target</code> is their email)</td>
+</tr>
+<tr>
+<td><code>auth.reauth_failed</code></td>
+<td>A wrong password on a password re-entry</td>
+</tr>
+</tbody></table>
+</div>
+<p>The log never stores secrets. It refuses any value shaped like a private key, an API key or a webhook secret. Entries are kept until the operator deletes them from the database.</p>
+<h3 id="network-fee-settings"><a class="anchor" href="#network-fee-settings" aria-hidden="true" tabindex="-1">#</a>Network fee settings</h3>
+<p><code>PATCH /projects/:pid/settings</code> and <code>PATCH /admin/projects/:pid</code> take <code>sweep_fee</code> (a decimal string, or <code>null</code> to follow <code>SWEEP_FEE_DEFAULT</code>) and <code>sweep_fee_payer</code> (<code>merchant</code> or <code>customer</code>) from admins. <code>PUT /admin/settings</code> with <code>{ &quot;trx_usdt_rate&quot;: &quot;0.28&quot; }</code> (or <code>null</code>) sets the TRX price used for the fee recommendation, and <code>GET /admin/forwarder</code> returns the fee wallet status and the per-project fee report. Examples are in <a href="/docs/network-fees#settings">Network fees</a>.</p>
 
     <nav class="pager" aria-label="Previous and next page">
       <a class="pager-prev" href="/docs/integration"><span>Previous</span>Integration guide</a>

@@ -38,6 +38,9 @@
 <h1 id="forwarder-mode-a-deposit-address-per-invoice">Forwarder mode: a deposit address per invoice</h1>
 <p>Status: design, approved direction (&quot;forwarder mode&quot;). Target: Nile first, mainnet after a soak and a contract review.
 An adversarial review was applied on 2026-12-05. What it changed, and why, is listed in &quot;Review notes&quot; at the end.</p>
+<p><strong>Contracts v2 (sweep fees).</strong> Sections 1 to 10 describe the first contract version. The contracts, the salt scheme
+and the selectors were replaced by v2, which binds an optional sweep fee and its collector into each deposit address.
+Section 11 is the spec for v2 and wins wherever it differs from the text before it.</p>
 <p>This document is the implementation spec. Names, types, SQL and Solidity here are meant to be used as written.
 Everything marked <strong>Verified</strong> was checked while writing this design (prototype compiled with solc 0.8.19 and run on
 <code>@ethereumjs/evm</code>, or read from TronGrid). Everything marked <strong>Verify on Nile</strong> is a rollout gate (section 10.3).</p>
@@ -2104,6 +2107,313 @@ token to another, then send USDT to both and flush. Both deployments must succee
 review of the two contracts (about 150 lines). Deploy the factory, run <code>verifyFactory</code>, enable one project with
 small invoices, watch the fee wallet card. Then commit the mainnet address.</li>
 </ol>
+<h2 id="11-contracts-v2-each-project-pays-its-own-sweep-gas-in-usdt"><a class="anchor" href="#11-contracts-v2-each-project-pays-its-own-sweep-gas-in-usdt" aria-hidden="true" tabindex="-1">#</a>11. Contracts v2: each project pays its own sweep gas, in USDT</h2>
+<p>Status: implemented. This section replaces the parts of sections 1 to 10 it contradicts (the contract API, the salt
+scheme, the selectors, migration numbering). Everything else in those sections still holds, including the
+destination-binding argument of 1.6, which v2 keeps unchanged and extends to the fee.</p>
+<h3 id="111-what-changes-and-why"><a class="anchor" href="#111-what-changes-and-why" aria-hidden="true" tabindex="-1">#</a>11.1 What changes and why</h3>
+<p>In v1 the operator&#39;s fee wallet paid TRX for every sweep and got nothing back. In v2 a deposit address can carry a
+<strong>sweep fee</strong>: a fixed amount of the payment token that goes to the operator&#39;s <strong>fee collector</strong> wallet when the address
+is flushed. The fee wallet still pays the TRX; the collector receives USDT that makes up for it.</p>
+<ul>
+<li>The fee collector is <code>FEE_COLLECTOR_ADDRESS</code> (or <code>FEE_COLLECTOR_ADDRESS_&lt;NETWORK&gt;</code>). Its key is not on the server.
+Without it fees are off and every address is a fee-less address, exactly as before.</li>
+<li>The fee is per project: <code>sweep_fee</code> (base units; <code>NULL</code> means <code>SWEEP_FEE_DEFAULT</code>; <code>0</code> turns it off) and
+<code>sweep_fee_payer</code>: <code>merchant</code> (default: the customer pays the round amount and the wallet receives it minus the
+fee) or <code>customer</code> (the fee is added to <code>amount_due</code> and shown on the checkout).</li>
+<li>The fee, the fee token and the collector are hashed into the deposit address together with the destination. The
+address itself remembers what it has paid. So the server, the fee-payer key and any stranger can make an address
+pay <strong>at most its bound fee, once, to its bound collector</strong>, and everything else only to its bound destination.</li>
+</ul>
+<h3 id="112-contract-api-v2"><a class="anchor" href="#112-contract-api-v2" aria-hidden="true" tabindex="-1">#</a>11.2 Contract API (v2)</h3>
+<p><code>TronGateForwarder</code> (logic contract; every deposit address is an EIP-1167 clone of it):</p>
+<div class="code" data-lang="solidity"><pre><code class="language-solidity">address public immutable factory;
+uint256 public feePaid;                         // clone storage, slot 0; 0 or the bound fee
+receive() external payable;
+function flushToken(address token, address destination, address collector, uint256 feeCap)
+    external returns (uint256 amount, uint256 feeTaken);   // only the factory
+function flushTRX(address payable destination) external returns (uint256 moved);   // only the factory</code></pre></div>
+<p><code>TronGateForwarderFactory</code> (ownerless, no storage, every action permissionless):</p>
+<div class="code" data-lang="solidity"><pre><code class="language-solidity">uint256 public constant VERSION = 2;
+address public immutable implementation;
+bytes32 public immutable cloneCodeHash;
+bytes1  public immutable create2Prefix;
+
+function forwarderAddress(address destination, address collector, address feeToken, uint256 fee, bytes32 salt) view returns (address);
+function forwarderAddressWithPrefix(bytes1 prefix, address destination, address collector, address feeToken, uint256 fee, bytes32 salt) view returns (address);
+function isDeployed(address destination, address collector, address feeToken, uint256 fee, bytes32 salt) view returns (bool);
+function balancesOf(address token, address[] holders) view returns (uint256[]);
+function feesPaid(address[] forwarders) view returns (uint256[]);          // 0 for an address that is not deployed
+
+function deploy(address destination, address collector, address feeToken, uint256 fee, bytes32 salt) returns (address);
+function flush(address destination, address collector, address feeToken, uint256 fee, bytes32 salt, address token) returns (uint256 amount, uint256 feeTaken);
+function flushTRX(address destination, address collector, address feeToken, uint256 fee, bytes32 salt) returns (uint256 amount);
+function flushMany(address destination, address collector, address feeToken, uint256 fee, bytes32[] salts, address token) returns (uint256 total, uint256 totalFee);
+
+event ForwarderDeployed(address indexed forwarder, address indexed destination, address indexed collector, address feeToken, uint256 fee, bytes32 salt);
+event Flushed(address indexed forwarder, address indexed destination, address indexed token, uint256 amount, uint256 fee);</code></pre></div>
+<p>Selectors (asserted in <code>test/contracts.test.ts</code>): <code>VERSION()</code> ffa1ad74, <code>deploy</code> 1767d7ea, <code>flush</code> d8b21fe8,
+<code>flushTRX</code> 347aa805, <code>flushMany</code> 90360a26, <code>forwarderAddress</code> a186771b, <code>forwarderAddressWithPrefix</code> a24ca862,
+<code>isDeployed</code> a7077f8b, <code>feesPaid(address[])</code> 3a28687d, <code>balancesOf</code> e098e844; forwarder <code>feePaid()</code> ac7c5780,
+<code>flushToken(address,address,address,uint256)</code> 08115d07, <code>flushTRX(address)</code> 48bbb1e5. <code>Flushed</code> topic
+<code>b09c95c9…384d3a</code>, <code>ForwarderDeployed</code> topic <code>320e9fd7…62577f</code>. The signer&#39;s allow-list
+(<code>ALLOWED_FACTORY_SELECTORS</code> in <code>src/tron/tx.ts</code>) holds the four v2 actions only, so no v1 call can be signed.</p>
+<p>The artifact carries a top-level <code>version</code> (2). <code>src/tron/artifact.ts</code> refuses an artifact whose version is not
+<code>FORWARDER_VERSION</code> in <code>src/tron/create2.ts</code>, and <code>verifyFactory</code> requires <code>VERSION() == 2</code> on-chain.</p>
+<h3 id="113-salt-scheme"><a class="anchor" href="#113-salt-scheme" aria-hidden="true" tabindex="-1">#</a>11.3 Salt scheme</h3>
+<div class="code"><pre><code>create2Salt   = keccak256(abi.encode(address destination, address collector, address feeToken, uint256 fee, bytes32 salt))
+depositAddr20 = keccak256(0x41 ++ factory20 ++ create2Salt ++ cloneCodeHash)[12..32]</code></pre></div>
+<p>Five 32-byte words, addresses left-padded, the fee as a big-endian uint256. <code>salt</code> is unchanged:
+<code>keccak256(&quot;TronGate forwarder salt v1:&quot; ++ invoice_id)</code>. The clone code hash and the 0x41 prefix are unchanged.</p>
+<p><strong>Canonical terms.</strong> A fee-less address has <code>collector = feeToken = address(0)</code> and <code>fee = 0</code>. <code>deploy</code> (and so every
+flush) reverts with <code>TG: bad fee terms</code> unless <code>fee == 0</code>, <code>collector == 0</code> and <code>feeToken == 0</code> are all true or all
+false. <code>forwarderAddress()</code> in <code>src/tron/create2.ts</code> enforces the same rule (<code>collector: null, feeToken: null, fee: 0n</code> or all three set) and rejects a fee that is not a uint256 bigint. This gives one encoding per address: a
+&quot;fee 0 to some collector&quot; address cannot exist.</p>
+<p>Changing any of the five values gives another address. That is the whole binding argument, as in 1.4 and 1.6: a
+caller who names another collector, a higher fee, another fee token or another destination is talking about a
+different, empty address.</p>
+<p>Vectors are in <code>test/create2.test.ts</code> (derived with an independent implementation: another keccak library and
+hand-written base58check and ABI words) and are cross-checked against the Solidity factory for both prefixes in
+<code>test/contracts.test.ts</code>.</p>
+<h3 id="114-the-fee-cap-invariant"><a class="anchor" href="#114-the-fee-cap-invariant" aria-hidden="true" tabindex="-1">#</a>11.4 The fee cap invariant</h3>
+<p>For a deposit address with bound terms <code>(destination, collector, feeToken, fee)</code>:</p>
+<ol>
+<li>Over the whole life of the address, the total of <code>feeToken</code> that leaves it for <code>collector</code> is <code>0</code> or exactly
+<code>fee</code>. Never more, whoever calls and however often.</li>
+<li>Every other base unit of every token, and all TRX, that leaves the address goes to <code>destination</code>.</li>
+<li>Nothing leaves it for any third address.</li>
+</ol>
+<p>Why it holds:</p>
+<ul>
+<li>The clone accepts calls only from the factory (<code>TG: only factory</code>), and the factory passes only arguments that
+hash to the clone&#39;s own address. So <code>collector</code> and <code>feeCap</code> inside <code>flushToken</code> are always the bound ones.</li>
+<li>The factory passes <code>feeCap = fee</code> only when <code>token == feeToken</code>, else <code>0</code>. Other tokens and TRX never pay a fee.</li>
+<li><code>feePaid</code> is the clone&#39;s only storage and has no setter. <code>flushToken</code> takes a fee only while <code>feeCap &gt; feePaid</code>,
+and then takes exactly <code>feeCap - feePaid</code> and sets <code>feePaid = feeCap</code>. Since the fee is taken whole or not at all
+(11.5), <code>feePaid</code> is only ever <code>0</code> or <code>fee</code>.</li>
+<li><code>feePaid</code> is written before the fee transfer. A token that re-enters <code>flush</code> during that transfer finds the fee
+already paid; the outer call then sees a balance change that is neither &quot;the fee moved&quot; nor &quot;nothing moved&quot; and
+reverts the whole transaction (<code>TG: fee transfer mismatch</code>). Tested with <code>ReentrantToken</code>.</li>
+<li>Neither transfer&#39;s return value is trusted (TRON USDT returns <code>false</code> on success). The fee counts as paid only if
+the address&#39;s own balance fell by exactly the fee; the destination transfer must lower the balance or the call
+reverts (<code>TG: token did not move</code>).</li>
+</ul>
+<h3 id="115-dust-rule-balance-not-larger-than-the-unpaid-fee"><a class="anchor" href="#115-dust-rule-balance-not-larger-than-the-unpaid-fee" aria-hidden="true" tabindex="-1">#</a>11.5 Dust rule (balance not larger than the unpaid fee)</h3>
+<p>Decision: <strong>a flush takes the fee only when the balance is strictly larger than the unpaid fee. Otherwise it takes
+no fee and sends the whole balance to the destination; the fee stays owed by the address.</strong></p>
+<p>Reasons:</p>
+<ul>
+<li>A flush never pays the collector without paying the destination. The alternatives were worse: taking a partial fee
+would let dust payments be turned entirely into operator income (a customer&#39;s 1 USDT mistake would vanish), and
+reverting would lock small balances at the address until someone tops it up, which nobody can be made to do.</li>
+<li>Funds are never stuck: any balance can always be flushed to the destination by anyone.</li>
+<li>The fee is all-or-nothing per flush, which keeps <code>feePaid</code> at <code>0</code> or <code>fee</code> and the books simple.</li>
+</ul>
+<p>Consequences, and how the gateway handles them:</p>
+<ul>
+<li>The gateway&#39;s own sweeper never sends a sweep that would collect no fee: a balance <code>&lt;=</code> the unpaid fee is <strong>held</strong>
+(<code>sweep_status = &#39;skipped&#39;</code>, error &quot;held at the deposit address (the balance does not exceed the network fee)&quot;).
+<em>Sweep now</em> refuses it with <code>409 below_minimum</code>; only an admin&#39;s <em>force</em> sends it, and then the operator knowingly
+pays TRX for a sweep that earns nothing. When more arrives and the balance exceeds the fee, the next sweep takes it.</li>
+<li>A third party may flush dust (they pay the TRX themselves). The merchant gets the dust, the address still owes
+the fee, and the next larger balance pays it. Someone could avoid the fee for a merchant by sending payments in
+pieces no larger than the fee and flushing each at their own cost; with a fee of about one sweep&#39;s TRX that costs
+them more than the fee. The operator loses income at most, never funds, and the merchant and customer lose nothing.</li>
+<li>Merchant-pays invoices must be worth sweeping after the fee: <code>amount - fee &gt;= max(SWEEP_MIN_AMOUNT, 1 base unit)</code>,
+else <code>400 amount_too_small</code>. Customer-pays invoices are <code>amount + fee</code>, which always exceeds the fee.</li>
+</ul>
+<p><strong>A collector that cannot receive</strong> (frozen by the token, for example): the fee transfer moves nothing, the contract
+restores <code>feePaid</code>, skips the fee and pays the destination in full. A collector can therefore never hold a
+merchant&#39;s funds hostage. Any other outcome of the fee transfer (a balance change that is not exactly the fee)
+reverts.</p>
+<h3 id="116-off-chain-what-is-stored-and-how-the-books-work"><a class="anchor" href="#116-off-chain-what-is-stored-and-how-the-books-work" aria-hidden="true" tabindex="-1">#</a>11.6 Off-chain: what is stored and how the books work</h3>
+<p>Migration <strong>v6</strong> (<code>src/db.ts</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Table</th>
+<th>Column</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>projects</code></td>
+<td><code>sweep_fee INTEGER NULL</code></td>
+<td>Base units. <code>NULL</code> = <code>SWEEP_FEE_DEFAULT</code>. <code>0</code> = no fee.</td>
+</tr>
+<tr>
+<td><code>projects</code></td>
+<td><code>sweep_fee_payer TEXT NOT NULL DEFAULT &#39;merchant&#39;</code></td>
+<td><code>merchant</code> or <code>customer</code>.</td>
+</tr>
+<tr>
+<td><code>forwarder_factories</code></td>
+<td><code>version INTEGER NOT NULL DEFAULT 1</code></td>
+<td>Existing rows are v1. Rows written by this build are 2.</td>
+</tr>
+<tr>
+<td><code>invoices</code></td>
+<td><code>forwarder_version INTEGER NULL</code></td>
+<td><code>1</code> for forwarder invoices that existed before the migration, <code>2</code> for new ones, <code>NULL</code> in amount mode.</td>
+</tr>
+<tr>
+<td><code>invoices</code></td>
+<td><code>fee_amount INTEGER NOT NULL DEFAULT 0</code></td>
+<td>Snapshot of the bound fee (the cap for this address).</td>
+</tr>
+<tr>
+<td><code>invoices</code></td>
+<td><code>fee_payer TEXT NULL</code>, <code>fee_collector TEXT NULL</code></td>
+<td>Snapshot of who bears it and where it goes.</td>
+</tr>
+<tr>
+<td><code>invoices</code></td>
+<td><code>fee_paid INTEGER NOT NULL DEFAULT 0</code></td>
+<td>What the address has paid its collector (0 or <code>fee_amount</code>).</td>
+</tr>
+<tr>
+<td><code>sweep_txs</code></td>
+<td><code>fee_taken TEXT NULL</code></td>
+<td>The part of <code>amount_moved</code> that went to the collector.</td>
+</tr>
+</tbody></table>
+</div>
+<p>Every sweep is built from the invoice&#39;s snapshot only (<code>forwarder_factory</code>, <code>forwarder_destination</code>,
+<code>forwarder_salt</code>, <code>fee_collector</code>, <code>fee_amount</code>, the invoice&#39;s token as fee token). Changing a project&#39;s fee, its
+payer or <code>FEE_COLLECTOR_ADDRESS</code> later affects new invoices only; an open invoice keeps the terms its address was
+derived from.</p>
+<p>Books: <code>amount_swept</code> is everything that left the address (to the wallet and to the collector), so
+<code>deposit_balance == amount_received - amount_swept</code> still holds and the watcher is unchanged. <code>fee_paid</code> is the part
+that went to the collector. <code>sweep_txs.amount_moved</code> is likewise the total, <code>fee_taken</code> the fee part. A dry run that
+reports a fee above <code>fee_amount</code> is treated as a failed attempt and nothing is sent. When someone else flushed an
+address, the sweeper reads <code>feesPaid()</code> (solidified) and raises <code>fee_paid</code> to it; it never lowers it, and a failing
+lens changes nothing.</p>
+<p>Money stays integer base units everywhere. The fee recommendation uses an exact fraction for the TRX price
+(<code>parseRate</code> and <code>sunToTokenUnits</code> in <code>src/money.ts</code>, BigInt, rounded up); there is no price oracle and no float.</p>
+<h3 id="117-invoice-json-webhooks-checkout"><a class="anchor" href="#117-invoice-json-webhooks-checkout" aria-hidden="true" tabindex="-1">#</a>11.7 Invoice JSON, webhooks, checkout</h3>
+<p>Every invoice (API, webhooks, SDK <code>Invoice</code> type) gains:</p>
+<ul>
+<li><code>network_fee</code>: <code>null</code>, or <code>{ amount, payer: &quot;merchant&quot; | &quot;customer&quot;, collector }</code>. Always <code>null</code> in unique-amount
+mode and when no collector is configured.</li>
+<li><code>amount_net</code>: what the project wallet receives for this invoice: <code>amount_paid</code> (or <code>amount_due</code> before payment)
+minus the network fee. Equal to <code>amount_due</code>/<code>amount_paid</code> when <code>network_fee</code> is <code>null</code>.</li>
+<li><code>sweep.amount_swept</code> is what reached the wallet; <code>sweep.fee_paid</code> what reached the collector.</li>
+<li><code>forwarder</code> gains <code>version</code>, <code>collector</code>, <code>fee_token</code> and <code>fee_units</code> (the uint256 for a manual flush).</li>
+</ul>
+<p>Customer-pays: <code>amount_due = amount + fee</code>. The public checkout JSON carries <code>network_fee: { amount }</code> only in that
+case, and the page shows &quot;Network fee X USDT (included)&quot; (English and Arabic). Merchant-pays shows the customer
+nothing about the fee and exposes no collector address publicly.</p>
+<p>Stores keep comparing <code>amount_paid</code> with their order total: in both modes <code>amount_paid &gt;= amount</code> for a fully paid
+invoice.</p>
+<h3 id="118-existing-v1-invoices-and-factories"><a class="anchor" href="#118-existing-v1-invoices-and-factories" aria-hidden="true" tabindex="-1">#</a>11.8 Existing v1 invoices and factories</h3>
+<p>v1 and v2 addresses come from different factories and different salt schemes. This build signs no v1 call.</p>
+<ul>
+<li>Forwarder invoices that existed before migration 6 are marked <code>forwarder_version = 1</code>. Payments to them are still
+detected and settled as before. The sweeper never flushes them: they get <code>sweep_status = &#39;skipped&#39;</code> with &quot;this
+deposit address belongs to the previous contract version; flush it by hand through its factory&quot;. <em>Sweep now</em>,
+<em>force</em> and <em>Recover</em> answer <code>409 legacy_forwarder</code>. Their funds stay safe at the address and can be moved by
+anyone with the v1 factory&#39;s <code>flush(destination, salt, token)</code> on Tronscan (<code>contracts/README.md</code>).</li>
+<li>A v1 factory fails v2 verification (different code, no <code>VERSION()</code>), so nothing is derived from it. After
+upgrading, deploy a v2 factory (<code>deploy-factory --network &lt;n&gt; --force</code>) and set <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> to
+it. Forwarder projects that still pointed at a v1 factory are moved to the configured v2 factory when it verifies.
+Until then their invoice creation answers <code>503 forwarder_unavailable</code>.</li>
+<li>At the time of this change no v1 invoice had been paid, so no funds sit at v1 addresses.</li>
+</ul>
+<h3 id="119-recover-forwarder-and-manual-flushes"><a class="anchor" href="#119-recover-forwarder-and-manual-flushes" aria-hidden="true" tabindex="-1">#</a>11.9 <code>recover-forwarder</code> and manual flushes</h3>
+<p>A v2 address needs the fee terms as well as the factory, destination and invoice id. Where to find them:</p>
+<ol>
+<li>The invoice JSON and webhooks: <code>forwarder.collector</code>, <code>forwarder.fee_token</code>, <code>forwarder.fee_units</code>. Stores that
+save <code>forwarder</code> with the order have everything.</li>
+<li><code>npm run admin -- forwarders</code> prints them per invoice (<code>collector</code>, <code>fee_token</code>, <code>fee_units</code>).</li>
+<li>Without any record: <code>recover-forwarder</code> takes <code>--collector T…</code> and <code>--fee &lt;amount&gt;</code> and defaults to
+<code>FEE_COLLECTOR_ADDRESS</code> and <code>SWEEP_FEE_DEFAULT</code> from the environment; <code>--fee 0</code> derives fee-less addresses. The
+fee token is the network&#39;s payment token. A wrong guess is harmless: it derives a different, empty address and
+the command sends nothing for an address whose dry run moves nothing. If a project had its own fee, pass it.</li>
+</ol>
+<h3 id="1110-threat-model-additions"><a class="anchor" href="#1110-threat-model-additions" aria-hidden="true" tabindex="-1">#</a>11.10 Threat model additions</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Threat</th>
+<th>Outcome</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Fee-payer key or server compromised, attacker wants the fee income</td>
+<td>Cannot redirect it. Fees only ever reach the collector bound into each address.</td>
+<td>The collector is in the CREATE2 salt; naming another one addresses a different, empty clone.</td>
+</tr>
+<tr>
+<td>Fee-payer key or server compromised, attacker wants to overcharge an existing address</td>
+<td>Cannot. At most the bound fee, once per address.</td>
+<td>The fee is in the salt; <code>feePaid</code> in the clone caps the total across all flushes.</td>
+</tr>
+<tr>
+<td>Server or database compromised, attacker sets a huge fee or their own collector for <strong>new</strong> invoices</td>
+<td>Possible for new invoices, as it can already show customers any address. Existing addresses are unaffected.</td>
+<td>Same trust as the destination of a new invoice. Stores can check <code>network_fee</code> on each invoice; merchants see fee and net on every row.</td>
+</tr>
+<tr>
+<td>Operator sets a fee the merchant did not expect</td>
+<td>Visible, not hidden.</td>
+<td><code>network_fee</code> and <code>amount_net</code> are on every invoice, webhook and CSV row; the project&#39;s settings show the fee and who pays it (members read-only).</td>
+</tr>
+<tr>
+<td>Collector wallet&#39;s key lost or wallet frozen by the token</td>
+<td>Fee income is lost or skipped. Merchant funds still flow.</td>
+<td>A fee transfer that moves nothing is skipped; the destination is paid in full.</td>
+</tr>
+<tr>
+<td>Collector equals a project wallet or the fee wallet</td>
+<td>Refused at startup and when a project is saved.</td>
+<td>Config and <code>ProjectService</code> checks; the fee wallet&#39;s key is on the server, so fees must not accumulate there.</td>
+</tr>
+<tr>
+<td>Dust sent to make the operator sweep for no fee</td>
+<td>No transaction.</td>
+<td>The sweeper holds any balance that does not exceed the unpaid fee (11.5), on top of the existing minimums and budgets.</td>
+</tr>
+<tr>
+<td>Someone flushes an address themselves to dodge the fee</td>
+<td>Only for balances no larger than the fee, at their own TRX cost.</td>
+<td>Dust rule; a flush of a larger balance pays the bound fee whoever sends it.</td>
+</tr>
+<tr>
+<td>Malicious token re-enters during the fee transfer</td>
+<td>Transaction reverts; nothing is paid twice.</td>
+<td><code>feePaid</code> is written first; a mismatch reverts.</td>
+</tr>
+<tr>
+<td>TronGrid&#39;s dry run claims a fee above the bound one</td>
+<td>Nothing is signed.</td>
+<td>The sweeper compares the estimate with <code>fee_amount</code>; the transaction itself is still verified byte for byte.</td>
+</tr>
+</tbody></table>
+</div>
+<h3 id="1111-cost"><a class="anchor" href="#1111-cost" aria-hidden="true" tabindex="-1">#</a>11.11 Cost</h3>
+<p>Measured on <code>@ethereumjs/evm</code> (London) with the mock token, as in 1.7: a first flush with a fee (deploy, fee
+transfer, one storage write, transfer) uses about 97k gas, against under 70k without a fee; later flushes of the same
+address about 14k. On TRON the two USDT transfers dominate, so expect a first sweep with a fee to cost roughly one
+extra USDT transfer of energy when the collector already holds USDT. <strong>Not yet measured on Nile</strong>: do that before
+choosing a mainnet fee. The dashboard&#39;s <em>Fee wallet</em> tab shows the measured average TRX per sweep and, with the
+operator&#39;s TRX price (<code>TRX_USDT_RATE</code> or the field on that tab), the fee that would cover it.</p>
+<h3 id="1112-tests"><a class="anchor" href="#1112-tests" aria-hidden="true" tabindex="-1">#</a>11.12 Tests</h3>
+<ul>
+<li><code>test/contracts.test.ts</code>: fee taken once across many flushes (USDT that returns <code>false</code> and a plain ERC-20), the cap
+across addresses and callers, the dust rule at <code>fee - 1</code>, <code>fee</code> and <code>fee + 1</code>, collector / fee / fee token /
+destination immutable, fee only in the fee token (other tokens and TRX whole to the destination), collector that
+cannot receive, destination that cannot receive, lying token, re-entrancy during the fee transfer, direct calls to
+a clone, bad fee terms, <code>feesPaid</code>, gas bounds.</li>
+<li><code>test/create2.test.ts</code>: v2 vectors, every bound value changes the address, canonical-terms validation.</li>
+<li><code>test/verify-factory.test.ts</code>: all eight immutable references of the factory are checked.</li>
+<li><code>test/forwarders.test.ts</code>: merchant-pays and customer-pays flows with webhook and JSON fields, checkout line in
+English and Arabic, the fee charged once across partial, top-up and overpayment, dust hold and admin force,
+third-party flush with fee sync, failing fee lens, blocked collector, fees off without a collector, unique-amount
+mode unaffected, admin-only settings, collector never a project wallet, the admin fee report and recommendation,
+v1 invoices and the v5 to v6 migration, config validation and per-network fee keys.</li>
+<li><code>test/flow.test.ts</code>: <code>network_fee: null</code> and <code>amount_net</code> in unique-amount mode.</li>
+</ul>
 <h2 id="appendix-a-file-change-list"><a class="anchor" href="#appendix-a-file-change-list" aria-hidden="true" tabindex="-1">#</a>Appendix A. File change list</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -2432,7 +2742,7 @@ config, health and dashboard, and separate instances per network are the recomme
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/design/forwarders.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#0-what-we-are-building-in-one-page">0. What we are building, in one page</a></li><li><a href="#1-contracts">1. Contracts</a></li><li><a href="#2-off-chain-address-derivation">2. Off-chain address derivation</a></li><li><a href="#3-tron-transaction-signer-and-broadcaster">3. TRON transaction signer and broadcaster</a></li><li><a href="#4-database-migration-v5">4. Database: migration v5</a></li><li><a href="#5-configuration-factories-and-the-cli">5. Configuration, factories and the CLI</a></li><li><a href="#6-invoices-matching-and-the-watcher">6. Invoices, matching and the watcher</a></li><li><a href="#7-sweeper-srcsweeperts">7. Sweeper (src/sweeper.ts)</a></li><li><a href="#8-api-webhooks-dashboard-checkout">8. API, webhooks, dashboard, checkout</a></li><li><a href="#9-test-plan">9. Test plan</a></li><li><a href="#10-docs-threat-model-rollout">10. Docs, threat model, rollout</a></li><li><a href="#appendix-a-file-change-list">Appendix A. File change list</a></li><li><a href="#appendix-b-facts-checked-for-this-design">Appendix B. Facts checked for this design</a></li><li><a href="#review-notes">Review notes</a></li><li><a href="#deviations-signer--rpc-stage">Deviations (signer / RPC stage)</a></li><li><a href="#deviations-integration-stage">Deviations (integration stage)</a></li><li><a href="#deviations-review-fixes">Deviations (review fixes)</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#0-what-we-are-building-in-one-page">0. What we are building, in one page</a></li><li><a href="#1-contracts">1. Contracts</a></li><li><a href="#2-off-chain-address-derivation">2. Off-chain address derivation</a></li><li><a href="#3-tron-transaction-signer-and-broadcaster">3. TRON transaction signer and broadcaster</a></li><li><a href="#4-database-migration-v5">4. Database: migration v5</a></li><li><a href="#5-configuration-factories-and-the-cli">5. Configuration, factories and the CLI</a></li><li><a href="#6-invoices-matching-and-the-watcher">6. Invoices, matching and the watcher</a></li><li><a href="#7-sweeper-srcsweeperts">7. Sweeper (src/sweeper.ts)</a></li><li><a href="#8-api-webhooks-dashboard-checkout">8. API, webhooks, dashboard, checkout</a></li><li><a href="#9-test-plan">9. Test plan</a></li><li><a href="#10-docs-threat-model-rollout">10. Docs, threat model, rollout</a></li><li><a href="#11-contracts-v2-each-project-pays-its-own-sweep-gas-in-usdt">11. Contracts v2: each project pays its own sweep gas, in USDT</a></li><li><a href="#appendix-a-file-change-list">Appendix A. File change list</a></li><li><a href="#appendix-b-facts-checked-for-this-design">Appendix B. Facts checked for this design</a></li><li><a href="#review-notes">Review notes</a></li><li><a href="#deviations-signer--rpc-stage">Deviations (signer / RPC stage)</a></li><li><a href="#deviations-integration-stage">Deviations (integration stage)</a></li><li><a href="#deviations-review-fixes">Deviations (review fixes)</a></li></ul></aside>
 </div>
 </body>
 </html>

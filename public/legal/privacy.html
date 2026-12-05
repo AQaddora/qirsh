@@ -12,8 +12,12 @@
 <li>For each project: its name, wallet address, network, webhook URL, brand colour and settings.</li>
 <li>For each dashboard user: email address, name, role, the projects they can access, the time of their last sign-in, and a password hash (scrypt). We never store passwords in readable form.</li>
 <li>API keys: we store only a SHA-256 hash of each key, its label and when it was last used. The key itself is shown once, when it is created.</li>
-<li>Sessions: a hash of each session token, the user it belongs to and when it expires.</li>
+<li>Sessions: a hash of each session token, the user it belongs to and when it expires, and when the user last confirmed their password for a sensitive action.</li>
+<li>Wallets: only public wallet addresses. When a dashboard user generates a wallet for a project, the recovery phrase and private key are created in their browser and never reach our server. We do not receive, store or log them.</li>
 </ul>
+<h3 id="activity-log"><a class="anchor" href="#activity-log" aria-hidden="true" tabindex="-1">#</a>Activity log</h3>
+<p>We keep a log of sensitive actions in the dashboard: creating a project; changing a project&#39;s wallet, network, deposit mode, status or network fee; rotating a webhook secret; revoking an API key; changing a user&#39;s role or access; resetting a password; and wrong passwords entered to confirm such an action. Each entry records the email address and id of the user who acted, their IP address, the time, the project, and the old and new values (for example two wallet addresses or two fee amounts). The log never contains passwords, API keys, webhook secrets or private keys.</p>
+<p>Administrators see the whole log. A project&#39;s users see that project&#39;s entries, without IP addresses. We use it to keep the Service secure, to investigate incidents and disputes, and to show merchants who changed their settings.</p>
 <h3 id="invoices"><a class="anchor" href="#invoices" aria-hidden="true" tabindex="-1">#</a>Invoices</h3>
 <p>For each invoice, the data the merchant&#39;s system sends us: the amount, the merchant&#39;s order id, a description, any metadata, the success and cancel URLs, and the checkout language. We add the invoice&#39;s status, the payment address, and timestamps.</p>
 <p>Metadata is never shown to the paying customer. Merchants should not put more personal data in descriptions or metadata than they need.</p>
@@ -28,7 +32,7 @@
 <ul>
 <li>The checkout and the public pages set no cookies.</li>
 <li>We use no analytics, no tracking pixels, no advertising and no third-party scripts. Pages load only from our own server.</li>
-<li>We never ask for or store the private keys of any merchant or customer wallet.</li>
+<li>We never ask for or store the private keys or recovery phrases of any merchant or customer wallet, including wallets generated in the dashboard.</li>
 <li>We do not collect customers&#39; names, emails or card details. A merchant may choose to put such data in an invoice&#39;s description or metadata.</li>
 </ul>
 <h2 id="cookies"><a class="anchor" href="#cookies" aria-hidden="true" tabindex="-1">#</a>Cookies</h2>
@@ -36,7 +40,7 @@
 <h2 id="why-we-use-the-data"><a class="anchor" href="#why-we-use-the-data" aria-hidden="true" tabindex="-1">#</a>Why we use the data</h2>
 <ul>
 <li>To provide the Service: create invoices, show the checkout, detect payments and send webhooks.</li>
-<li>To keep it secure: authenticate users, rate-limit requests and investigate abuse.</li>
+<li>To keep it secure: authenticate users, confirm sensitive actions, keep the activity log, rate-limit requests and investigate abuse.</li>
 <li>To meet our legal obligations, including record keeping and requests from authorities.</li>
 <li>To contact merchants about their account and changes to the Service.</li>
 </ul>
@@ -54,13 +58,14 @@
 <ul>
 <li>Invoices, payments and webhook records: as long as the merchant&#39;s project exists, because merchants need them for accounting. When a project is closed we keep them for up to the period our accounting and legal obligations require, then delete them.</li>
 <li>Dashboard user accounts: until the user is removed or the project is closed.</li>
-<li>Sessions: until sign-out or expiry (12 hours by default).</li>
+<li>Sessions: until sign-out or expiry (12 hours by default). A password confirmation lasts 5 minutes and is deleted with the session.</li>
+<li>Activity log: as long as the Service runs, because it is the record of who changed wallets, fees and access. When a project is closed, its entries are kept for as long as our security and legal obligations require, then deleted. The IP addresses in it are kept for the same period.</li>
 <li>Logs: as long as our server&#39;s log rotation keeps them, normally no more than 30 days, unless we need them to investigate a specific incident.</li>
 <li>Backups: copies of the database are kept for a limited time and then overwritten.</li>
 </ul>
 <p>Blockchain data stays on the blockchain whatever we do.</p>
 <h2 id="security"><a class="anchor" href="#security" aria-hidden="true" tabindex="-1">#</a>Security</h2>
-<p>Dashboard sessions use HttpOnly, SameSite=Strict cookies, every change needs an extra header against cross-site requests, sign-in is rate-limited, and pages run under a strict content security policy. Traffic to the Service should be encrypted with HTTPS. No system is perfectly secure; tell us at once if you think an account was compromised.</p>
+<p>Dashboard sessions use HttpOnly, SameSite=Strict cookies, every change needs an extra header against cross-site requests, sign-in is rate-limited, sensitive actions need the password again, and pages run under a strict content security policy. Traffic to the Service should be encrypted with HTTPS. No system is perfectly secure; tell us at once if you think an account was compromised.</p>
 <h2 id="your-rights"><a class="anchor" href="#your-rights" aria-hidden="true" tabindex="-1">#</a>Your rights</h2>
 <p>Depending on where you live, you may have the right to access, correct, delete or export your data, to object to or restrict how it is used, and to complain to a data protection authority. Merchants and dashboard users can contact us directly. Customers of a merchant should usually contact the merchant, who controls their data. We cannot delete data from the blockchain.</p>
 <h2 id="changes"><a class="anchor" href="#changes" aria-hidden="true" tabindex="-1">#</a>Changes</h2>

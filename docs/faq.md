@@ -10,7 +10,15 @@ They cannot move funds out of your wallet: the server never has its keys. Funds 
 
 ## What does it cost?
 
-The software is free (MIT). In unique-amount mode there are no per-payment costs for the merchant: the customer pays the TRON network fee for their own transfer. In forwarder mode each sweep costs the fee wallet roughly 11 to 13 TRX at today's energy price (an estimate that has not been measured on Nile yet), less with staked energy. A hosted operator may charge for the service or add a network fee per invoice ([Network fees](network-fees.md)).
+The software is free (MIT). In unique-amount mode there are no per-payment costs for the merchant: the customer pays the TRON network fee for their own transfer. In forwarder mode each sweep costs the fee wallet roughly 11 to 13 TRX at today's energy price (an estimate that has not been measured on Nile yet), less with staked energy. A hosted operator may charge for the service, or charge a network fee in USDT per forwarder invoice to cover those sweeps ([Network fees](network-fees.md)). The fee is set per project, shown on every invoice, and either deducted from what the wallet receives or added to what the customer pays.
+
+## What is the network fee, and who gets it?
+
+A fee per forwarder invoice that the gateway operator may charge to cover the TRX it spends sweeping the deposit address. It goes to the operator's fee collector wallet, never to the software author. It is fixed into the deposit address when the invoice is created, so it is taken at most once and cannot be raised later. Unique-amount mode never charges it. See [Network fees](network-fees.md).
+
+## Why is `amount_due` higher than my price?
+
+Either the project is in unique-amount mode, which adds up to 0.009999 USDT to identify the payment, or the operator charges a network fee that the customer pays (`network_fee.payer: "customer"`), which adds the fee. In both cases compare `amount_paid` with your own price when you fulfil, not with `amount_due`.
 
 ## Why does the customer have to send an odd amount like 49.907423?
 
@@ -23,6 +31,26 @@ Start with unique amount: no keys, no running costs. Switch to forwarder (an add
 ## Can customers pay from an exchange?
 
 Often, yes, but in unique-amount mode many exchanges round the amount or subtract a fee, and the payment shows up as *unmatched*. You can assign it to its invoice by hand in the dashboard. Forwarder mode avoids this, because any amount sent to the invoice's address belongs to the invoice.
+
+## Can the dashboard create a wallet for a project?
+
+Yes. When an admin creates a project, or changes its wallet, they can choose **Generate a new wallet**. The wallet is created in the admin's browser: a 12-word recovery phrase, its private key and the address. The admin writes the words down and types 3 of them back. Only the address reaches the server. See [Choose the wallet](operator-guide.md#choose-the-wallet).
+
+## How do I open a generated wallet in TronLink?
+
+In TronLink choose *Import wallet*, pick the recovery phrase (mnemonic) option, and enter the 12 words in order. TronLink shows the same address as the dashboard, because both use the standard TRON path `m/44'/195'/0'/0/0`. You can also import the private key instead. Trust Wallet and other TRON wallets that use the same path work too. If a wallet shows a different address, it uses another path or account index; check its settings, or use the private key.
+
+## Can TronGate show the recovery phrase again?
+
+No. The phrase and the key are shown once, in the browser that generated them, and are removed from the page when the dialog closes. The server never receives them, so there is nothing to show or recover. If you lost them, and the wallet holds funds, the only way to reach those funds is the downloaded text file or your written copy. If you lost those too, the funds cannot be recovered by anyone. Change the project to a new wallet so no new payments go to the old one.
+
+## Is a wallet generated in the dashboard safe for large amounts?
+
+Treat it as a hot wallet. The generator runs in your browser and the server never sees the phrase, but the code is served by the gateway, so someone who controls the server or your browser could tamper with it. For wallets that will hold significant value, create the wallet in TronLink itself or on a hardware wallet (for example a Ledger connected to TronLink), choose **Use an existing address**, and paste the address. Move funds out of a generated wallet regularly.
+
+## Why does the dashboard ask for my password again?
+
+Changing a wallet, network or deposit mode, disabling a project, rotating a webhook secret, revoking the last API key, and changing users' roles, access or passwords can redirect money or lock people out. These actions need your password again, once per 5 minutes per browser session, and each is recorded in the activity log (Admin → *Activity*). See [Password confirmation](operator-guide.md#password-confirmation).
 
 ## Can my own wallet be an exchange deposit address?
 
@@ -70,7 +98,7 @@ A TRON account the gateway uses in forwarder mode to pay TRX for sweeps. It has 
 
 ## What data does TronGate store?
 
-Invoices (amounts, your order id, description, metadata, redirect URLs, status, transaction ids and sender addresses), on-chain transfers seen at watched addresses, webhook events, projects, API key hashes, dashboard users with scrypt password hashes, and sessions. It sets one cookie, the dashboard session cookie, and the dashboard remembers the last project you opened in your browser's local storage. The checkout sets nothing, and there is no analytics or tracking. A gateway publishes its privacy policy at `/legal/privacy`.
+Invoices (amounts, your order id, description, metadata, redirect URLs, status, transaction ids and sender addresses, and in forwarder mode the network fee terms), on-chain transfers seen at watched addresses, webhook events, projects, API key hashes, dashboard users with scrypt password hashes, sessions, and an activity log of admin actions (who, when, from which IP, and the old and new values, never secrets). It never stores a wallet's private key or recovery phrase, including wallets generated in the dashboard. It sets one cookie, the dashboard session cookie, and the dashboard remembers the last project you opened in your browser's local storage. The checkout sets nothing, and there is no analytics or tracking. A gateway publishes its privacy policy at `/legal/privacy`.
 
 ## Which languages does the checkout support?
 

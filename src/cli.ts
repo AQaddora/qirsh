@@ -14,15 +14,18 @@
  *   sweep <invoice> [--trx | --token <T…>] [--force]       one sweep, synchronously
  *   forwarders [--project <id>] [--unswept]                CSV of deposit addresses
  *   recover-forwarder --network <n> --factory <T…> --destination <T…> (--invoice <id> | --invoices-file <path>)
- *                     [--token <T…> | --trx] [--send]      works without the database
+ *                     [--collector <T…>] [--fee <amount>] [--token <T…> | --trx] [--send]
+ *                                                          works without the database. The fee terms are part of
+ *                                                          the address: they default to FEE_COLLECTOR_ADDRESS and
+ *                                                          SWEEP_FEE_DEFAULT; pass --fee 0 for a fee-less address.
  */
 import { readFileSync } from "node:fs";
 import { secp256k1 } from "@noble/curves/secp256k1";
-import { loadConfig, type Config, type Network } from "./config.js";
+import { loadConfig, sweepFeeDefault, type Config, type Network } from "./config.js";
 import { openDatabase, type DB } from "./db.js";
 import { ForwarderService } from "./forwarders.js";
 import { InvoiceService } from "./invoices.js";
-import { formatAmount } from "./money.js";
+import { formatAmount, parseAmount } from "./money.js";
 import { Sweeper } from "./sweeper.js";
 import { toHex } from "./tron/abi.js";
 import { addressFromPrivateKey, isValidTronAddress } from "./tron/address.js";
@@ -94,7 +97,7 @@ const csv = (v: unknown) => {
 
 function services(config: Config, db: DB) {
   let forwarders: ForwarderService | undefined;
-  const chain = new TronForwarderChain(config, { isKnownFactory: (n, a) => Boolean(forwarders?.factory(n, a)) });
+  const chain = new TronForwarderChain(config, { isKnownFactory: (n, a) => Boolean(forwarders?.current(n, a)) });
   forwarders = new ForwarderService(db, config, chain, consoleLog);
   const invoices = new InvoiceService(db, config);
   invoices.useForwarders(forwarders);
@@ -109,8 +112,11 @@ function feeWalletNew() {
 Private key (shown once, not stored anywhere): ${toHex(key)}
 
 Put the key in a file readable only by the gateway's user and set FEE_PAYER_PRIVATE_KEY_FILE=/path/to/file
-(or FEE_PAYER_PRIVATE_KEY=<key>). Then send this address some TRX: each sweep costs about 11 to 13 TRX,
-so 100 to 300 TRX covers a few weeks for most stores. Keep nothing else in this wallet.`);
+(or FEE_PAYER_PRIVATE_KEY=<key>). Use a different key per network: FEE_PAYER_PRIVATE_KEY_FILE_NILE,
+FEE_PAYER_PRIVATE_KEY_FILE_MAINNET and FEE_PAYER_PRIVATE_KEY_FILE_SHASTA override the general one.
+Then send this address some TRX: each sweep costs about 11 to 13 TRX, so 100 to 300 TRX covers a few
+weeks for most stores. Keep nothing else in this wallet. To get that TRX back from the stores, set
+FEE_COLLECTOR_ADDRESS (a different wallet, its key not on the server) and SWEEP_FEE_DEFAULT.`);
 }
 
 async function main() {
@@ -154,8 +160,15 @@ async function main() {
           console.log("No fee wallet is configured. Create one with: npm run admin -- fee-wallet new");
           break;
         }
-        console.log(`Fee wallet: ${chain.feePayer}`);
+        console.log("Fee wallets:");
         for (const n of Object.keys(config.networks) as Network[]) {
+          const payer = chain.feePayerFor(n);
+          if (!payer) {
+            console.log(`  ${n.padEnd(8)} no fee payer key`);
+            continue;
+          }
+          const collector = config.networks[n].feeCollector;
+          console.log(`  ${n.padEnd(8)} fee wallet ${payer}, fee collector ${collector ?? "not set (sweeps are free)"}`);
           try {
             const w = await chain.feeWallet(n);
             const token = w.tokenBalance > 0n ? `, holds ${formatAmount(w.tokenBalance, config.networks[n].token.decimals)} ${config.networks[n].token.symbol} (move it out)` : "";
@@ -169,13 +182,13 @@ async function main() {
       case "deploy-factory": {
         const network = networkFlag(config, flags);
         const { chain, forwarders } = services(config, db);
-        if (!chain.feePayer) throw new Error("Set FEE_PAYER_PRIVATE_KEY (or _FILE) first: the fee wallet pays for the deployment.");
+        if (!chain.feePayerFor(network)) throw new Error("Set FEE_PAYER_PRIVATE_KEY (or _FILE) first: the fee wallet pays for the deployment.");
         const existing = config.networks[network].forwarderFactory;
         if (existing && !flags.force) throw new Error(`A factory is already configured for ${network} (${existing}). Use --force to deploy another.`);
         const feeLimitTrx = Number(str(flags, "fee-limit-trx") ?? "500");
         if (!Number.isInteger(feeLimitTrx) || feeLimitTrx < 1 || feeLimitTrx > 15_000) throw new Error("--fee-limit-trx must be a whole number of TRX (1-15000)");
         const w = await chain.feeWallet(network);
-        console.log(`Deploying from ${chain.feePayer} (${formatAmount(w.balanceSun, 6)} TRX) on ${network}…`);
+        console.log(`Deploying from ${chain.feePayerFor(network)} (${formatAmount(w.balanceSun, 6)} TRX) on ${network}…`);
         const res = await chain.deployFactory(network, { feeLimitSun: feeLimitTrx * 1_000_000 });
         await forwarders.register(network, res.address, res.txId);
         console.log(`Factory deployed and verified: ${res.address}
@@ -221,7 +234,7 @@ FORWARDER_FACTORY_${network.toUpperCase()}=${res.address}`);
         const rows = db
           .prepare(
             `SELECT i.id, i.pay_address, i.forwarder_factory, i.forwarder_destination, i.forwarder_salt, i.amount_received, i.amount_swept,
-                    i.sweep_status, i.status, i.network
+                    i.sweep_status, i.status, i.network, i.forwarder_version, i.fee_collector, i.fee_amount, i.fee_paid, i.token_contract
                FROM invoices i
               WHERE i.deposit_mode = 'forwarder' ${project ? "AND i.project_id = ?" : ""} ${flags.unswept ? "AND i.amount_received > i.amount_swept" : ""}
               ORDER BY i.created_at`,
@@ -237,12 +250,22 @@ FORWARDER_FACTORY_${network.toUpperCase()}=${res.address}`);
           sweep_status: string | null;
           status: string;
           network: Network;
+          forwarder_version: number | null;
+          fee_collector: string | null;
+          fee_amount: number;
+          fee_paid: number;
+          token_contract: string;
         }[];
-        console.log("invoice,address,factory,destination,salt,received,swept,status,sweep_status,network");
+        // collector, fee_token and fee_units are, with factory/destination/salt, the arguments of a manual flush.
+        console.log("invoice,address,factory,destination,salt,received,swept,status,sweep_status,network,version,collector,fee_token,fee_units,fee_paid");
         for (const r of rows) {
           const d = config.networks[r.network].token.decimals;
           console.log(
-            [r.id, r.pay_address, r.forwarder_factory, r.forwarder_destination, r.forwarder_salt, formatAmount(r.amount_received, d), formatAmount(r.amount_swept, d), r.status, r.sweep_status ?? "", r.network]
+            [
+              r.id, r.pay_address, r.forwarder_factory, r.forwarder_destination, r.forwarder_salt, formatAmount(r.amount_received, d), formatAmount(r.amount_swept, d),
+              r.status, r.sweep_status ?? "", r.network, r.forwarder_version ?? 1, r.fee_amount > 0 ? r.fee_collector : "", r.fee_amount > 0 ? r.token_contract : "",
+              r.fee_amount, formatAmount(r.fee_paid, d),
+            ]
               .map(csv)
               .join(","),
           );
@@ -253,7 +276,7 @@ FORWARDER_FACTORY_${network.toUpperCase()}=${res.address}`);
         console.log(
           "Commands: create-admin <email> [name] | reset-password <email> | list-users | fee-wallet [new] | deploy-factory --network <n> | " +
             "verify-factory --network <n> [address] | sweep <invoice> [--trx|--token T…] [--force] | forwarders [--project id] [--unswept] | " +
-            "recover-forwarder --network <n> --factory T… --destination T… --invoice <id> [--trx|--token T…] [--send]",
+            "recover-forwarder --network <n> --factory T… --destination T… --invoice <id> [--collector T…] [--fee <amount>] [--trx|--token T…] [--send]",
         );
         process.exitCode = command ? 1 : 0;
     }
@@ -276,18 +299,29 @@ async function recoverForwarder(config: Config, flags: Record<string, string | t
       : [];
   if (!ids.length) throw new Error("--invoice <id> or --invoices-file <path> is required");
   const asset = assetFlag(flags) ?? { kind: "token" as const, contract: config.networks[network].token.contract };
+  const net = config.networks[network];
+  // The fee terms are part of every address. Without the database they come from the flags, else from the
+  // environment (what new invoices of a project without its own fee get). --fee 0 means a fee-less address.
+  const feeText = str(flags, "fee");
+  const fee = feeText !== undefined ? parseAmount(feeText, net.token.decimals) : net.feeCollector || flags.collector ? sweepFeeDefault(config, network) : 0;
+  const collector = fee > 0 ? (flags.collector !== undefined ? addressFlag(flags, "collector") : net.feeCollector) : undefined;
+  if (fee > 0 && !collector) throw new Error("--fee needs --collector <T…> (or FEE_COLLECTOR_ADDRESS)");
+  const terms = { destination, collector: collector ?? null, feeToken: fee > 0 ? net.token.contract : null, fee: BigInt(fee) };
+  console.log(
+    fee > 0
+      ? `Fee terms: ${formatAmount(fee, net.token.decimals)} ${net.token.symbol} (${fee} base units) to ${collector}. If an address shows no balance, check the invoice's own fee (forwarder.fee_units in its JSON).`
+      : "Fee terms: none (fee-less addresses). Addresses created with a sweep fee need --collector and --fee.",
+  );
 
   // The factory is verified on-chain here; only that factory may be flushed through.
   let verified = false;
   const chain = new TronForwarderChain(config, { isKnownFactory: (n, a) => verified && n === network && a === factory });
   const { cloneCodeHash } = await chain.verifyFactory(network, factory);
   verified = true;
-  if (flags.send && !chain.feePayer) throw new Error("--send needs FEE_PAYER_PRIVATE_KEY (or _FILE)");
-
-  const net = config.networks[network];
+  if (flags.send && !chain.feePayerFor(network)) throw new Error("--send needs FEE_PAYER_PRIVATE_KEY (or _FILE)");
   for (const id of ids) {
     const salt = forwarderSaltForInvoice(id);
-    const address = forwarderAddress({ factory, cloneCodeHash, destination, salt });
+    const address = forwarderAddress({ factory, cloneCodeHash, ...terms, salt });
     let balance = "?";
     if (asset.kind === "token") {
       try {
@@ -299,16 +333,17 @@ async function recoverForwarder(config: Config, flags: Record<string, string | t
     }
     console.log(`${id}  ${address}  salt ${salt}  balance ${balance}`);
     if (!flags.send) continue;
-    const req = { network, factory, destination, salt, asset };
+    const req = { network, factory, ...terms, salt, asset };
     const est = await chain.estimateFlush(req);
     if (!est.ok) {
       console.log(`  not sent: dry run reverted (${est.reason})`);
       continue;
     }
-    if (est.amount === 0n) {
+    if (est.amount + est.fee === 0n) {
       console.log("  not sent: nothing to move");
       continue;
     }
+    if (est.fee > 0n) console.log(`  fee to the collector: ${formatAmount(est.fee, net.token.decimals)} ${net.token.symbol}`);
     const feeLimit = Math.min(config.forwarder.sweepFeeLimitSun, Math.max(1_000_000, Math.floor((est.energy * 13 + 9) / 10) * est.energyPriceSun));
     const tx = await chain.prepareFlush(req, feeLimit);
     await chain.broadcast(network, tx);

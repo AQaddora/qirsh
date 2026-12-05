@@ -11,6 +11,7 @@ import {
   deployedContractAddress,
   encodeTriggerRaw,
   isVerifiedTx,
+  ALLOWED_FACTORY_SELECTORS,
   TRIGGER_TYPE_URL,
   TxVerificationError,
   verifyDeployTx,
@@ -38,10 +39,14 @@ const TIMESTAMP = 1796464753603;
 const FEE_LIMIT = 50_000_000;
 
 const fixture = (): UnsignedTx => ({ txID: TXID, raw_data_hex: RAW_HEX, raw_data: RAW_DATA, visible: true });
+/** The fixture was recorded with the v1 factory: its call is flush(address,bytes32,address). */
+const V1_FLUSH = "3ce3efa9";
 const expectation = (over: Partial<Parameters<typeof verifyTriggerTx>[1]> = {}) => ({
   owner: OWNER,
   contract: CONTRACT,
   data: fromHex(DATA_HEX),
+  // The byte-level checks below do not depend on which factory call it is, so the v1 selector is allowed here.
+  allowedSelectors: new Set([V1_FLUSH]),
   feeLimitSun: FEE_LIMIT,
   maxFeeLimitSun: 100_000_000,
   now: TIMESTAMP,
@@ -146,10 +151,19 @@ describe("verifyTriggerTx", () => {
   });
 
   it("knows the factory selectors", () => {
-    expect(selectorHex("flush(address,bytes32,address)")).toBe("3ce3efa9");
-    expect(selectorHex("flushTRX(address,bytes32)")).toBe("ecbd6eee");
-    expect(selectorHex("flushMany(address,bytes32[],address)")).toBe("7b93fc7f");
-    expect(selectorHex("deploy(address,bytes32)")).toBe("32c02a14");
+    expect(selectorHex("flush(address,address,address,uint256,bytes32,address)")).toBe("d8b21fe8");
+    expect(selectorHex("flushTRX(address,address,address,uint256,bytes32)")).toBe("347aa805");
+    expect(selectorHex("flushMany(address,address,address,uint256,bytes32[],address)")).toBe("90360a26");
+    expect(selectorHex("deploy(address,address,address,uint256,bytes32)")).toBe("1767d7ea");
+    expect([...ALLOWED_FACTORY_SELECTORS].sort()).toEqual(["1767d7ea", "347aa805", "90360a26", "d8b21fe8"]);
+  });
+
+  it("the default allow-list refuses the v1 factory calls (no v1 signing path is left)", () => {
+    expect(selectorHex("flush(address,bytes32,address)")).toBe(V1_FLUSH);
+    expect(() => verifyTriggerTx(fixture(), { ...expectation(), allowedSelectors: undefined })).toThrow(/selector is not allowed/);
+    const v2 = fromHex(selectorHex("flush(address,address,address,uint256,bytes32,address)") + DATA_HEX.slice(8));
+    const tx = tampered((p) => (p.trigger[2] = [4, "b", v2]));
+    expect(verifyTriggerTx(tx, { ...expectation({ data: v2 }), allowedSelectors: undefined }).txID).toBe(tx.txID);
   });
 
   it("rejects a wrong txID", () => {

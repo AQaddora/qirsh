@@ -1,11 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AuditLog } from "../audit.js";
-import type { Network } from "../config.js";
+import { feePayerFor, hasFeePayer, type Network } from "../config.js";
 import { EXCHANGE_NOTICE, type ForwarderService } from "../forwarders.js";
 import { InvoiceError } from "../invoices.js";
-import { formatAmount } from "../money.js";
-import type { ProjectInput, ProjectRow, ProjectService } from "../projects.js";
+import { AmountError, formatAmount, parseAmount, parseRate, sunToTokenUnits, type Rate } from "../money.js";
+import { projectSweepFee, type ProjectInput, type ProjectRow, type ProjectService } from "../projects.js";
 import { isValidTronAddress } from "../tron/address.js";
 import type { ForwarderChain } from "../tron/forwarder-chain.js";
 import { generatePassword, type UserService } from "../users.js";
@@ -49,8 +49,19 @@ const AdminSettings = MemberSettings.extend({
   allow_simulation: z.boolean().optional(),
   status: z.enum(["active", "disabled"]).optional(),
   deposit_mode: z.enum(["amount", "forwarder"]).optional(),
+  /** Token units per forwarder invoice, e.g. "1.5". null follows SWEEP_FEE_DEFAULT again. */
+  sweep_fee: z
+    .string()
+    .trim()
+    .regex(/^(0|[1-9]\d*)(\.\d+)?$/, 'must be a decimal like "1.5"')
+    .max(40)
+    .nullable()
+    .optional(),
+  sweep_fee_payer: z.enum(["merchant", "customer"]).optional(),
 });
-const ADMIN_ONLY = ["merchant_address", "network", "allow_simulation", "status", "deposit_mode"] as const;
+const ADMIN_ONLY = ["merchant_address", "network", "allow_simulation", "status", "deposit_mode", "sweep_fee", "sweep_fee_payer"] as const;
+/** Operator-entered TRX price (token units per TRX) for the fee recommendation. Overrides TRX_USDT_RATE. */
+const RATE_KEY = "settings.trx_usdt_rate";
 const ENV_MANAGED = ["merchant_address", "network", "allow_simulation", "webhook_url", "deposit_mode"] as const;
 
 const toInput = (b: z.infer<typeof AdminSettings>): ProjectInput => ({
@@ -63,6 +74,7 @@ const toInput = (b: z.infer<typeof AdminSettings>): ProjectInput => ({
   allowSimulation: b.allow_simulation,
   status: b.status,
   depositMode: b.deposit_mode,
+  sweepFeePayer: b.sweep_fee_payer,
 });
 
 const Password = z.string().min(12, "must be at least 12 characters").max(200);
@@ -165,7 +177,11 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
             factory: p.forwarder_factory ?? config.networks[p.network].forwarderFactory ?? null,
             requirements: requirements ? { ok: requirements.ok, checks: requirements.checks } : null,
             notice: EXCHANGE_NOTICE,
-            fee_wallet: config.forwarder.feePayer ? { address: config.forwarder.feePayer.address, level: fw?.level ?? null } : null,
+            fee_wallet: feePayerFor(config, p.network) ? { address: feePayerFor(config, p.network)!.address, level: fw?.level ?? null } : null,
+            // What a new invoice of this project pays for its sweep (0 without a collector), and who bears it.
+            sweep_fee: formatAmount(forwarders.feeTerms(p).fee, config.networks[p.network].token.decimals),
+            sweep_fee_payer: p.sweep_fee_payer,
+            fee_collector: config.networks[p.network].feeCollector ?? null,
             sweeps: sweeper.counts({ projectId: p.id }),
             budget_exhausted: sweeper.budgetExhausted(p.id),
             sweep_min_amount: config.forwarder.sweepMinAmount,
@@ -273,8 +289,27 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         await adminSecurityRoutes(admin, { ...security, applySettings });
 
         /** Fee wallet card: the fee payer's address (never its key) and per-network status. */
+        /** The operator's TRX price for the fee recommendation. null clears the dashboard value (TRX_USDT_RATE applies again). */
+        admin.put("/settings", async (req) => {
+          const body = z.object({ trx_usdt_rate: z.string().trim().max(40).nullable() }).strict().parse(req.body);
+          if (body.trx_usdt_rate === null || body.trx_usdt_rate === "") {
+            deps.db.prepare("DELETE FROM meta WHERE key = ?").run(RATE_KEY);
+          } else {
+            try {
+              parseRate(body.trx_usdt_rate);
+            } catch (err) {
+              throw new InvoiceError(err instanceof AmountError ? err.message : "Invalid rate.", 400, "invalid_request");
+            }
+            deps.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(RATE_KEY, body.trx_usdt_rate);
+          }
+          return trxRate();
+        });
+
+        /** Fee wallet card: the fee payer's address (never its key), per-network status, and whether fees cover gas. */
         admin.get("/forwarder", async () => {
           const chain = deps.forwarderChain;
+          const rate = trxRate();
+          const parsedRate = rate.trx_usdt_rate ? parseRate(rate.trx_usdt_rate) : undefined;
           const networks: Record<string, unknown> = {};
           for (const n of Object.keys(config.networks) as Network[]) {
             const factory = config.networks[n].forwarderFactory ?? null;
@@ -282,7 +317,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
             if (!factory && !used) continue;
             let feeWallet: unknown = null;
             let energyPrice: number | null = null;
-            if (config.forwarder.feePayer && chain) {
+            if (feePayerFor(config, n) && chain) {
               try {
                 const fw = await chain.feeWallet(n);
                 energyPrice = fw.energyPriceSun;
@@ -297,20 +332,37 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
                 feeWallet = { error: (err as Error).message };
               }
             }
+            const decimals = config.networks[n].token.decimals;
+            // Measured cost of one sweep: the last 20 confirmed sweeps of the payment token. Integers only.
             const avg = deps.db
-              .prepare("SELECT AVG(fee_sun) AS a, COUNT(*) AS n FROM (SELECT fee_sun FROM sweep_txs WHERE network = ? AND status = 'success' ORDER BY created_at DESC LIMIT 20)")
-              .get(n) as { a: number | null; n: number };
+              .prepare(
+                `SELECT COALESCE(SUM(fee_sun), 0) AS total, COUNT(*) AS n FROM (
+                   SELECT COALESCE(fee_sun, 0) AS fee_sun FROM sweep_txs WHERE network = ? AND status = 'success' AND reason <> 'recover'
+                   ORDER BY created_at DESC LIMIT 20)`,
+              )
+              .get(n) as { total: number; n: number };
+            const avgSun = avg.n > 0 ? ceilDiv(BigInt(avg.total), BigInt(avg.n)) : null;
+            const recommended = avgSun != null && parsedRate ? sunToTokenUnits(avgSun, parsedRate, decimals) : null;
             networks[n] = {
               factory,
-              verified: factory ? Boolean(forwarders.factory(n, factory)) : false,
+              verified: factory ? Boolean(forwarders.current(n, factory)) : false,
               energy_price_sun: energyPrice,
+              fee_payer: feePayerFor(config, n)?.address ?? null,
               fee_wallet: feeWallet,
               sweeps: sweeper.counts({ network: n }),
-              avg_fee_trx: avg.a == null ? null : formatAmount(Math.round(avg.a), 6),
+              avg_fee_trx: avgSun == null ? null : formatAmount(avgSun, 6),
+              avg_fee_sample: avg.n,
+              /** Where sweep fees go on this network, or null (fees are off). */
+              fee_collector: config.networks[n].feeCollector ?? null,
+              sweep_fee_default: config.forwarder.sweepFeeDefault,
+              /** Average TRX per sweep at the operator's TRX price, rounded up. null without sweeps or without a rate. */
+              recommended_sweep_fee: recommended == null ? null : formatAmount(recommended, decimals),
+              projects: feeReport(n, parsedRate),
             };
           }
           return {
-            fee_payer: { configured: Boolean(config.forwarder.feePayer), address: config.forwarder.feePayer?.address ?? null },
+            fee_payer: { configured: hasFeePayer(config), address: config.forwarder.feePayer?.address ?? Object.values(config.forwarder.feePayers)[0]?.address ?? null },
+            ...rate,
             networks,
             sweeper: sweeper.health(),
           };
@@ -388,6 +440,10 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
    */
   async function applySettings(project: ProjectRow, body: z.infer<typeof AdminSettings>, reply: FastifyReply) {
     const input = toInput(body);
+    if (body.sweep_fee !== undefined) {
+      // parseAmount rejects more decimals than the token has; the result is an integer of base units.
+      input.sweepFee = body.sweep_fee === null ? null : parseAmount(body.sweep_fee, config.networks[body.network ?? project.network].token.decimals);
+    }
     const mode = body.deposit_mode ?? project.deposit_mode;
     const moved = body.merchant_address !== undefined || body.network !== undefined;
     if (mode === "forwarder" && (project.deposit_mode !== "forwarder" || moved)) {
@@ -419,6 +475,61 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     return result;
   }
 
+  /** The TRX price used for the recommendation: the dashboard value if an admin set one, else TRX_USDT_RATE. */
+  function trxRate(): { trx_usdt_rate: string | null; trx_usdt_rate_source: "admin" | "env" | null } {
+    const stored = (deps.db.prepare("SELECT value FROM meta WHERE key = ?").get(RATE_KEY) as { value: string } | undefined)?.value;
+    if (stored) return { trx_usdt_rate: stored, trx_usdt_rate_source: "admin" };
+    if (config.forwarder.trxUsdtRate) return { trx_usdt_rate: config.forwarder.trxUsdtRate, trx_usdt_rate_source: "env" };
+    return { trx_usdt_rate: null, trx_usdt_rate_source: null };
+  }
+
+  /**
+   * Per project on one network: token fees collected, TRX the fee wallet spent on its sweeps, and (with a TRX price)
+   * what that TRX is worth in the token, so the operator sees whether fees cover gas. Integers throughout.
+   */
+  function feeReport(network: Network, rate: Rate | undefined) {
+    const decimals = config.networks[network].token.decimals;
+    const spent = new Map(
+      (
+        deps.db
+          .prepare(
+            `SELECT project_id, COALESCE(SUM(fee_sun), 0) AS sun, SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS sweeps
+             FROM sweep_txs WHERE network = ? AND status IN ('success','failed') GROUP BY project_id`,
+          )
+          .all(network) as { project_id: string; sun: number; sweeps: number }[]
+      ).map((r) => [r.project_id, r]),
+    );
+    const collected = new Map(
+      (
+        deps.db
+          .prepare("SELECT project_id, COALESCE(SUM(fee_paid), 0) AS fees FROM invoices WHERE network = ? AND deposit_mode = 'forwarder' GROUP BY project_id")
+          .all(network) as { project_id: string; fees: number }[]
+      ).map((r) => [r.project_id, r.fees]),
+    );
+    return projects
+      .list()
+      .filter((p) => p.network === network && (p.deposit_mode === "forwarder" || spent.has(p.id) || collected.has(p.id)))
+      .map((p) => {
+        const sun = BigInt(spent.get(p.id)?.sun ?? 0);
+        const fees = BigInt(collected.get(p.id) ?? 0);
+        const spentValue = rate ? sunToTokenUnits(sun, rate, decimals) : null;
+        return {
+          id: p.id,
+          name: p.name,
+          deposit_mode: p.deposit_mode,
+          sweep_fee: formatAmount(projectSweepFee(p, config), decimals),
+          sweep_fee_payer: p.sweep_fee_payer,
+          sweeps: spent.get(p.id)?.sweeps ?? 0,
+          fees_collected: formatAmount(fees, decimals),
+          trx_spent: formatAmount(sun, 6),
+          /** trx_spent at the operator's TRX price, in the token. null without a rate. */
+          trx_spent_value: spentValue == null ? null : formatAmount(spentValue, decimals),
+          /** fees_collected >= trx_spent_value. null without a rate. */
+          covered: spentValue == null ? null : fees >= spentValue,
+        };
+      });
+  }
+
   function guardEnvManaged(project: ProjectRow, body: Record<string, unknown>) {
     if (project.env_managed && ENV_MANAGED.some((k) => k in body)) {
       throw new InvoiceError(
@@ -431,6 +542,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 }
 
 const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
+const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 function keyToJson(k: { id: string; label: string | null; prefix: string; created_at: number; last_used_at: number | null; revoked_at: number | null }) {
   return { id: k.id, label: k.label, prefix: k.prefix, created_at: iso(k.created_at), last_used_at: iso(k.last_used_at), revoked_at: iso(k.revoked_at) };

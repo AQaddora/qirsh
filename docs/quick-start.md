@@ -59,7 +59,7 @@ If you want to receive the webhook on your own machine instead, run the demo sto
 3. Fill in:
    - Project name: `Test shop`
    - Network: *Nile testnet*
-   - Merchant wallet: any valid TRON address you control on Nile. For a simulation-only test any valid address works, for example `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf`.
+   - Wallet that receives payments: either **Generate a new wallet** (the dashboard creates one in your browser; write down the 12 words and type 3 of them back, as the dialog asks) or **Use an existing address** and paste a Nile address you control. For a simulation-only test any valid address works, for example `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf`. See [Choose the wallet](operator-guide.md#choose-the-wallet).
    - Webhook URL: the URL from step 3.
    - Tick **Allow simulated payments (testnets only)**.
 4. Save. The gateway shows the project's **API key** and **webhook secret** once. Copy both now.

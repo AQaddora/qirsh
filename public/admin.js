@@ -262,18 +262,32 @@
     const s = inv.sweep;
     if (inv.deposit_mode !== "forwarder") return '<span class="dim">—</span>';
     if (!s) return '<span class="status st-none">—</span>';
-    const held = minus(inv.amount_received, s.amount_swept);
+    const held = unsweptOf(inv);
     switch (s.status) {
       case "queued": return `<span class="status st-queued" title="${esc(s.error || "Waiting to be sent")}">queued</span>`;
       case "broadcast": return `<span class="status st-sweeping">sweeping</span>`;
       case "swept": return s.tx_url ? `<a class="status st-swept" href="${esc(s.tx_url)}" target="_blank" rel="noopener">swept ↗</a>` : `<span class="status st-swept" title="Flushed by someone else to the project wallet">swept</span>`;
       case "failed": return `<span class="status st-failed" title="${esc(s.error || "")}">failed</span>`;
-      case "skipped": return `<span class="status st-held" title="${esc(`${held} ${inv.currency} held at the deposit address`)}">held</span>`;
+      case "skipped": return `<span class="status st-held" title="${esc(s.error || `${held} ${inv.currency} held at the deposit address`)}">held</span>`;
       default: return `<span class="status st-none">${esc(s.status)}</span>`;
     }
   }
 
+  // What is still at the deposit address: received, minus what reached the wallet, minus what reached the fee collector.
+  const unsweptOf = (inv) => (inv.sweep ? minus(minus(inv.amount_received, inv.sweep.amount_swept), inv.sweep.fee_paid || "0") : inv.amount_received);
+
+  function feeLine(inv) {
+    const f = inv.network_fee;
+    if (!f) return "";
+    const who = f.payer === "customer" ? "paid by the customer, included in the amount" : "deducted from the payout";
+    return `<div class="dim small" title="${esc(`Network fee ${f.amount} ${inv.currency}, ${who}. Collector ${f.collector}`)}">fee ${esc(f.amount)} · net ${esc(inv.amount_net)}</div>`;
+  }
+
   function amountCell(inv) {
+    return amountMain(inv) + feeLine(inv);
+  }
+
+  function amountMain(inv) {
     const base = `${esc(inv.amount_due)} <span class="dim">${esc(inv.currency)}</span>`;
     if (inv.deposit_mode !== "forwarder" || units(inv.amount_received) === units(inv.amount_due)) return base;
     if (units(inv.amount_received) === 0n) return base;
@@ -294,10 +308,12 @@
     if (["pending", "confirming", "expired"].includes(inv.status) && rec > 0n) {
       out.push(`<button class="btn btn-xs btn-ghost" data-accept="${esc(inv.id)}">Accept</button>`);
     }
-    const unswept = inv.sweep ? minus(inv.amount_received, inv.sweep.amount_swept) : inv.amount_received;
+    const unswept = unsweptOf(inv);
     const sweepable = ["failed", "skipped"].includes(inv.sweep?.status) || (units(unswept) > 0n && !["queued", "broadcast"].includes(inv.sweep?.status) && ["paid", "expired"].includes(inv.status));
     if (sweepable && units(unswept) > 0n) {
-      const below = units(unswept) < units(minSweep);
+      // Also "below" when the balance does not exceed the unpaid network fee: such a sweep collects no fee (admins only).
+      const feeDue = inv.network_fee ? minus(inv.network_fee.amount, inv.sweep?.fee_paid || "0") : "0";
+      const below = units(unswept) < units(minSweep) || (units(feeDue) > 0n && units(unswept) <= units(feeDue));
       if (!below || isAdmin()) out.push(`<button class="btn btn-xs btn-ghost" data-sweep="${esc(inv.id)}" data-force="${below ? "1" : ""}">Sweep now</button>`);
     }
     if (isAdmin()) out.push(`<button class="btn btn-xs btn-ghost" data-recover="${esc(inv.id)}" data-recover-info="${esc(inv.pay_address)}">Recover…</button>`);
@@ -361,6 +377,16 @@
       <dt>Fee wallet</dt><dd class="mono">${fw.fee_wallet ? `${esc(fw.fee_wallet.address)} <span class="status st-${esc(fw.fee_wallet.level || "none")}">${esc(fw.fee_wallet.level || "unknown")}</span>` : "not configured"}</dd>
       <dt>Sweeps</dt><dd>${esc(fw.sweeps.queued)} queued · ${esc(fw.sweeps.in_flight)} in flight · ${esc(fw.sweeps.failed)} failed · ${esc(fw.sweeps.held)} held</dd>`;
     $("forwarder-notice").textContent = fw.notice;
+    const sym = p.token?.symbol || "";
+    $("fee-note").textContent = !fw.fee_collector
+      ? "No fee collector is configured on the server, so sweeps are free for this project."
+      : units(fw.sweep_fee) === 0n
+        ? "This project's network fee is 0."
+        : `Each invoice pays ${fw.sweep_fee} ${sym} to the operator for its sweep, ${fw.sweep_fee_payer === "customer" ? "added to what the customer pays" : "deducted from what your wallet receives"}. The fee is fixed into each deposit address when the invoice is created and is charged once per invoice.`;
+    const feeInput = $("sweep-fee");
+    if (document.activeElement !== feeInput) feeInput.value = p.sweep_fee_is_default ? "" : p.sweep_fee;
+    feeInput.placeholder = `default (${p.sweep_fee})`;
+    if (document.activeElement !== $("sweep-fee-payer")) $("sweep-fee-payer").value = p.sweep_fee_payer || "merchant";
     $("forwarder-wallet-note").hidden = current !== "forwarder";
     updateModeSave();
   }
@@ -495,6 +521,24 @@
       return;
     }
     const nets = Object.entries(d.networks);
+    const rateForm = $("rate-form");
+    if (!rateForm.contains(document.activeElement)) rateForm.trx_usdt_rate.value = d.trx_usdt_rate_source === "admin" ? d.trx_usdt_rate : "";
+    $("rate-source").textContent = d.trx_usdt_rate
+      ? `In use: 1 TRX = ${d.trx_usdt_rate} (${d.trx_usdt_rate_source === "admin" ? "set here" : "from TRX_USDT_RATE"}).`
+      : "No TRX price is set, so no fee is recommended.";
+    const feeRows = (n) => n.projects.length
+      ? `<div class="table-wrap flat"><table>
+          <thead><tr><th>Project</th><th class="r">Fee</th><th>Paid by</th><th class="r">Sweeps</th><th class="r">Fees collected</th><th class="r">TRX spent</th><th></th></tr></thead>
+          <tbody>${n.projects.map((p) => `<tr>
+            <td>${esc(p.name)}</td>
+            <td class="amt">${esc(p.sweep_fee)}</td>
+            <td>${esc(p.sweep_fee_payer)}</td>
+            <td class="amt">${esc(p.sweeps)}</td>
+            <td class="amt">${esc(p.fees_collected)}</td>
+            <td class="amt">${esc(p.trx_spent)}${p.trx_spent_value != null ? ` <span class="dim">≈ ${esc(p.trx_spent_value)}</span>` : ""}</td>
+            <td>${p.covered == null ? "" : p.covered ? '<span class="tag">covered</span>' : '<span class="tag warn">below cost</span>'}</td></tr>`).join("")}</tbody>
+        </table></div>`
+      : '<p class="dim small">No project uses forwarder mode on this network yet.</p>';
     card.innerHTML = `<div class="card-head"><h3>Fee wallet</h3></div>
       <dl class="kv"><dt>Address</dt><dd class="mono">${esc(d.fee_payer.address)} <button type="button" class="btn btn-xs btn-ghost" data-copy="${esc(d.fee_payer.address)}">Copy</button></dd></dl>
       ${nets.length ? nets.map(([name, n]) => {
@@ -506,8 +550,14 @@
             ${w.token_balance && w.token_balance !== "0" ? `<dt>Warning</dt><dd>This wallet holds the payment token. Move it out: this wallet's key is on the server.</dd>` : ""}
             <dt>Factory</dt><dd class="mono">${esc(n.factory || "not configured")} ${n.factory ? (n.verified ? '<span class="tag">verified</span>' : '<span class="tag warn">not verified</span>') : ""}</dd>
             <dt>Sweeps</dt><dd>${esc(n.sweeps.queued)} queued · ${esc(n.sweeps.in_flight)} in flight · ${esc(n.sweeps.failed)} failed · ${esc(n.sweeps.held)} held</dd>
-            <dt>Average fee</dt><dd>${n.avg_fee_trx ? `${esc(n.avg_fee_trx)} TRX (last 20 sweeps)` : "—"}</dd>
-          </dl></div>`;
+            <dt>Average fee</dt><dd>${n.avg_fee_trx ? `${esc(n.avg_fee_trx)} TRX (last ${esc(n.avg_fee_sample)} sweeps)` : "—"}</dd>
+            ${n.fee_payer && n.fee_payer !== d.fee_payer.address ? `<dt>Fee wallet</dt><dd class="mono">${esc(n.fee_payer)}</dd>` : ""}
+            <dt>Fee collector</dt><dd class="mono">${n.fee_collector ? esc(n.fee_collector) : '<span class="dim">not set: sweeps are free (FEE_COLLECTOR_ADDRESS)</span>'}</dd>
+            <dt>Default fee</dt><dd>${esc(n.sweep_fee_default)} <span class="dim">(SWEEP_FEE_DEFAULT)</span></dd>
+            <dt>Recommended fee</dt><dd>${n.recommended_sweep_fee ? `${esc(n.recommended_sweep_fee)} <span class="dim">per invoice: the average sweep cost at your TRX price</span>` : '<span class="dim">needs confirmed sweeps and a TRX price</span>'}</dd>
+          </dl>
+          <h4 class="sub">Fees and gas by project</h4>
+          ${feeRows(n)}</div>`;
       }).join("") : '<p class="dim small">No network has a forwarder factory or forwarder invoices yet.</p>'}`;
   }
 
@@ -669,6 +719,15 @@
         loadSettings();
         return;
       }
+      case "save-fee": {
+        const raw = $("sweep-fee").value.trim();
+        if (raw && !/^(0|[1-9]\d*)(\.\d+)?$/.test(raw)) throw new Error('Enter the fee as a number like "1.5", or leave it empty for the default.');
+        await papi("/settings", { method: "PATCH", body: { sweep_fee: raw === "" ? null : raw, sweep_fee_payer: $("sweep-fee-payer").value } });
+        toast("Network fee saved. It applies to new invoices.");
+        await reloadMe();
+        await loadSettings();
+        return;
+      }
       case "save-mode": {
         const picked = $$('input[name="deposit_mode"]', $("mode-card")).find((r) => r.checked)?.value;
         if (!picked) return;
@@ -752,9 +811,10 @@
     form.closest("dialog").close();
     window.open(inv.checkout_url, "_blank", "noopener");
     if (inv.deposit_mode === "forwarder") {
-      reveal("Invoice created", "This invoice has its own deposit address. The customer sends the round amount to it.", [
+      reveal("Invoice created", "This invoice has its own deposit address. The customer sends the amount below to it.", [
         { label: "Deposit address", value: inv.pay_address },
         { label: `Amount (${inv.currency})`, value: inv.amount_due },
+        ...(inv.network_fee ? [{ label: `Network fee (${inv.network_fee.payer === "customer" ? "paid by the customer, included" : "deducted from your payout"})`, value: inv.network_fee.amount }] : []),
         { label: "Checkout", value: inv.checkout_url },
       ]);
     }
@@ -890,6 +950,17 @@
       toast(url ? "Webhook saved" : "Webhook removed");
       await reloadMe();
       loadSettings();
+    } catch (err) { toast(err.message); }
+  });
+
+  $("rate-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const raw = String(new FormData(e.target).get("trx_usdt_rate") || "").trim();
+    try {
+      await api("/admin/settings", { method: "PUT", body: { trx_usdt_rate: raw === "" ? null : raw } });
+      toast(raw ? "TRX price saved" : "TRX price cleared");
+      document.activeElement?.blur();
+      await loadAdminFeeWallet();
     } catch (err) { toast(err.message); }
   });
 

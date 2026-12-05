@@ -76,7 +76,10 @@ Only if the project uses, or will use, forwarder mode. The operator needs a fee 
 | Overpayment | Send 12 to a 10 invoice | `paid` with `amount_paid: "12"` |
 | Customer pays the wallet | Send to the project wallet instead of `pay_address` | Listed as *unmatched*; forwarder invoices never match by amount |
 | Wrong asset | Send Nile TRX to a fresh deposit address | Not counted as payment; an admin can move it with **Recover...** |
-| Recovery without the database | `npm run admin -- recover-forwarder --network nile --factory T... --destination <wallet> --invoice <id>` | Prints the same address as `pay_address` and its balance |
+| Recovery without the database | `npm run admin -- recover-forwarder --network nile --factory T... --destination <wallet> --invoice <id>`, plus `--collector T... --fee <fee>` for an invoice with a network fee | Prints the same address as `pay_address` and its balance |
+| Network fee, merchant pays | Operator sets `FEE_COLLECTOR_ADDRESS_NILE` and a project fee of 1.5 paid by the store. Create `{"amount":"10"}` and pay 10 | `amount_due: "10"`, `network_fee.payer: "merchant"`, `amount_net: "8.5"`. After the sweep the wallet has 8.5 more, the collector 1.5, `sweep.fee_paid: "1.5"`. The store fulfils on `amount_paid: "10"` |
+| Network fee, customer pays | Same fee, paid by the customer. Create `{"amount":"10"}` | `amount_due: "11.5"` and a fee line on the checkout. Pay 11.5: `amount_paid: "11.5"`, `amount_net: "10"`. The store compares with its own price (10), not `amount_due` |
+| Too small after the fee | Merchant pays a 1.5 fee, create `{"amount":"2"}` | `400 amount_too_small` naming 2.5 USDT as the minimum |
 | Fee wallet empty | Drain the fee wallet, pay an invoice | Invoice still becomes `paid`; the sweep waits and resumes after a top-up |
 
 The full list, including the rollout checks before mainnet, is in [`skills/trongate-test-payments/SKILL.md`](../skills/trongate-test-payments/SKILL.md).

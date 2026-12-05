@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Operator guide · TronGate docs</title>
-<meta name="description" content="This guide covers running a gateway day to day: the admin console, projects, users, keys, forwarder mode and the admin CLI. It assumes the gateway is…">
+<meta name="description" content="This guide covers running a gateway day to day: the admin console, projects and their wallets, users, keys, password confirmations, the activity log,…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
@@ -36,7 +36,7 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="operator-guide">Operator guide</h1>
-<p>This guide covers running a gateway day to day: the admin console, projects, users, keys, forwarder mode and the admin CLI. It assumes the gateway is installed (see <a href="/docs/hosting">Hosting</a>).</p>
+<p>This guide covers running a gateway day to day: the admin console, projects and their wallets, users, keys, password confirmations, the activity log, forwarder mode, network fees and the admin CLI. It assumes the gateway is installed (see <a href="/docs/hosting">Hosting</a>).</p>
 <h2 id="first-sign-in"><a class="anchor" href="#first-sign-in" aria-hidden="true" tabindex="-1">#</a>First sign-in</h2>
 <p>Open <code>https://pay.example.com/admin</code> and sign in with <code>ADMIN_EMAIL</code> and <code>ADMIN_PASSWORD</code>. That account is created on the first start if no admin exists. Changing the variables later does not change an existing account. Without them, create an admin from the server:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- create-admin you@example.com &quot;Your Name&quot;</code></pre></div>
@@ -68,8 +68,8 @@
 <td>Active or Disabled</td>
 </tr>
 <tr>
-<td>Merchant wallet</td>
-<td>The store&#39;s own TRON address. A wallet they control, never an exchange deposit address. Never ask for its private key</td>
+<td>Wallet that receives payments</td>
+<td><strong>Generate a new wallet</strong> (the default) or <strong>Use an existing address</strong>. See below</td>
 </tr>
 <tr>
 <td>Webhook URL</td>
@@ -85,11 +85,41 @@
 </tr>
 </tbody></table>
 </div>
-<p>After saving, the gateway shows three secrets once: the project&#39;s first <strong>API key</strong> (labelled <em>Initial key</em>), its <strong>webhook secret</strong>, and the new user&#39;s <strong>password</strong> if one was created. Hand them to the store owner over a private channel. The API key cannot be shown again; the webhook secret can be revealed later in the project&#39;s settings.</p>
-<p>Two active projects cannot share a wallet on the same network (<code>409 wallet_in_use</code>).</p>
+<p>After saving (and, with a generated wallet, after the wallet steps below), the gateway shows three secrets once: the project&#39;s first <strong>API key</strong> (labelled <em>Initial key</em>), its <strong>webhook secret</strong>, and the new user&#39;s <strong>password</strong> if one was created. Hand them to the store owner over a private channel. The API key cannot be shown again; the webhook secret can be revealed later in the project&#39;s settings.</p>
+<p>Two active projects cannot share a wallet on the same network (<code>409 wallet_in_use</code>). A project&#39;s wallet cannot be the operator&#39;s fee collector (<code>409 wallet_is_fee_collector</code>).</p>
+<h3 id="choose-the-wallet"><a class="anchor" href="#choose-the-wallet" aria-hidden="true" tabindex="-1">#</a>Choose the wallet</h3>
+<p>The wallet is where the store&#39;s money goes. TronGate only ever stores its public address. Never ask a store owner for a private key or recovery phrase, and never send one to the gateway.</p>
+<p><strong>Use an existing address</strong> is the right choice for a store that already has a wallet, and for any wallet that will hold large amounts. Create the wallet in TronLink (ideally on a hardware wallet such as a Ledger connected to TronLink), copy its address and paste it. The dashboard checks the address checksum before it saves. Never use an exchange deposit address: exchanges may credit deposits late or not at all, and some do not credit transfers sent by a contract, which is how forwarder sweeps arrive.</p>
+<p><strong>Generate a new wallet</strong> creates one for the store in your browser:</p>
+<ol>
+<li>Choose <em>Generate a new wallet</em>, fill in the rest of the form and press <strong>Save</strong>. A dialog shows a 12-word recovery phrase, the private key (hidden until you press <strong>Show</strong>) and the address. They are generated in your browser with <code>crypto.getRandomValues</code>. The server never sees, stores or logs the phrase or the key.</li>
+<li>Write the 12 words down on paper, in order. <strong>Download as text file</strong> saves the phrase, key and address as a file built in your browser; nothing goes over the network. If you copy the phrase or the key, clear your clipboard afterwards.</li>
+<li>Tick <em>I wrote down the recovery phrase and stored it offline</em> and press <strong>I&#39;ve written it down</strong>.</li>
+<li>Type back the 3 words the dialog asks for (for example word #3, #7 and #11). This proves you have a correct copy. <strong>Back</strong> shows the words again.</li>
+<li>Press <strong>Confirm and use this wallet</strong>. The dialog closes, the phrase and key are removed from the page, and only the address is sent with the new project. If saving the project then fails (for example the name is missing), fix the form and save again: the same address is reused.</li>
+</ol>
+<p><img src="/docs/screenshots/wallet-generate.png" alt="Generating a wallet in the browser" loading="lazy"></p>
+<p>Read the warnings on that screen. Anyone with the 12 words or the private key controls every coin sent to the wallet. They are shown once: TronGate cannot show them again or recover them. Keep them offline, not in email, chat, cloud notes or screenshots, and hand them to the store owner in person or over a channel you trust. Cancelling at any step saves nothing.</p>
+<p>To use the wallet, import the phrase into TronLink (or Trust Wallet, or any TRON wallet that uses the standard path <code>m/44&#39;/195&#39;/0&#39;/0/0</code>) with <em>Import wallet</em>, or import the private key. The wallet app shows the same address.</p>
+<p>A generated wallet is a convenience, not cold storage. The code that generates it is served by the gateway, so someone who controls the server or your browser could tamper with it. Treat it as a hot wallet, move funds out of it regularly, and for large amounts create the wallet in TronLink or on a hardware wallet and choose <em>Use an existing address</em>. <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md#wallets-created-in-the-dashboard" rel="noopener noreferrer">SECURITY.md</a> has the details.</p>
 <h3 id="edit-a-project"><a class="anchor" href="#edit-a-project" aria-hidden="true" tabindex="-1">#</a>Edit a project</h3>
-<p>Open the project, go to <em>Settings</em>, and use <strong>Edit</strong> on the <em>Wallet</em> card (admins only) to change the name, network, status, wallet or simulation flag. Members can change the name, brand colour, invoice lifetime and webhook URL. The single-store project from <code>.env</code> keeps its wallet, network, simulation flag, webhook URL and deposit mode in the environment, so those fields are locked in the dashboard.</p>
-<p>Disabling a project stops new invoices (<code>403 project_disabled</code>). Existing invoices are still watched and settled.</p>
+<p>Admin → <em>Projects</em> → <strong>Edit</strong>, or the <strong>Edit</strong> button on the project&#39;s <em>Wallet</em> card in <em>Settings</em> (admins only), changes the name, network, status and simulation flag. Members can change the name, brand colour, invoice lifetime and webhook URL. The single-store project from <code>.env</code> keeps its wallet, network, simulation flag, webhook URL and deposit mode in the environment, so those fields are locked in the dashboard.</p>
+<p>Changing the network or disabling the project asks for your password (see <a href="#password-confirmation">Password confirmation</a>). Disabling a project stops new invoices (<code>403 project_disabled</code>). Existing invoices are still watched and settled.</p>
+<h3 id="change-a-projects-wallet"><a class="anchor" href="#change-a-projects-wallet" aria-hidden="true" tabindex="-1">#</a>Change a project&#39;s wallet</h3>
+<p>Admins only: the <em>Wallet</em> card in the project&#39;s <em>Settings</em> → <strong>Change wallet…</strong> (also in the project&#39;s edit dialog).</p>
+<ol>
+<li>Choose <strong>Generate a new wallet</strong> (the same steps as above: write down the 12 words, type 3 of them back) or paste an existing address.</li>
+<li>Review the current and the new wallet side by side.</li>
+<li>Type the last 4 characters of the <strong>new</strong> address. A pasted or swapped address is caught here.</li>
+<li>Press <strong>Change wallet</strong> and confirm your password if asked.</li>
+</ol>
+<p><img src="/docs/screenshots/wallet-change.png" alt="Changing a project&#39;s wallet" loading="lazy"></p>
+<p>New invoices pay the new wallet from that moment. Invoices created before the change are not moved:</p>
+<ul>
+<li>In unique-amount mode they still show the old address, and payments to it are still detected while they are open.</li>
+<li>In forwarder mode their deposit addresses were derived from the old wallet and can only ever sweep to it.</li>
+</ul>
+<p>So keep access to the old wallet. The change is recorded in the activity log with the old and new address. The single-store project&#39;s wallet is <code>MERCHANT_ADDRESS</code> in the environment (<code>409 env_managed</code> from the dashboard).</p>
 <p><img src="/docs/screenshots/project-settings.png" alt="Project settings" loading="lazy"></p>
 <h2 id="users"><a class="anchor" href="#users" aria-hidden="true" tabindex="-1">#</a>Users</h2>
 <p>Admin → <em>Users</em>.</p>
@@ -97,7 +127,7 @@
 <li><strong>Admins</strong> see every project and the admin console.</li>
 <li><strong>Members</strong> see only the projects they are added to, and cannot change wallets, networks, simulation, status or deposit mode.</li>
 </ul>
-<p><strong>+ New user</strong> takes an email, a name, a role and the projects. The gateway generates the password and shows it once. <strong>Edit</strong> changes the name, role, projects or disables the account; a disabled user cannot sign in and their sessions end. <strong>Reset password</strong> generates a new password and signs the user out everywhere. You cannot demote or disable yourself, and the last active admin cannot be removed.</p>
+<p><strong>+ New user</strong> takes an email, a name, a role and the projects. The gateway generates the password and shows it once. <strong>Edit</strong> changes the name, role, projects or disables the account; a disabled user cannot sign in and their sessions end. <strong>Reset password</strong> generates a new password and signs the user out everywhere. Changing a role, disabling a user and resetting a password ask for your own password first. You cannot demote or disable yourself, and the last active admin cannot be removed.</p>
 <p>From the server:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- list-users
 npm run admin -- reset-password owner@shop.example</code></pre></div>
@@ -109,12 +139,34 @@ npm run admin -- reset-password owner@shop.example</code></pre></div>
 <li>Deploy it to the store&#39;s backend.</li>
 <li>Check <em>Last used</em> on the new key, then revoke the old one.</li>
 </ol>
+<p>Revoking a project&#39;s last active key takes the store offline, so it asks for your password.</p>
 <p>For the single-store project the key is <code>API_SECRET_KEY</code>: change it in <code>.env</code> and restart.</p>
 <h2 id="webhook-secret"><a class="anchor" href="#webhook-secret" aria-hidden="true" tabindex="-1">#</a>Webhook secret</h2>
-<p>Project → <em>Settings</em> → <em>Webhook</em>: set the endpoint URL, <strong>Reveal</strong> or <strong>Copy</strong> the signing secret, <strong>Rotate</strong> it, and <strong>Send test event</strong> (a signed <code>ping</code>). Rotating takes effect at once, including for queued retries, so update the store at the same time. For the single-store project the secret is <code>WEBHOOK_SECRET</code>.</p>
+<p>Project → <em>Settings</em> → <em>Webhook</em>: set the endpoint URL, <strong>Reveal</strong> or <strong>Copy</strong> the signing secret, <strong>Rotate</strong> it (this asks for your password), and <strong>Send test event</strong> (a signed <code>ping</code>). Rotating takes effect at once, including for queued retries, so update the store at the same time. For the single-store project the secret is <code>WEBHOOK_SECRET</code>.</p>
 <p>Webhook URLs set in the dashboard cannot point at localhost or private networks unless <code>ALLOW_PRIVATE_WEBHOOKS=true</code>.</p>
 <h2 id="team"><a class="anchor" href="#team" aria-hidden="true" tabindex="-1">#</a>Team</h2>
 <p>Project → <em>Settings</em> → <em>Team</em> lists the people who can see the project. Add or remove people from Admin → <em>Users</em>.</p>
+<h2 id="password-confirmation"><a class="anchor" href="#password-confirmation" aria-hidden="true" tabindex="-1">#</a>Password confirmation</h2>
+<p>Actions that can redirect money or lock people out ask for your password again:</p>
+<ul>
+<li>changing a project&#39;s wallet, network or deposit mode, or disabling a project;</li>
+<li>rotating a webhook secret, or revoking a project&#39;s last active API key;</li>
+<li>changing a user&#39;s role, disabling a user, or resetting a user&#39;s password.</li>
+</ul>
+<p>A <em>Confirm it&#39;s you</em> dialog appears. After the right password you are not asked again for 5 minutes, in that browser session only. Signing out, the session expiring or a password change ends the window. Sign-in protections are unchanged; the confirmation is an extra step for someone who finds an open dashboard. A wrong password is recorded in the activity log.</p>
+<p><img src="/docs/screenshots/wallet-reauth.png" alt="Password confirmation" loading="lazy"></p>
+<p>Scripts that call the dashboard API get <code>403 reauth_required</code> and must call <code>POST /dashboard/api/me/reauth</code> first (see <a href="/docs/api#password-re-entry">the API reference</a>).</p>
+<h2 id="activity-log"><a class="anchor" href="#activity-log" aria-hidden="true" tabindex="-1">#</a>Activity log</h2>
+<p>Admin → <em>Activity</em> lists who changed what, newest first: the time, the user and their IP address, the project, the action, and the old and new values.</p>
+<p><img src="/docs/screenshots/admin-activity.png" alt="Admin activity log" loading="lazy"></p>
+<p>It records:</p>
+<ul>
+<li>project creation, and changes to a project&#39;s wallet, network, deposit mode, status, network fee and fee payer;</li>
+<li>webhook secret rotations and API key revocations (never the secret or the key);</li>
+<li>user role changes, users disabled or enabled, and password resets;</li>
+<li>wrong passwords on a password confirmation.</li>
+</ul>
+<p>Members see their own project&#39;s entries, without IP addresses, under the project&#39;s <em>Settings</em>. After any incident, check this log first, and watch for <em>Wrong password on a confirmation</em> entries you cannot explain. The log never holds secrets. Entries stay in the database until you delete them; they are included in database backups.</p>
 <h2 id="day-to-day-work-in-a-project"><a class="anchor" href="#day-to-day-work-in-a-project" aria-hidden="true" tabindex="-1">#</a>Day-to-day work in a project</h2>
 <h3 id="invoices"><a class="anchor" href="#invoices" aria-hidden="true" tabindex="-1">#</a>Invoices</h3>
 <p>Filter by status (<em>All</em>, <em>Pending</em>, <em>Confirming</em>, <em>Paid</em>, <em>Expired</em>), open an invoice&#39;s checkout, and <strong>Export CSV</strong> for accounting (the same as <code>GET /api/v1/exports/invoices.csv</code>). <strong>+ New invoice</strong> creates one by hand, which is handy for a phone order or a test. On testnet projects with simulation, <strong>Simulate paid</strong> settles a pending invoice and sends a real signed <code>invoice.paid</code> webhook.</p>
@@ -148,6 +200,9 @@ secrets:
 chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</code></pre></div>
 <p>The container runs as uid 1000. Keep <code>secrets/</code> out of git and out of shared backups.</p>
 <p>Rules for this wallet: a new key used for nothing else, never a merchant wallet&#39;s key (the gateway refuses a project whose wallet is the fee payer), a small TRX float only, and one key per network.</p>
+<p>One instance can serve several networks with a separate key for each. Put each key in its own file and set <code>FEE_PAYER_PRIVATE_KEY_FILE_MAINNET</code>, <code>FEE_PAYER_PRIVATE_KEY_FILE_NILE</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE_SHASTA</code>. A per-network file overrides the general <code>FEE_PAYER_PRIVATE_KEY_FILE</code> for that network:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">FEE_PAYER_PRIVATE_KEY_FILE_MAINNET=/etc/trongate/fee_payer_mainnet.key
+FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/trongate/fee_payer_nile.key</code></pre></div>
 <h3 id="2-fund-it"><a class="anchor" href="#2-fund-it" aria-hidden="true" tabindex="-1">#</a>2. Fund it</h3>
 <p>On Nile, get test TRX from the faucet at <a href="https://nileex.io/join/getJoinPage" rel="noopener noreferrer">https://nileex.io/join/getJoinPage</a>. Restart the gateway, then check:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- fee-wallet</code></pre></div>
@@ -191,13 +246,20 @@ chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</cod
 <td>Token</td>
 <td>The token contract can be read</td>
 </tr>
+<tr>
+<td>Fee collector</td>
+<td>No collector is set (no fees), or the collector is a separate wallet and not the fee wallet, a contract of this gateway or a deposit address. Shows the fee each invoice will pay</td>
+</tr>
 </tbody></table>
 </div>
 <p>A failed save answers <code>409 forwarder_requirements</code> with the failing checks. For the single-store project, set <code>DEPOSIT_MODE=forwarder</code> instead.</p>
 <p><img src="/docs/screenshots/forwarder-settings.png" alt="Deposit mode card" loading="lazy"></p>
-<h3 id="5-test-on-nile"><a class="anchor" href="#5-test-on-nile" aria-hidden="true" tabindex="-1">#</a>5. Test on Nile</h3>
+<h3 id="5-set-the-network-fee-optional"><a class="anchor" href="#5-set-the-network-fee-optional" aria-hidden="true" tabindex="-1">#</a>5. Set the network fee (optional)</h3>
+<p>If you want projects to pay for their sweeps in USDT, set <code>FEE_COLLECTOR_ADDRESS</code> (or <code>FEE_COLLECTOR_ADDRESS_&lt;NETWORK&gt;</code>) to a wallet you control whose key is not on the server, and optionally <code>SWEEP_FEE_DEFAULT</code>. Restart. Then, per project, open <em>Settings</em> → <em>How customers pay</em> → <em>Network fee</em>: enter the fee per invoice (empty follows the default, <code>0</code> turns it off), choose who pays it (<em>The store</em>, deducted from the payout, or <em>The customer</em>, added to the amount), and press <strong>Save fee</strong>. Only admins can change it; members see it read-only. Changes apply to new invoices only, and each change is in the activity log.</p>
+<p>Tell the store owner the fee and who pays it before you set it, and say so in your terms. <a href="/docs/network-fees">Network fees</a> explains the rules: the fee is bound into each deposit address, charged once per invoice, never taken from a balance that does not exceed it, and the smallest merchant-paid invoice is <code>SWEEP_MIN_AMOUNT</code> plus the fee.</p>
+<h3 id="6-test-on-nile"><a class="anchor" href="#6-test-on-nile" aria-hidden="true" tabindex="-1">#</a>6. Test on Nile</h3>
 <p>Go through the forwarder checks in <a href="/docs/testing">Testing</a>, including a partial payment, a late payment, an overpayment and the &quot;dust before deploy&quot; check. Note the real sweep costs in the <em>Fee wallet</em> tab; the cost table in the README is an estimate.</p>
-<h3 id="6-go-to-mainnet"><a class="anchor" href="#6-go-to-mainnet" aria-hidden="true" tabindex="-1">#</a>6. Go to mainnet</h3>
+<h3 id="7-go-to-mainnet"><a class="anchor" href="#7-go-to-mainnet" aria-hidden="true" tabindex="-1">#</a>7. Go to mainnet</h3>
 <ol>
 <li>Create a new fee key for mainnet with <code>fee-wallet new</code>. Never reuse the Nile key.</li>
 <li>Fund it with a few days of sweep fees, for example 100 to 300 TRX.</li>
@@ -205,9 +267,20 @@ chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</cod
 <li>Create a separate mainnet project for the store, with new API keys and webhook secret.</li>
 <li>Switch it to <em>Address per invoice</em>, start with small invoices, and watch the fee wallet for the first days.</li>
 </ol>
-<p>Keep mainnet and testnets on separate instances, each with its own key. One key with factories on mainnet and a testnet makes the server log a warning: TRON transactions carry no chain id, so a malicious testnet node could get the key to sign transactions that are valid on mainnet and burn its TRX.</p>
+<p>Keep mainnet and testnets on separate instances, or at least give each network its own key with <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code>. One key with factories on mainnet and a testnet makes the server log a warning: TRON transactions carry no chain id, so a malicious testnet node could get the key to sign transactions that are valid on mainnet and burn its TRX.</p>
+<h3 id="upgrading-from-forwarder-contracts-v1"><a class="anchor" href="#upgrading-from-forwarder-contracts-v1" aria-hidden="true" tabindex="-1">#</a>Upgrading from forwarder contracts v1</h3>
+<p>Network fees need version 2 of the forwarder contracts. A v1 factory fails verification after the upgrade, and its projects answer <code>503 forwarder_unavailable</code> to new invoices until you deploy a v2 factory:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- deploy-factory --network nile --force</code></pre></div>
+<p>Set the printed <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> line and restart. Projects that used the v1 factory move to the new one once it verifies. Old invoices keep <code>forwarder.version: 1</code>: payments to them are still detected and settled, but the gateway does not sweep them (<code>409 legacy_forwarder</code>). Flush them by hand as described in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>.</p>
 <h3 id="fee-wallet-tab"><a class="anchor" href="#fee-wallet-tab" aria-hidden="true" tabindex="-1">#</a>Fee wallet tab</h3>
-<p>Admin → <em>Fee wallet</em> shows the fee wallet&#39;s address, balance, energy and level per network, the factory, sweep counts and the average fee. Top it up before it reaches <code>low</code>. With an empty fee wallet, payments are still detected and settled and the funds wait safely at their addresses; only sweeps stop.</p>
+<p>Admin → <em>Fee wallet</em> shows the fee wallet&#39;s address, balance, energy and level per network, the factory, sweep counts and the average TRX per sweep (last 20 confirmed sweeps). Top it up before it reaches <code>low</code>. With an empty fee wallet, payments are still detected and settled and the funds wait safely at their addresses; only sweeps stop.</p>
+<p>The same tab is where you check whether fees cover gas:</p>
+<ul>
+<li><strong>TRX price.</strong> Enter what one TRX costs in USDT (for example <code>0.28</code>) and save. TronGate asks no price service. Leave it empty to use <code>TRX_USDT_RATE</code>.</li>
+<li><strong>Fee collector</strong> and <strong>Default fee</strong> per network, from the environment.</li>
+<li><strong>Recommended fee</strong>: the average sweep cost at your TRX price, rounded up. Add your own margin.</li>
+<li><strong>Fees and gas by project</strong>: each project&#39;s fee and payer, its sweeps, the fees collected, the TRX spent on its sweeps and what that TRX is worth, marked <em>covered</em> or <em>below cost</em>.</li>
+</ul>
 <h2 id="admin-cli"><a class="anchor" href="#admin-cli" aria-hidden="true" tabindex="-1">#</a>Admin CLI</h2>
 <p>Run it where the server runs, with the same environment. It talks to the database directly.</p>
 <div class="table-wrap"><table>
@@ -239,7 +312,7 @@ chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</cod
 </tr>
 <tr>
 <td><code>deploy-factory --network &lt;n&gt; [--fee-limit-trx 500] [--force]</code></td>
-<td>Deploys and verifies a factory, prints the <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> line</td>
+<td>Deploys and verifies a factory, prints the <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> line. <code>--force</code> deploys another one when a factory is already configured, for example a v2 factory after upgrading from v1</td>
 </tr>
 <tr>
 <td><code>verify-factory --network &lt;n&gt; [address]</code></td>
@@ -247,15 +320,15 @@ chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</cod
 </tr>
 <tr>
 <td><code>sweep &lt;invoice&gt; [--trx | --token &lt;T...&gt;] [--force]</code></td>
-<td>Sweeps one invoice&#39;s address now and waits for the result. Ignores the daily budget. <code>--force</code> sweeps below <code>SWEEP_MIN_AMOUNT</code></td>
+<td>Sweeps one invoice&#39;s address now and waits for the result. Ignores the daily budget. <code>--force</code> sweeps below <code>SWEEP_MIN_AMOUNT</code>, and a balance that does not exceed the network fee</td>
 </tr>
 <tr>
 <td><code>forwarders [--project &lt;id&gt;] [--unswept]</code></td>
-<td>CSV of deposit addresses with amounts and sweep status</td>
+<td>CSV of deposit addresses with amounts, sweep status and fee terms (<code>collector</code>, <code>fee_token</code>, <code>fee_units</code>)</td>
 </tr>
 <tr>
-<td><code>recover-forwarder --network &lt;n&gt; --factory &lt;T...&gt; --destination &lt;T...&gt; (--invoice &lt;id&gt; | --invoices-file &lt;path&gt;) [--trx | --token &lt;T...&gt;] [--send]</code></td>
-<td>Recomputes deposit addresses from invoice ids and shows their balances; <code>--send</code> flushes them. Works without the database</td>
+<td><code>recover-forwarder --network &lt;n&gt; --factory &lt;T...&gt; --destination &lt;T...&gt; (--invoice &lt;id&gt; | --invoices-file &lt;path&gt;) [--collector &lt;T...&gt;] [--fee &lt;amount&gt;] [--trx | --token &lt;T...&gt;] [--send]</code></td>
+<td>Recomputes deposit addresses from invoice ids and shows their balances; <code>--send</code> flushes them. Works without the database. The fee terms are part of the address: <code>--collector</code> and <code>--fee</code> default to <code>FEE_COLLECTOR_ADDRESS</code> and <code>SWEEP_FEE_DEFAULT</code>; pass <code>--fee 0</code> for addresses without a fee</td>
 </tr>
 </tbody></table>
 </div>
@@ -289,7 +362,9 @@ chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</cod
 <li><code>LANDING_PAGE=true</code> (the default) serves a landing page at <code>/</code> that explains the gateway; set it to <code>false</code> to send <code>/</code> to the sign-in page.</li>
 <li>Fill in the legal pages: set <code>OPERATOR_NAME</code>, <code>OPERATOR_CONTACT</code>, <code>OPERATOR_JURISDICTION</code> and <code>LEGAL_EFFECTIVE_DATE</code>, and have a lawyer review the templates in <a href="https://github.com/AQaddora/usdt-payment-gateway/tree/main/legal" rel="noopener noreferrer"><code>legal/</code></a> before you rely on them. They are served at <code>/legal/terms</code>, <code>/legal/privacy</code>, <code>/legal/acceptable-use</code>, <code>/legal/disclaimer</code> and <code>/legal/cookies</code>, and the checkout and sign-in page link to the terms and privacy policy. <code>LEGAL_PAGES=false</code> turns them off.</li>
 <li>Decide who checks merchants. Know-your-customer checks, sanctions screening, tax and refunds are the operator&#39;s and merchants&#39; responsibility, not the software&#39;s.</li>
-<li>If you charge for forwarder sweeps, see <a href="/docs/network-fees">Network fees</a> and disclose the fee in your terms.</li>
+<li>If you charge for forwarder sweeps, see <a href="/docs/network-fees">Network fees</a>, set the fee per project, and disclose it in your terms. The Terms of Service template has a section for it.</li>
+<li>Recommend that store owners bring a wallet they created in TronLink or on a hardware wallet. Generate a wallet in the dashboard only for small amounts, and hand over the phrase in person or over a channel you trust.</li>
+<li>Review Admin → <em>Activity</em> regularly.</li>
 </ul>
 
     <nav class="pager" aria-label="Previous and next page">
@@ -298,7 +373,7 @@ chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</cod
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/operator-guide.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#first-sign-in">First sign-in</a></li><li><a href="#projects">Projects</a></li><li><a href="#users">Users</a></li><li><a href="#api-keys">API keys</a></li><li><a href="#webhook-secret">Webhook secret</a></li><li><a href="#team">Team</a></li><li><a href="#day-to-day-work-in-a-project">Day-to-day work in a project</a></li><li><a href="#forwarder-mode-setup">Forwarder mode setup</a></li><li><a href="#admin-cli">Admin CLI</a></li><li><a href="#running-a-hosted-instance-for-other-merchants">Running a hosted instance for other merchants</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#first-sign-in">First sign-in</a></li><li><a href="#projects">Projects</a></li><li><a href="#users">Users</a></li><li><a href="#api-keys">API keys</a></li><li><a href="#webhook-secret">Webhook secret</a></li><li><a href="#team">Team</a></li><li><a href="#password-confirmation">Password confirmation</a></li><li><a href="#activity-log">Activity log</a></li><li><a href="#day-to-day-work-in-a-project">Day-to-day work in a project</a></li><li><a href="#forwarder-mode-setup">Forwarder mode setup</a></li><li><a href="#admin-cli">Admin CLI</a></li><li><a href="#running-a-hosted-instance-for-other-merchants">Running a hosted instance for other merchants</a></li></ul></aside>
 </div>
 </body>
 </html>

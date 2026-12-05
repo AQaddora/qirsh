@@ -197,8 +197,23 @@ curl -s -X POST https://pay.example.com/api/v1/invoices/&lt;inv_id&gt;/simulate-
 </tr>
 <tr>
 <td>Recovery without the database</td>
-<td><code>npm run admin -- recover-forwarder --network nile --factory T... --destination &lt;wallet&gt; --invoice &lt;id&gt;</code></td>
+<td><code>npm run admin -- recover-forwarder --network nile --factory T... --destination &lt;wallet&gt; --invoice &lt;id&gt;</code>, plus <code>--collector T... --fee &lt;fee&gt;</code> for an invoice with a network fee</td>
 <td>Prints the same address as <code>pay_address</code> and its balance</td>
+</tr>
+<tr>
+<td>Network fee, merchant pays</td>
+<td>Operator sets <code>FEE_COLLECTOR_ADDRESS_NILE</code> and a project fee of 1.5 paid by the store. Create <code>{&quot;amount&quot;:&quot;10&quot;}</code> and pay 10</td>
+<td><code>amount_due: &quot;10&quot;</code>, <code>network_fee.payer: &quot;merchant&quot;</code>, <code>amount_net: &quot;8.5&quot;</code>. After the sweep the wallet has 8.5 more, the collector 1.5, <code>sweep.fee_paid: &quot;1.5&quot;</code>. The store fulfils on <code>amount_paid: &quot;10&quot;</code></td>
+</tr>
+<tr>
+<td>Network fee, customer pays</td>
+<td>Same fee, paid by the customer. Create <code>{&quot;amount&quot;:&quot;10&quot;}</code></td>
+<td><code>amount_due: &quot;11.5&quot;</code> and a fee line on the checkout. Pay 11.5: <code>amount_paid: &quot;11.5&quot;</code>, <code>amount_net: &quot;10&quot;</code>. The store compares with its own price (10), not <code>amount_due</code></td>
+</tr>
+<tr>
+<td>Too small after the fee</td>
+<td>Merchant pays a 1.5 fee, create <code>{&quot;amount&quot;:&quot;2&quot;}</code></td>
+<td><code>400 amount_too_small</code> naming 2.5 USDT as the minimum</td>
 </tr>
 <tr>
 <td>Fee wallet empty</td>

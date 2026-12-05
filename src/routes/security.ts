@@ -44,6 +44,8 @@ const PROJECT_FIELDS: [keyof ProjectRow, AuditAction][] = [
   ["network", "project.network_changed"],
   ["deposit_mode", "project.deposit_mode_changed"],
   ["status", "project.status_changed"],
+  ["sweep_fee", "project.sweep_fee_changed"],
+  ["sweep_fee_payer", "project.sweep_fee_payer_changed"],
 ];
 
 /** Writes one audit row per audited field that changed between `before` and `after`. */
@@ -51,7 +53,7 @@ export function auditProjectChanges(audit: AuditLog, req: FastifyRequest, before
   if (!after) return;
   for (const [field, action] of PROJECT_FIELDS) {
     if (before[field] !== after[field]) {
-      audit.record({ actor: actor(req), projectId: before.id, action, old: before[field] as string, new: after[field] as string, ip: req.ip });
+      audit.record({ actor: actor(req), projectId: before.id, action, old: before[field] == null ? null : String(before[field]), new: after[field] == null ? null : String(after[field]), ip: req.ip });
     }
   }
 }

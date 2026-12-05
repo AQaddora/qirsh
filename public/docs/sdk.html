@@ -119,7 +119,7 @@ try {
 </tr>
 <tr>
 <td><code>coversOrderTotal(invoice, orderTotal)</code></td>
-<td><code>true</code> when <code>invoice.amount_paid ?? invoice.amount</code> is at least <code>orderTotal</code> (a decimal string such as <code>&quot;49.90&quot;</code>). Compares integer units, never floats</td>
+<td><code>true</code> when <code>invoice.amount_paid ?? invoice.amount</code> is at least <code>orderTotal</code> (a decimal string such as <code>&quot;49.90&quot;</code>). Compares integer units, never floats. Pass your own order total, never <code>amount_due</code>: with a customer-paid network fee, <code>amount_due</code> includes the fee</td>
 </tr>
 <tr>
 <td><code>SIGNATURE_HEADER</code></td>
@@ -129,7 +129,41 @@ try {
 </div>
 <p>Pass the raw body exactly as received. Re-serialized JSON will not verify.</p>
 <h2 id="types"><a class="anchor" href="#types" aria-hidden="true" tabindex="-1">#</a>Types</h2>
-<p>The file exports TypeScript types for everything it returns: <code>Invoice</code>, <code>InvoiceStatus</code>, <code>CreateInvoiceParams</code>, <code>WebhookEvent</code>, <code>WebhookEventType</code>, <code>Locale</code> and <code>TronGateOptions</code>. <code>Invoice</code> includes the forwarder fields (<code>deposit_mode</code>, <code>amount_received</code>, <code>sweep</code>, <code>forwarder</code>).</p>
+<p>The file exports TypeScript types for everything it returns: <code>Invoice</code>, <code>InvoiceStatus</code>, <code>CreateInvoiceParams</code>, <code>WebhookEvent</code>, <code>WebhookEventType</code>, <code>Locale</code> and <code>TronGateOptions</code>. <code>Invoice</code> includes the forwarder fields (<code>deposit_mode</code>, <code>amount_received</code>, <code>sweep</code>, <code>forwarder</code>) and the network fee fields:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>network_fee</code></td>
+<td><code>{ amount: string; payer: &quot;merchant&quot; | &quot;customer&quot;; collector: string } | null</code></td>
+</tr>
+<tr>
+<td><code>amount_net</code></td>
+<td><code>string</code>: what the project wallet receives, <code>amount_paid</code> (or <code>amount_due</code>) minus the fee</td>
+</tr>
+<tr>
+<td><code>sweep.amount_swept</code>, <code>sweep.fee_paid</code></td>
+<td><code>string</code>: what reached the wallet, and what reached the operator&#39;s fee collector</td>
+</tr>
+<tr>
+<td><code>forwarder.version</code></td>
+<td><code>number</code>: <code>2</code> for current deposit addresses, <code>1</code> for addresses from before sweep fees</td>
+</tr>
+<tr>
+<td><code>forwarder.collector</code>, <code>forwarder.fee_token</code></td>
+<td><code>string | null</code>: the fee terms bound into the address</td>
+</tr>
+<tr>
+<td><code>forwarder.fee_units</code></td>
+<td><code>string</code>: the bound fee in base units, <code>&quot;0&quot;</code> without a fee</td>
+</tr>
+</tbody></table>
+</div>
+<p>Fulfil on <code>invoice.paid</code> only, with <code>coversOrderTotal(invoice, order.total)</code>. Use <code>amount_net</code> for your books. See <a href="/docs/network-fees">Network fees</a>.</p>
 <h2 id="express-example"><a class="anchor" href="#express-example" aria-hidden="true" tabindex="-1">#</a>Express example</h2>
 <div class="code" data-lang="ts"><pre><code class="language-ts">import express from &quot;express&quot;;
 import { TronGate, constructWebhookEvent, coversOrderTotal, SIGNATURE_HEADER } from &quot;trongate-sdk&quot;;

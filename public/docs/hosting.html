@@ -151,7 +151,7 @@ sudo certbot --nginx -d pay.example.com</code></pre></div>
     reverse_proxy 127.0.0.1:8080
 }</code></pre></div>
 <h2 id="backups"><a class="anchor" href="#backups" aria-hidden="true" tabindex="-1">#</a>Backups</h2>
-<p>The database holds projects, users, API key hashes, webhook secrets, invoices, transfers and webhook logs. The money is on-chain and does not depend on it, but losing it means losing your records and every project&#39;s configuration.</p>
+<p>The database holds projects, users, API key hashes, webhook secrets, invoices, transfers, webhook logs and the activity log. The money is on-chain and does not depend on it, but losing it means losing your records and every project&#39;s configuration.</p>
 <p>The database runs in WAL mode, so copy it with SQLite&#39;s backup API, not with <code>cp</code>.</p>
 <p>Node install, with the <code>sqlite3</code> command line tool:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">sqlite3 /var/lib/trongate/trongate.db &quot;.backup &#39;/var/backups/trongate/trongate-$(date +%F).db&#39;&quot;</code></pre></div>
@@ -170,6 +170,7 @@ docker compose cp trongate:/data/backup.db ./backups/trongate-$(date +%F).db</co
 </ul>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- recover-forwarder --network mainnet --factory T... --destination &lt;project wallet&gt; \
   --invoices-file invoice-ids.txt          # add --send to flush</code></pre></div>
+<p>Addresses created with a network fee also need the fee terms: add <code>--collector T... --fee 1.5</code> with the project&#39;s fee, or rely on the defaults (<code>FEE_COLLECTOR_ADDRESS</code> and <code>SWEEP_FEE_DEFAULT</code>). Use <code>--fee 0</code> for addresses without a fee. A wrong guess derives a different, empty address and sends nothing. See <a href="/docs/network-fees#recovering-an-address-with-a-fee">Network fees</a>.</p>
 <p>Invoice ids are in your stores&#39; orders, webhook logs and checkout URLs. See <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md" rel="noopener noreferrer">the contracts README</a> for a manual flush on Tronscan.</p>
 <h2 id="upgrades"><a class="anchor" href="#upgrades" aria-hidden="true" tabindex="-1">#</a>Upgrades</h2>
 <ol>
@@ -186,6 +187,7 @@ sudo -u trongate git pull
 sudo -u trongate npm ci &amp;&amp; sudo -u trongate npm run build &amp;&amp; sudo -u trongate npm prune --omit=dev
 sudo systemctl restart trongate</code></pre></div>
 <p>Database migrations run automatically at start. They only move forward, so to roll back, check out the previous version and restore the backup you took in step 2. Invoices created in between are lost from the database (not on-chain), so roll back quickly or not at all.</p>
+<p>If you use forwarder mode and upgrade from a version without network fees, deploy a v2 factory afterwards (<code>deploy-factory --network &lt;n&gt; --force</code>) and set the new <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code>. See <a href="/docs/operator-guide#upgrading-from-forwarder-contracts-v1">the operator guide</a>.</p>
 <h2 id="monitoring"><a class="anchor" href="#monitoring" aria-hidden="true" tabindex="-1">#</a>Monitoring</h2>
 <p><code>GET /health</code> is public:</p>
 <div class="code" data-lang="json"><pre><code class="language-json">{

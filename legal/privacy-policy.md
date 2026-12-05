@@ -25,7 +25,14 @@ For data about a merchant's customers (the people who pay an invoice), the merch
 - For each project: its name, wallet address, network, webhook URL, brand colour and settings.
 - For each dashboard user: email address, name, role, the projects they can access, the time of their last sign-in, and a password hash (scrypt). We never store passwords in readable form.
 - API keys: we store only a SHA-256 hash of each key, its label and when it was last used. The key itself is shown once, when it is created.
-- Sessions: a hash of each session token, the user it belongs to and when it expires.
+- Sessions: a hash of each session token, the user it belongs to and when it expires, and when the user last confirmed their password for a sensitive action.
+- Wallets: only public wallet addresses. When a dashboard user generates a wallet for a project, the recovery phrase and private key are created in their browser and never reach our server. We do not receive, store or log them.
+
+### Activity log
+
+We keep a log of sensitive actions in the dashboard: creating a project; changing a project's wallet, network, deposit mode, status or network fee; rotating a webhook secret; revoking an API key; changing a user's role or access; resetting a password; and wrong passwords entered to confirm such an action. Each entry records the email address and id of the user who acted, their IP address, the time, the project, and the old and new values (for example two wallet addresses or two fee amounts). The log never contains passwords, API keys, webhook secrets or private keys.
+
+Administrators see the whole log. A project's users see that project's entries, without IP addresses. We use it to keep the Service secure, to investigate incidents and disputes, and to show merchants who changed their settings.
 
 ### Invoices
 
@@ -51,7 +58,7 @@ The gateway writes application logs (requests, errors, payment and webhook event
 
 - The checkout and the public pages set no cookies.
 - We use no analytics, no tracking pixels, no advertising and no third-party scripts. Pages load only from our own server.
-- We never ask for or store the private keys of any merchant or customer wallet.
+- We never ask for or store the private keys or recovery phrases of any merchant or customer wallet, including wallets generated in the dashboard.
 - We do not collect customers' names, emails or card details. A merchant may choose to put such data in an invoice's description or metadata.
 
 ## Cookies
@@ -61,7 +68,7 @@ The dashboard sets one cookie, `tg_session`, when a user signs in. It keeps the 
 ## Why we use the data
 
 - To provide the Service: create invoices, show the checkout, detect payments and send webhooks.
-- To keep it secure: authenticate users, rate-limit requests and investigate abuse.
+- To keep it secure: authenticate users, confirm sensitive actions, keep the activity log, rate-limit requests and investigate abuse.
 - To meet our legal obligations, including record keeping and requests from authorities.
 - To contact merchants about their account and changes to the Service.
 
@@ -82,7 +89,8 @@ These are our defaults. We may change them and will update this page when we do.
 
 - Invoices, payments and webhook records: as long as the merchant's project exists, because merchants need them for accounting. When a project is closed we keep them for up to the period our accounting and legal obligations require, then delete them.
 - Dashboard user accounts: until the user is removed or the project is closed.
-- Sessions: until sign-out or expiry (12 hours by default).
+- Sessions: until sign-out or expiry (12 hours by default). A password confirmation lasts 5 minutes and is deleted with the session.
+- Activity log: as long as the Service runs, because it is the record of who changed wallets, fees and access. When a project is closed, its entries are kept for as long as our security and legal obligations require, then deleted. The IP addresses in it are kept for the same period.
 - Logs: as long as our server's log rotation keeps them, normally no more than 30 days, unless we need them to investigate a specific incident.
 - Backups: copies of the database are kept for a limited time and then overwritten.
 
@@ -90,7 +98,7 @@ Blockchain data stays on the blockchain whatever we do.
 
 ## Security
 
-Dashboard sessions use HttpOnly, SameSite=Strict cookies, every change needs an extra header against cross-site requests, sign-in is rate-limited, and pages run under a strict content security policy. Traffic to the Service should be encrypted with HTTPS. No system is perfectly secure; tell us at once if you think an account was compromised.
+Dashboard sessions use HttpOnly, SameSite=Strict cookies, every change needs an extra header against cross-site requests, sign-in is rate-limited, sensitive actions need the password again, and pages run under a strict content security policy. Traffic to the Service should be encrypted with HTTPS. No system is perfectly secure; tell us at once if you think an account was compromised.
 
 ## Your rights
 
