@@ -1,10 +1,12 @@
 import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
+import { AuditLog } from "./audit.js";
 import type { Config, Network } from "./config.js";
 import type { DB } from "./db.js";
 import { ForwarderService } from "./forwarders.js";
 import { InvoiceService } from "./invoices.js";
 import { ProjectService } from "./projects.js";
+import { ReauthService } from "./reauth.js";
 import { requireApiKey } from "./routes/auth.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { installErrorHandler, projectRoutes } from "./routes/project-api.js";
@@ -81,7 +83,9 @@ export async function buildApp(opts: AppOptions) {
   });
   watcher.onDepositChange((invoiceId) => sweeper.reconcile(invoiceId));
 
-  const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain };
+  const audit = new AuditLog(db, opts.now);
+  const reauth = new ReauthService(db, opts.now);
+  const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth };
   await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
   await app.register(publicRoutes, deps);
   await app.register(
@@ -94,5 +98,5 @@ export async function buildApp(opts: AppOptions) {
   );
   await app.register(dashboardRoutes, { prefix: "/dashboard/api", ...deps });
 
-  return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain };
+  return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth };
 }

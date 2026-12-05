@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import type { AuditLog } from "../audit.js";
 import type { Network } from "../config.js";
 import { EXCHANGE_NOTICE, type ForwarderService } from "../forwarders.js";
 import { InvoiceError } from "../invoices.js";
@@ -10,12 +11,24 @@ import type { ForwarderChain } from "../tron/forwarder-chain.js";
 import { generatePassword, type UserService } from "../users.js";
 import { CSRF_HEADER, readCookie, requireAdmin, requireSession, SESSION_COOKIE, sessionCookie } from "./auth.js";
 import { httpUrlSchema, installErrorHandler, projectRoutes, projectToJson, type ProjectApiDeps } from "./project-api.js";
+import type { ReauthService } from "../reauth.js";
+import {
+  adminSecurityRoutes,
+  auditProjectChanges,
+  dangerousProjectChanges,
+  projectAuditRoutes,
+  reauthRoutes,
+  recordAudit,
+  requireReauth,
+} from "./security.js";
 
 interface Deps extends ProjectApiDeps {
   projects: ProjectService;
   users: UserService;
   forwarders: ForwarderService;
   forwarderChain?: ForwarderChain;
+  audit: AuditLog;
+  reauth: ReauthService;
 }
 
 const tronAddress = z.string().trim().refine(isValidTronAddress, "must be a valid TRON address (T...)");
@@ -55,7 +68,8 @@ const toInput = (b: z.infer<typeof AdminSettings>): ProjectInput => ({
 const Password = z.string().min(12, "must be at least 12 characters").max(200);
 
 export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
-  const { config, projects, users, invoices, watcher, sweeper, forwarders } = deps;
+  const { config, projects, users, invoices, watcher, sweeper, forwarders, audit, reauth } = deps;
+  const security = { config, projects, audit, reauth };
   const secureCookie = config.publicUrl.startsWith("https://");
   installErrorHandler(app);
 
@@ -70,6 +84,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   await app.register(async (authed) => {
     authed.addHook("onRequest", requireSession(users));
+    await reauthRoutes(authed, security);
 
     authed.post("/logout", async (req, reply) => {
       users.logout(readCookie(req, SESSION_COOKIE));
@@ -115,6 +130,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
         // Pass only the services: the options object Fastify gave us also carries this plugin's own `prefix`.
         await scope.register(projectRoutes, { config: deps.config, db: deps.db, invoices, webhooks: deps.webhooks, watcher, sweeper });
+        await projectAuditRoutes(scope, security);
 
         scope.get("/settings", async (req) => {
           const p = req.project!;
@@ -131,7 +147,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           const body = (isAdmin ? AdminSettings : MemberSettings).strict().parse(req.body) as z.infer<typeof AdminSettings>;
           if (!isAdmin && ADMIN_ONLY.some((k) => k in body)) throw new InvoiceError("Only admins can change this.", 403, "forbidden");
           guardEnvManaged(req.project!, body);
-          return applySettings(req.project!, body, reply);
+          return saveSettings(req.project!, body, req, reply);
         });
 
         /**
@@ -161,7 +177,10 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           if (req.project!.env_managed && config.legacy?.webhookSecret) {
             throw new InvoiceError("This project's webhook secret comes from WEBHOOK_SECRET in the server environment.", 409, "env_managed");
           }
-          return { webhook_secret: projects.rotateWebhookSecret(req.project!.id) };
+          requireReauth(reauth, req);
+          const webhook_secret = projects.rotateWebhookSecret(req.project!.id);
+          recordAudit(audit, req, { projectId: req.project!.id, action: "project.webhook_secret_rotated" });
+          return { webhook_secret };
         });
 
         scope.get("/keys", async (req) => ({ object: "list", data: projects.listApiKeys(req.project!.id).map(keyToJson) }));
@@ -173,9 +192,14 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         });
 
         scope.delete<{ Params: { kid: string } }>("/keys/:kid", async (req, reply) => {
+          const active = projects.listApiKeys(req.project!.id).filter((k) => !k.revoked_at);
+          const key = active.find((k) => k.id === req.params.kid);
+          // Revoking the last working key takes the store offline: that needs a fresh password.
+          if (key && active.length === 1) requireReauth(reauth, req);
           if (!projects.revokeApiKey(req.project!.id, req.params.kid)) {
             return reply.code(404).send({ error: { code: "not_found", message: "Key not found or already revoked." } });
           }
+          recordAudit(audit, req, { projectId: req.project!.id, action: "project.api_key_revoked", target: key!.id, old: key!.prefix, new: active.length === 1 ? "no active keys" : null });
           return { ok: true };
         });
       },
@@ -209,6 +233,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
               owner_email: z.email().optional(),
               owner_name: z.string().trim().max(80).optional(),
             })
+            .strict()
             .parse(req.body);
 
           const project = projects.create({
@@ -221,6 +246,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
             allowSimulation: body.allow_simulation,
           });
           const { key } = projects.createApiKey(project.id, "Initial key");
+          recordAudit(audit, req, { projectId: project.id, action: "project.created", new: `${project.network} ${project.merchant_address}` });
 
           // Every project gets a user who runs its payments: reuse an existing account or create one.
           let owner: { user: ReturnType<UserService["toPublic"]>; password?: string } | undefined;
@@ -241,8 +267,10 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           if (!project) throw new InvoiceError("Project not found.", 404, "not_found");
           const body = AdminSettings.strict().parse(req.body);
           guardEnvManaged(project, body);
-          return applySettings(project, body, reply);
+          return saveSettings(project, body, req, reply);
         });
+
+        await adminSecurityRoutes(admin, { ...security, applySettings });
 
         /** Fee wallet card: the fee payer's address (never its key) and per-network status. */
         admin.get("/forwarder", async () => {
@@ -329,14 +357,24 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           if (req.params.uid === req.user!.id && (body.disabled || body.role === "member")) {
             throw new InvoiceError("You can't demote or disable yourself.", 409, "self_lockout");
           }
-          return userToJson(users.update(req.params.uid, { name: body.name, role: body.role, disabled: body.disabled, projectIds: body.project_ids }));
+          const before = users.get(req.params.uid);
+          if (!before) throw new InvoiceError("User not found.", 404, "not_found");
+          const roleChange = body.role !== undefined && body.role !== before.role;
+          const disableChange = body.disabled !== undefined && body.disabled !== Boolean(before.disabled);
+          if (roleChange || (disableChange && body.disabled)) requireReauth(reauth, req);
+          const after = users.update(req.params.uid, { name: body.name, role: body.role, disabled: body.disabled, projectIds: body.project_ids });
+          if (roleChange) recordAudit(audit, req, { action: "user.role_changed", target: before.email, old: before.role, new: after.role });
+          if (disableChange) recordAudit(audit, req, { action: body.disabled ? "user.disabled" : "user.enabled", target: before.email, old: body.disabled ? "active" : "disabled", new: body.disabled ? "disabled" : "active" });
+          return userToJson(after);
         });
 
         admin.post<{ Params: { uid: string } }>("/users/:uid/reset-password", async (req) => {
           const user = users.get(req.params.uid);
           if (!user) throw new InvoiceError("User not found.", 404, "not_found");
+          requireReauth(reauth, req);
           const password = generatePassword();
           await users.setPassword(user.id, password);
+          recordAudit(audit, req, { action: "user.password_reset", target: user.email });
           return { password };
         });
       },
@@ -371,6 +409,14 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       input.forwarderFactory = result.factory;
     }
     return projectToJson(projects.update(project.id, input), config);
+  }
+
+  /** applySettings behind the dangerous-action rules: a fresh password for wallet/network/mode/disable, and an audit row. */
+  async function saveSettings(project: ProjectRow, body: z.infer<typeof AdminSettings>, req: FastifyRequest, reply: FastifyReply) {
+    if (dangerousProjectChanges(project, body).length) requireReauth(reauth, req);
+    const result = await applySettings(project, body, reply);
+    if (!reply.sent) auditProjectChanges(audit, req, project, projects.get(project.id));
+    return result;
   }
 
   function guardEnvManaged(project: ProjectRow, body: Record<string, unknown>) {

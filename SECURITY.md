@@ -9,6 +9,8 @@ In scope:
 - anything that could mark an invoice paid without the matching on-chain payment;
 - forging or replaying webhooks;
 - leaking the API key, the webhook secret or the fee-payer key;
+- any way for a wallet phrase or private key generated in the dashboard to reach the server, a log or a request;
+- performing a dangerous dashboard action (wallet, network, mode, disabling, secret rotation, last API key, user role or password) without a fresh password or without an audit entry;
 - XSS on the checkout or dashboard, or bypassing auth;
 - anything that lets the fee-payer key, the server or a third party move funds from a deposit address to anywhere but the project wallet;
 - anything that makes the gateway derive a deposit address that cannot be flushed (funds would be stuck);
@@ -36,6 +38,32 @@ With the key, someone **cannot**:
 - change a project's wallet on-chain, upgrade or destroy the contracts (there is no owner, no proxy admin, no `SELFDESTRUCT`), or touch the merchant wallet.
 
 The server signs only transactions that passed local verification (`src/tron/tx.ts`): it rebuilds each factory call from what it asked for and compares it byte for byte with what TronGrid returned, and the signer refuses anything else. The key is never logged, never returned by any route, and is not included when the config is serialised.
+
+## Wallets created in the dashboard
+
+The *New project* and *Change wallet* dialogs can create a project's wallet for the admin. It is generated **in the admin's browser** by `public/vendor/wallet-kit.js`, a committed bundle of the audited `@scure/bip39`, `@scure/bip32`, `@noble/curves` and `@noble/hashes` (rebuilt and compared by `npm run wallet-kit:check` and by the test suite). It uses 128 bits from `crypto.getRandomValues`, a 12-word BIP39 English phrase, and the key at `m/44'/195'/0'/0/0`, the path TronLink and Trust Wallet use. The admin sees the phrase, the private key and the address once and can download them as a text file (built locally as a Blob). Before the address is used, the admin must type back 3 randomly chosen words.
+
+The server never receives, stores or logs the phrase or the key. It receives only the public address, exactly as when an address is pasted. The create-project and change-wallet bodies are built from an allow-list of fields, and the dashboard refuses to send any body that contains something shaped like a phrase or a 64-hex key. The server rejects unknown fields on both routes. When the dialog closes, the words and the key are removed from the page and every reference to them is dropped. JavaScript cannot zero strings, so this is best effort until the tab is closed.
+
+**What this does not protect against.** The code that generates the wallet is served by the gateway. Someone who controls the server, its TLS, or the admin's browser and extensions could serve a modified script that sends the phrase elsewhere or generates predictable keys. So:
+
+- For wallets that will hold significant value, create the wallet **in TronLink itself or on a hardware wallet** (Ledger with TronLink) and choose **Use an existing address**. The reveal screen says so.
+- Generate on a trusted machine and browser, over HTTPS, with no untrusted extensions. Write the phrase on paper. Don't keep it in screenshots, chat or cloud notes.
+- Treat a dashboard-generated wallet as a hot wallet and move funds out of it regularly.
+
+## Dangerous actions: password re-entry and the activity log
+
+These actions need the signed-in user to have re-entered their password in the last 5 minutes:
+
+- changing a project's wallet, network or deposit mode, or disabling it;
+- rotating a webhook secret, or revoking a project's last active API key;
+- changing a user's role, disabling a user, or resetting a user's password.
+
+`POST /dashboard/api/me/reauth {"password": …}` opens the 5-minute window and is rate-limited to 10 attempts a minute. Without it these routes answer `403 {"error":{"code":"reauth_required"}}`, and the dashboard asks for the password and retries. The window belongs to one session: it is stored next to the session and deleted with it at sign-out, expiry or a password change, so another stolen session gets nothing. CSRF and session protections are unchanged.
+
+A wallet change also requires typing the last 4 characters of the new address, shows the old and new addresses side by side, and checks the base58check checksum in the browser and on the server. In forwarder mode the dialog warns that invoices created before the change keep deposit addresses that can only sweep to the **old** wallet.
+
+Each of these actions, each project creation and each failed password re-entry is written to the **audit log**: who, when, from which IP, which project, and the old and new values. Admins read it under Admin → *Activity*; members see their own project's entries on its Settings tab. It never holds secrets: webhook secrets, API keys and passwords are not recorded, and the log refuses to store anything shaped like one.
 
 ## Threat model (forwarder mode)
 
@@ -65,6 +93,8 @@ All modes:
 - Keep `ALLOW_SIMULATION=false` in production.
 - Set `TRUST_PROXY=true` only behind a proxy you control.
 - Back up the database.
+- Give admin rights only to people who need them. After any incident, check Admin → *Activity*, and watch for *Wrong password on a confirmation* entries.
+- For a project wallet that will hold real value, create it in TronLink or on a hardware wallet and paste the address. The browser generator is convenient, not cold storage.
 
 Forwarder mode, in addition:
 

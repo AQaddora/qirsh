@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import QRCode from "qrcode";
 import type { Config } from "../config.js";
 import type { InvoiceRow, InvoiceService } from "../invoices.js";
@@ -57,6 +57,11 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
     const ext = name.slice(name.lastIndexOf("."));
     if (MIME[ext]) assets.set(name, { body: readFileSync(new URL(name, PUBLIC_DIR)), type: MIME[ext] });
   }
+  // Committed third-party bundles (public/vendor/wallet-kit.js), served as /assets/vendor/<file>.
+  for (const name of existsSync(new URL("vendor/", PUBLIC_DIR)) ? readdirSync(new URL("vendor/", PUBLIC_DIR)) : []) {
+    const ext = name.slice(name.lastIndexOf("."));
+    if (MIME[ext]) assets.set(`vendor/${name}`, { body: readFileSync(new URL(`vendor/${name}`, PUBLIC_DIR)), type: MIME[ext] });
+  }
 
   app.addHook("onSend", async (_req, reply, payload) => {
     reply.header("x-content-type-options", "nosniff");
@@ -70,6 +75,11 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
 
   app.get<{ Params: { file: string } }>("/assets/:file", async (req, reply) => {
     const asset = assets.get(req.params.file);
+    if (!asset) return reply.code(404).send("Not found");
+    return reply.type(asset.type).header("cache-control", "public, max-age=300").send(asset.body);
+  });
+  app.get<{ Params: { file: string } }>("/assets/vendor/:file", async (req, reply) => {
+    const asset = assets.get(`vendor/${req.params.file}`);
     if (!asset) return reply.code(404).send("Not found");
     return reply.type(asset.type).header("cache-control", "public, max-age=300").send(asset.body);
   });
