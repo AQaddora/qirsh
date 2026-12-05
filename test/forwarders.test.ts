@@ -49,6 +49,8 @@ async function withAdmin(env: Record<string, string> = {}) {
     return { cookie, ...csrf };
   }
   const admin = await login(ADMIN.email, ADMIN.password);
+  // Mode and wallet changes need a fresh password (5 minutes on the test clock).
+  await t.app.inject({ method: "POST", url: "/dashboard/api/me/reauth", headers: admin, payload: { password: ADMIN.password } });
   const dash = (headers: Record<string, string>) => ({
     get: (url: string) => t.app.inject({ method: "GET", url: `/dashboard/api${url}`, headers }),
     post: (url: string, payload?: object) => t.app.inject({ method: "POST", url: `/dashboard/api${url}`, headers, payload }),

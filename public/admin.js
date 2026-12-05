@@ -49,6 +49,7 @@
   const copy = (text, label = "Copied") => navigator.clipboard.writeText(text).then(() => toast(label), () => toast(text));
 
   async function api(path, opts = {}) {
+    if (opts.body) window.TronGateWalletKit?.assertNoSecrets(opts.body); // keys and phrases never go to the server
     const res = await fetch(`/dashboard/api${path}`, {
       ...opts,
       credentials: "same-origin",
@@ -57,6 +58,11 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && path !== "/login") { showLogin(); throw new Error("Please sign in again."); }
+    // Dangerous actions need a recent password: ask for it (security.js), then retry once.
+    if (res.status === 403 && data.error?.code === "reauth_required" && !opts.reauthed) {
+      await window.TGSecurity.reauth();
+      return api(path, { ...opts, reauthed: true });
+    }
     if (!res.ok) throw Object.assign(new Error(data.error?.message || `HTTP ${res.status}`), { code: data.error?.code });
     return data;
   }
@@ -150,7 +156,7 @@
     const projects = state.me.projects;
     if (kind === "admin" && isAdmin()) {
       state.view = "admin";
-      state.atab = ["users", "fee-wallet"].includes(a) ? a : "projects";
+      state.atab = ["users", "fee-wallet", "activity"].includes(a) ? a : "projects";
     } else if (projects.length === 0) {
       state.view = isAdmin() ? "admin" : "empty";
     } else {
@@ -428,6 +434,7 @@
       ? s.members.map((m) => `<li><span class="avatar">${esc((m.name || m.email).slice(0, 1).toUpperCase())}</span><div><b>${esc(m.name || m.email)}</b><span class="dim">${esc(m.email)}</span></div></li>`).join("")
       : `<li class="dim">No members yet${isAdmin() ? " — add one in Admin → Users." : "."}</li>`;
     await loadModeCard();
+    window.TGSecurity.loadProjectActivity(p.id).catch(() => {});
   }
 
   async function loadHealth() {
@@ -504,6 +511,11 @@
       }).join("") : '<p class="dim small">No network has a forwarder factory or forwarder invoices yet.</p>'}`;
   }
 
+  async function loadAdminActivity() {
+    if (!state.adminProjects.length) state.adminProjects = (await api("/admin/projects")).data;
+    await window.TGSecurity.loadAdminActivity(state.adminProjects);
+  }
+
   // ---------- refresh loop ----------
   let refreshing = false;
   async function refresh(force = false) {
@@ -518,7 +530,7 @@
         if (state.tab === "webhooks") jobs.push(loadWebhooks());
         if (state.tab === "settings" && force) jobs.push(loadSettings());
       }
-      if (state.view === "admin") jobs.push(state.atab === "users" ? loadAdminUsers() : state.atab === "fee-wallet" ? loadAdminFeeWallet() : loadAdminProjects());
+      if (state.view === "admin") jobs.push(state.atab === "users" ? loadAdminUsers() : state.atab === "fee-wallet" ? loadAdminFeeWallet() : state.atab === "activity" ? loadAdminActivity() : loadAdminProjects());
       await Promise.all(jobs);
     } catch (err) {
       if (state.me) toast(err.message);
@@ -598,7 +610,7 @@
     }
   });
 
-  async function action(name) {
+  async function action(name, el) {
     switch (name) {
       case "logout":
         await api("/logout", { method: "POST" }).catch(() => {});
@@ -612,10 +624,26 @@
         openDialog("project-dlg", (f) => {
           f.querySelector("h3").textContent = "New project";
           f.dataset.edit = "";
+          f.dataset.generated = "";
           f.network.value = "mainnet";
           $$("[data-create-only]", f).forEach((x) => (x.hidden = false));
+          $$("[data-edit-only]", f).forEach((x) => (x.hidden = true));
+          syncWalletChoice(f);
         });
         return;
+      case "change-wallet": {
+        const pid = el?.closest("form")?.dataset.edit || state.projectId;
+        const p = state.adminProjects.find((x) => x.id === pid) || state.me.projects.find((x) => x.id === pid);
+        if (!p) return;
+        el?.closest("dialog")?.close();
+        window.TGWallet.change(p, {
+          onDone: async () => {
+            await reloadMe();
+            render();
+          },
+        });
+        return;
+      }
       case "edit-project":
         editProject(state.projectId);
         return;
@@ -672,9 +700,11 @@
       f.name.value = p.name;
       f.network.value = p.network;
       f.status.value = p.status;
-      f.merchant_address.value = p.pay_address;
       f.allow_simulation.checked = p.simulation_enabled;
       $$("[data-create-only]", f).forEach((x) => (x.hidden = true));
+      $$("[data-edit-only]", f).forEach((x) => (x.hidden = false));
+      f.querySelector("[data-wallet]").textContent = p.pay_address;
+      f.querySelector('[data-action="change-wallet"]').hidden = Boolean(p.env_managed);
     });
   }
 
@@ -753,26 +783,50 @@
     refresh(true);
   };
 
+  // New project: "Generate a new wallet" (default) or "Use an existing address".
+  function syncWalletChoice(form) {
+    const existing = form.wallet_mode.value === "existing";
+    form.querySelector("[data-existing]").hidden = !existing;
+    form.merchant_address.required = existing;
+    const note = form.querySelector("[data-generated]");
+    note.hidden = existing || !form.dataset.generated;
+    note.textContent = form.dataset.generated ? `Using the wallet you just created: ${form.dataset.generated}` : "";
+  }
+  $("project-dlg").addEventListener("change", (e) => { if (e.target.name === "wallet_mode") syncWalletChoice(e.target.form); });
+
   handlers["project-dlg"] = async (form, f) => {
     const base = {
       name: String(f.get("name")).trim(),
       network: f.get("network"),
-      merchant_address: String(f.get("merchant_address")).trim(),
       allow_simulation: f.get("allow_simulation") === "on" && f.get("network") !== "mainnet",
     };
     if (form.dataset.edit) {
       const current = state.adminProjects.find((p) => p.id === form.dataset.edit) || state.me.projects.find((p) => p.id === form.dataset.edit);
       const body = { name: base.name, status: f.get("status") };
-      if (!current?.env_managed) Object.assign(body, { network: base.network, merchant_address: base.merchant_address, allow_simulation: base.allow_simulation });
+      // The wallet is changed through "Change wallet…" (review step, last-4 check), never from this form.
+      if (!current?.env_managed) Object.assign(body, { network: base.network, allow_simulation: base.allow_simulation });
       await api(`/admin/projects/${encodeURIComponent(form.dataset.edit)}`, { method: "PATCH", body });
       form.closest("dialog").close();
       toast("Project saved");
     } else {
-      const body = { ...base };
-      if (f.get("webhook_url")) body.webhook_url = String(f.get("webhook_url")).trim();
-      if (f.get("owner_email")) body.owner_email = String(f.get("owner_email")).trim();
-      if (f.get("owner_name")) body.owner_name = String(f.get("owner_name")).trim();
+      let address;
+      if (f.get("wallet_mode") === "existing") {
+        address = String(f.get("merchant_address") || "").trim();
+        if (!window.TronGateWalletKit.isValidTronAddress(address)) throw new Error("Enter a valid TRON address (T…): the checksum does not match.");
+      } else {
+        // Generated in this browser (wallet.js). Only the address comes back; it is kept so a retry reuses it.
+        address = form.dataset.generated || (await window.TGWallet.generate({ network: base.network, label: base.name }));
+        form.dataset.generated = address;
+        syncWalletChoice(form);
+      }
+      const body = window.TronGateWalletKit.projectPayload({
+        ...base,
+        webhook_url: String(f.get("webhook_url") || "").trim(),
+        owner_email: String(f.get("owner_email") || "").trim(),
+        owner_name: String(f.get("owner_name") || "").trim(),
+      }, address);
       const res = await api("/admin/projects", { method: "POST", body });
+      form.dataset.generated = "";
       form.closest("dialog").close();
       const items = [
         { label: "API key", value: res.api_key },

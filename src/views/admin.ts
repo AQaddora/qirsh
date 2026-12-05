@@ -1,5 +1,6 @@
 import type { Config } from "../config.js";
 import { brandMark, esc, layout } from "./html.js";
+import { securityDialogs } from "./wallet.js";
 
 const dialog = (id: string, title: string, inner: string, submit: string, extraClass = "") => `
 <dialog id="${id}">
@@ -155,7 +156,7 @@ export function adminPage(config: Config) {
         </div>
 
         <div class="card-form">
-          <div class="card-head"><h3>Wallet</h3><button type="button" class="btn btn-xs btn-ghost" data-action="edit-project" data-admin-only hidden>Edit</button></div>
+          <div class="card-head"><h3>Wallet</h3><span><button type="button" class="btn btn-xs btn-ghost" data-action="change-wallet" data-admin-only hidden>Change wallet…</button> <button type="button" class="btn btn-xs btn-ghost" data-action="edit-project" data-admin-only hidden>Edit</button></span></div>
           <p class="dim small">Payments go straight to this address. TronGate never holds keys or funds.</p>
           <dl class="kv" id="wallet-kv"></dl>
         </div>
@@ -220,6 +221,7 @@ if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount
       <button class="tab active" data-atab="projects">Projects</button>
       <button class="tab" data-atab="users">Users</button>
       <button class="tab" data-atab="fee-wallet">Fee wallet</button>
+      <button class="tab" data-atab="activity">Activity</button>
     </nav>
     <section class="panel" data-apanel="projects">
       <div class="panel-head"><p class="panel-note">Each project is one store or app: its own wallet, API keys, webhook and team.</p>
@@ -237,6 +239,13 @@ if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount
     <section class="panel panel-pad" data-apanel="fee-wallet" hidden>
       <p class="panel-note">Forwarder mode only. The fee wallet pays TRX for sweeps and can send funds nowhere but each project's own wallet. Keep a small TRX float in it and nothing else.</p>
       <div class="card-form" id="fee-wallet-card"></div>
+    </section>
+    <section class="panel" data-apanel="activity" hidden>
+      <p class="panel-note">Who changed wallets, networks, modes, secrets, keys and users, and when. Secrets are never recorded.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>When</th><th>Who</th><th>Project</th><th>What</th><th>Change</th></tr></thead>
+        <tbody id="admin-activity"></tbody>
+      </table></div>
     </section>
   </main>
 </div>
@@ -265,7 +274,13 @@ ${dialog(
       <label>Network<select name="network">${networkOptions}</select></label>
       <label>Status<select name="status"><option value="active">Active</option><option value="disabled">Disabled</option></select></label>
     </div>
-    <label>Merchant wallet (TRON address)<input name="merchant_address" required pattern="^T[1-9A-HJ-NP-Za-km-z]{33}$" placeholder="T…" spellcheck="false" autocomplete="off"></label>
+    <fieldset data-create-only class="wallet-choice"><legend>Wallet that receives payments</legend>
+      <label class="radio"><input type="radio" name="wallet_mode" value="generate" checked> <span><b>Generate a new wallet</b><br><span class="dim small">Created in this browser. You'll write down a 12-word recovery phrase. Only the address is sent to the server.</span></span></label>
+      <label class="radio"><input type="radio" name="wallet_mode" value="existing"> <span><b>Use an existing address</b><br><span class="dim small">From TronLink, a hardware wallet or another TRON wallet you control. Best for large amounts.</span></span></label>
+      <label data-existing hidden>TRON address<input name="merchant_address" pattern="^T[1-9A-HJ-NP-Za-km-z]{33}$" placeholder="T…" spellcheck="false" autocomplete="off" maxlength="34"></label>
+      <p class="note small" data-generated hidden></p>
+    </fieldset>
+    <div class="wallet-line" data-edit-only hidden><span class="dim">Wallet</span><code data-wallet></code><button type="button" class="btn btn-xs btn-ghost" data-action="change-wallet">Change wallet…</button></div>
     <label data-create-only>Webhook URL <small>(optional)</small><input name="webhook_url" type="url" placeholder="https://shop.example/webhooks/trongate"></label>
     <label class="check"><input type="checkbox" name="allow_simulation"> Allow simulated payments (testnets only)</label>
     <fieldset data-create-only><legend>Project user</legend>
@@ -315,12 +330,13 @@ ${dialog("key-dlg", "New API key", `<label>Label <small>(optional)</small><input
     <div class="dlg-actions"><button class="btn btn-primary" value="ok">I've saved it</button></div>
   </form>
 </dialog>
+${securityDialogs()}
 <div class="toast" id="toast" role="status"></div>`;
 
   return layout(config, {
     title: `Dashboard · ${config.brand.name}`,
-    css: ["admin.css"],
-    js: ["admin.js"],
+    css: ["admin.css", "wallet.css"],
+    js: ["vendor/wallet-kit.js", "security.js", "wallet.js", "admin.js"],
     body,
     bodyAttrs: `data-public-url="${esc(config.publicUrl)}"`,
   });

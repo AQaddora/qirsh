@@ -15,6 +15,9 @@ async function withAdmin(env: Record<string, string> = {}) {
     return { status: res.statusCode, headers: { cookie, ...csrf } };
   }
   const admin = (await login(ADMIN.email, ADMIN.password)).headers;
+  /** Re-enters the password for a session: dangerous actions need it within the last 5 minutes. */
+  const reauth = (headers: Record<string, string>, password = ADMIN.password) =>
+    t.app.inject({ method: "POST", url: "/dashboard/api/me/reauth", headers, payload: { password } });
   const dash = (headers: Record<string, string>) => ({
     get: (url: string) => t.app.inject({ method: "GET", url: `/dashboard/api${url}`, headers }),
     post: (url: string, payload?: object) => t.app.inject({ method: "POST", url: `/dashboard/api${url}`, headers, payload }),
@@ -33,7 +36,7 @@ async function withAdmin(env: Record<string, string> = {}) {
     expect(res.statusCode).toBe(201);
     return res.json() as { project: { id: string }; api_key: string; webhook_secret: string; owner: { user: { email: string }; password: string } };
   }
-  return { ...t, login, admin, dash, createProject };
+  return { ...t, login, admin, dash, createProject, reauth };
 }
 
 describe("projects", () => {
@@ -92,7 +95,8 @@ describe("projects", () => {
     const bAuth = { authorization: `Bearer ${b.api_key}` };
     expect((await t.app.inject({ method: "GET", url: "/api/v1/account", headers: bAuth })).statusCode).toBe(200);
 
-    await t.dash(t.admin).patch(`/admin/projects/${b.project.id}`, { status: "disabled" });
+    expect((await t.reauth(t.admin)).statusCode).toBe(200);
+    expect((await t.dash(t.admin).patch(`/admin/projects/${b.project.id}`, { status: "disabled" })).statusCode).toBe(200);
     expect((await t.app.inject({ method: "GET", url: "/api/v1/account", headers: bAuth })).statusCode).toBe(401);
     await t.dash(t.admin).patch(`/admin/projects/${b.project.id}`, { status: "active" });
 
@@ -175,13 +179,15 @@ describe("project users", () => {
     expect(me.projects).toHaveLength(2);
 
     const uid = me.user.id;
-    await t.dash(t.admin).patch(`/admin/users/${uid}`, { disabled: true });
+    await t.reauth(t.admin);
+    expect((await t.dash(t.admin).patch(`/admin/users/${uid}`, { disabled: true })).statusCode).toBe(200);
     expect((await t.dash(owner.headers).get("/me")).statusCode).toBe(401);
   });
 
   it("keeps at least one admin", async () => {
     const t = await withAdmin();
     const me = (await t.dash(t.admin).get("/me")).json();
+    await t.reauth(t.admin);
     const res = await t.dash(t.admin).patch(`/admin/users/${me.user.id}`, { role: "member" });
     expect(res.statusCode).toBe(409);
   });

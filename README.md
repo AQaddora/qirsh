@@ -9,7 +9,7 @@
 
 TronGate is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's backend creates an invoice, the customer pays on a hosted checkout page, and your store gets a signed webhook when the payment is final. The money goes to your own wallet. The server never holds that wallet's keys.
 
-One gateway can serve many stores. Each store is a project with its own wallet, network, API keys, webhook and team.
+One gateway can serve many stores. Each store is a project with its own wallet, network, API keys, webhook and team. Project wallets can be created in your browser (a 12-word phrase you import into TronLink; the server only ever sees the address) or pasted from TronLink or a hardware wallet. Wallet, network and other risky changes ask for your password again and are written to an audit log.
 
 <p align="center">
 <img src="docs/screenshots/landing-desktop-dark.png" width="860" alt="TronGate landing page">

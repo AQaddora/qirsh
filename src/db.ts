@@ -235,6 +235,30 @@ const MIGRATIONS: string[] = [
   -- At most one open transaction per deposit address and asset.
   CREATE UNIQUE INDEX idx_sweep_txs_inflight ON sweep_txs(invoice_id, asset) WHERE status IN ('signed','broadcast');
   `,
+  `
+  -- audit-log-and-reauth (v6 when written; may be renumbered at merge, so every statement is IF NOT EXISTS).
+  -- Who changed what on a project or user. Never holds secrets: old/new are addresses, modes, roles or null.
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id            TEXT PRIMARY KEY,
+    created_at    INTEGER NOT NULL,
+    actor_id      TEXT,
+    actor_email   TEXT,
+    project_id    TEXT,
+    action        TEXT NOT NULL,
+    target        TEXT,
+    old_value     TEXT,
+    new_value     TEXT,
+    ip            TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+  CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_log(project_id, created_at);
+
+  -- "Recently re-authenticated" state of a dashboard session, for dangerous actions. Dies with its session.
+  CREATE TABLE IF NOT EXISTS session_reauth (
+    token_hash   TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
+    reauth_until INTEGER NOT NULL
+  );
+  `,
 ];
 
 /** Schema version this build migrates to. */

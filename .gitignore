@@ -8,3 +8,4 @@ data/
 .env.*
 !.env.example
 coverage/
+.claude/
