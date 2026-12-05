@@ -6,15 +6,29 @@ export interface Branded {
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]!);
 
-export function layout(config: Branded, opts: { title: string; body: string; css: string[]; js?: string[]; bodyAttrs?: string; lang?: string; dir?: "ltr" | "rtl" }) {
+export interface LayoutOptions {
+  title: string;
+  body: string;
+  css: string[];
+  js?: string[];
+  bodyAttrs?: string;
+  lang?: string;
+  dir?: "ltr" | "rtl";
+  /** Defaults to "noindex": only the public site pages ask to be indexed. */
+  robots?: "index" | "noindex";
+  /** Extra <head> markup. The caller escapes every value in it. */
+  head?: string;
+}
+
+export function layout(config: Branded, opts: LayoutOptions) {
   const color = /^#[0-9a-fA-F]{6}$/.test(config.brand.color) ? config.brand.color : "#26a17b";
   return `<!doctype html>
 <html lang="${esc(opts.lang ?? "en")}" dir="${opts.dir === "rtl" ? "rtl" : "ltr"}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${esc(opts.title)}</title>
+<meta name="robots" content="${opts.robots === "index" ? "index, follow" : "noindex"}">
+<title>${esc(opts.title)}</title>${opts.head ? `\n${opts.head}` : ""}
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 ${opts.css.map((c) => `<link rel="stylesheet" href="/assets/${esc(c)}">`).join("\n")}
 <style>:root{--brand:${color}}</style>

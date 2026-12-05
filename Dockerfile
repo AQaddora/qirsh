@@ -15,6 +15,9 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY public ./public
+# Images used by the docs site and the landing page (the docs HTML itself is in public/docs).
+COPY docs/screenshots ./docs/screenshots
+COPY docs/assets ./docs/assets
 COPY contracts/artifacts ./contracts/artifacts
 RUN mkdir -p /data && chown node:node /data
 USER node

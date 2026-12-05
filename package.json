@@ -16,7 +16,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p sdk/tsconfig.json --noEmit",
     "admin": "node --env-file-if-exists=.env dist/cli.js",
     "admin:dev": "tsx --env-file-if-exists=.env src/cli.ts",
-    "contracts:build": "node scripts/compile-contracts.mjs"
+    "contracts:build": "node scripts/compile-contracts.mjs",
+    "docs:build": "node scripts/build-docs.mjs",
+    "docs:check": "node scripts/build-docs.mjs --check"
   },
   "keywords": [
     "tron",
@@ -42,6 +44,7 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.18.0",
     "@types/qrcode": "^1.5.5",
+    "marked": "^15.0.12",
     "solc": "^0.8.19",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",

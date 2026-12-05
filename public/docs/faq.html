@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FAQ · TronGate docs</title>
+<meta name="description" content="No. In the default unique-amount mode customers pay straight to your own wallet, and the server holds no keys at all. It only watches the chain. In…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq" aria-current="page">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq" aria-current="page">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="faq">FAQ</h1>
+<h2 id="does-trongate-hold-my-money"><a class="anchor" href="#does-trongate-hold-my-money" aria-hidden="true" tabindex="-1">#</a>Does TronGate hold my money?</h2>
+<p>No. In the default unique-amount mode customers pay straight to your own wallet, and the server holds no keys at all. It only watches the chain. In forwarder mode customers pay a deposit address that can only ever pay out to your wallet, and the server holds one key, for a fee wallet that pays TRX for sweeps. See <a href="/docs/concepts">Concepts</a> and <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer"><code>SECURITY.md</code></a>.</p>
+<h2 id="can-the-gateway-operator-steal-payments"><a class="anchor" href="#can-the-gateway-operator-steal-payments" aria-hidden="true" tabindex="-1">#</a>Can the gateway operator steal payments?</h2>
+<p>They cannot move funds out of your wallet: the server never has its keys. Funds already sitting at forwarder deposit addresses can only go to the wallet hashed into each address. What a dishonest or compromised operator could do is show new customers a different address or report false statuses. That is why your store should fulfil only on signed webhooks, and why you can check <code>tx_id</code> and <code>pay_address</code> on Tronscan. If you don&#39;t want to trust an operator, host it yourself.</p>
+<h2 id="what-does-it-cost"><a class="anchor" href="#what-does-it-cost" aria-hidden="true" tabindex="-1">#</a>What does it cost?</h2>
+<p>The software is free (MIT). In unique-amount mode there are no per-payment costs for the merchant: the customer pays the TRON network fee for their own transfer. In forwarder mode each sweep costs the fee wallet roughly 11 to 13 TRX at today&#39;s energy price (an estimate that has not been measured on Nile yet), less with staked energy. A hosted operator may charge for the service or add a network fee per invoice (<a href="/docs/network-fees">Network fees</a>).</p>
+<h2 id="why-does-the-customer-have-to-send-an-odd-amount-like-49907423"><a class="anchor" href="#why-does-the-customer-have-to-send-an-odd-amount-like-49907423" aria-hidden="true" tabindex="-1">#</a>Why does the customer have to send an odd amount like 49.907423?</h2>
+<p>In unique-amount mode all customers pay the same wallet address. The extra digits (at most 0.009999 USDT) are how TronGate tells which transfer belongs to which invoice, without creating a wallet per customer. The checkout highlights them and asks the customer to send exactly that amount.</p>
+<h2 id="which-deposit-mode-should-i-use"><a class="anchor" href="#which-deposit-mode-should-i-use" aria-hidden="true" tabindex="-1">#</a>Which deposit mode should I use?</h2>
+<p>Start with unique amount: no keys, no running costs. Switch to forwarder (an address per invoice, round amounts) when many customers pay from exchanges that cannot send six decimals, when unmatched payments cost you support time, or when you want one address per order. Forwarder mode costs TRX per payment, so it suits orders worth well above a few dollars. See <a href="/docs/concepts">Concepts</a>.</p>
+<h2 id="can-customers-pay-from-an-exchange"><a class="anchor" href="#can-customers-pay-from-an-exchange" aria-hidden="true" tabindex="-1">#</a>Can customers pay from an exchange?</h2>
+<p>Often, yes, but in unique-amount mode many exchanges round the amount or subtract a fee, and the payment shows up as <em>unmatched</em>. You can assign it to its invoice by hand in the dashboard. Forwarder mode avoids this, because any amount sent to the invoice&#39;s address belongs to the invoice.</p>
+<h2 id="can-my-own-wallet-be-an-exchange-deposit-address"><a class="anchor" href="#can-my-own-wallet-be-an-exchange-deposit-address" aria-hidden="true" tabindex="-1">#</a>Can my own wallet be an exchange deposit address?</h2>
+<p>Don&#39;t do that. Exchanges may credit deposits late or not at all, and some do not credit transfers sent by a contract, which is how forwarder sweeps arrive. Use a wallet you control (TronLink, a hardware wallet, Trust Wallet and so on).</p>
+<h2 id="a-customer-sent-usdt-on-another-network-or-sent-trx-what-now"><a class="anchor" href="#a-customer-sent-usdt-on-another-network-or-sent-trx-what-now" aria-hidden="true" tabindex="-1">#</a>A customer sent USDT on another network, or sent TRX. What now?</h2>
+<p>TronGate only counts the configured token contract (USDT TRC-20) on TRON. USDT sent on Ethereum, BNB Chain or any other network never reaches TRON, and the gateway cannot see or recover it. That is between the customer and their wallet or exchange. TRX or other TRC-20 tokens sent to a forwarder deposit address can be recovered to your wallet by an admin (<strong>Recover...</strong>). TRC-10 tokens cannot. Anything sent to your own wallet in unique-amount mode is already in your wallet.</p>
+<h2 id="how-do-refunds-work"><a class="anchor" href="#how-do-refunds-work" aria-hidden="true" tabindex="-1">#</a>How do refunds work?</h2>
+<p>TronGate does not send refunds. You send them from your own wallet, like any other transfer. The dashboard shows each payment&#39;s sender (<code>from_address</code>), but that may be an exchange&#39;s hot wallet, so ask the customer for a refund address.</p>
+<h2 id="what-happens-if-the-customer-pays-after-the-invoice-expired"><a class="anchor" href="#what-happens-if-the-customer-pays-after-the-invoice-expired" aria-hidden="true" tabindex="-1">#</a>What happens if the customer pays after the invoice expired?</h2>
+<p>If the transfer was sent before the deadline and only detected later, the invoice still becomes <code>paid</code>. If it was sent after the deadline, it is not settled automatically. In unique-amount mode it shows as <em>unmatched</em>; in forwarder mode it shows on the invoice as a late payment. You can settle it in the dashboard or refund it.</p>
+<h2 id="how-long-does-a-payment-take-to-confirm"><a class="anchor" href="#how-long-does-a-payment-take-to-confirm" aria-hidden="true" tabindex="-1">#</a>How long does a payment take to confirm?</h2>
+<p>The checkout shows <em>Confirming</em> within one poll (10 seconds by default) of the transfer appearing on-chain. The invoice becomes <code>paid</code> once the block is solidified, which usually takes about a minute.</p>
+<h2 id="how-do-i-test-without-real-money"><a class="anchor" href="#how-do-i-test-without-real-money" aria-hidden="true" tabindex="-1">#</a>How do I test without real money?</h2>
+<p>Use a Nile testnet project. Simulated payments send real signed webhooks with no wallet at all, and the Nile faucet gives free test USDT for real transfers. See <a href="/docs/testing">Testing</a>.</p>
+<h2 id="can-i-accept-a-token-other-than-usdt"><a class="anchor" href="#can-i-accept-a-token-other-than-usdt" aria-hidden="true" tabindex="-1">#</a>Can I accept a token other than USDT?</h2>
+<p>Yes, one TRC-20 token per gateway network. Set <code>TOKEN_CONTRACT</code>, <code>TOKEN_SYMBOL</code> and <code>TOKEN_DECIMALS</code> for the default <code>NETWORK</code>. See <a href="/docs/configuration">Configuration</a>. TRX itself and TRC-10 tokens are not supported.</p>
+<h2 id="can-i-run-several-stores-on-one-gateway"><a class="anchor" href="#can-i-run-several-stores-on-one-gateway" aria-hidden="true" tabindex="-1">#</a>Can I run several stores on one gateway?</h2>
+<p>Yes. Each store is a project with its own wallet, network, API keys, webhook, branding and users. An admin adds projects in the dashboard. Project users see only their own project. See the <a href="/docs/operator-guide">Operator guide</a>.</p>
+<h2 id="what-if-i-lose-the-database"><a class="anchor" href="#what-if-i-lose-the-database" aria-hidden="true" tabindex="-1">#</a>What if I lose the database?</h2>
+<p>Your funds are on-chain and not affected. You lose invoice history and webhook logs, so keep backups (<a href="/docs/hosting">Hosting</a>). In forwarder mode, funds still waiting at deposit addresses can be found and flushed with <code>npm run admin -- recover-forwarder</code>, which needs only the invoice ids, the factory and your wallet address. Invoice ids are in your store&#39;s orders and webhook logs.</p>
+<h2 id="do-i-need-a-trongrid-api-key"><a class="anchor" href="#do-i-need-a-trongrid-api-key" aria-hidden="true" tabindex="-1">#</a>Do I need a TronGrid API key?</h2>
+<p>On testnets, no. On mainnet, yes in practice: without one TronGrid rate-limits the watcher, and <code>/health</code> turns <code>503</code>. A key is free at <a href="https://www.trongrid.io" rel="noopener noreferrer">https://www.trongrid.io</a>.</p>
+<h2 id="what-is-the-fee-wallet"><a class="anchor" href="#what-is-the-fee-wallet" aria-hidden="true" tabindex="-1">#</a>What is the fee wallet?</h2>
+<p>A TRON account the gateway uses in forwarder mode to pay TRX for sweeps. It has no special role in any contract, so its key cannot redirect customer funds. Keep only a small TRX float in it, use a new key made for this purpose, and use a separate key for testnets. See the <a href="/docs/operator-guide">Operator guide</a>.</p>
+<h2 id="what-data-does-trongate-store"><a class="anchor" href="#what-data-does-trongate-store" aria-hidden="true" tabindex="-1">#</a>What data does TronGate store?</h2>
+<p>Invoices (amounts, your order id, description, metadata, redirect URLs, status, transaction ids and sender addresses), on-chain transfers seen at watched addresses, webhook events, projects, API key hashes, dashboard users with scrypt password hashes, and sessions. It sets one cookie, the dashboard session cookie, and the dashboard remembers the last project you opened in your browser&#39;s local storage. The checkout sets nothing, and there is no analytics or tracking. A gateway publishes its privacy policy at <code>/legal/privacy</code>.</p>
+<h2 id="which-languages-does-the-checkout-support"><a class="anchor" href="#which-languages-does-the-checkout-support" aria-hidden="true" tabindex="-1">#</a>Which languages does the checkout support?</h2>
+<p>English and Arabic (right to left). The language comes from <code>?lang=</code>, the invoice&#39;s <code>locale</code>, or the browser. Adding one means adding a dictionary to <code>src/views/i18n.ts</code>.</p>
+<h2 id="has-the-code-been-audited"><a class="anchor" href="#has-the-code-been-audited" aria-hidden="true" tabindex="-1">#</a>Has the code been audited?</h2>
+<p>Not by an outside firm. The code has had internal security reviews, and the forwarder contracts are about 150 lines with tests on an in-process EVM, but there has been no external audit. Forwarder mode has not yet run on mainnet. Read <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer"><code>SECURITY.md</code></a>, try everything on Nile, and start mainnet with small amounts.</p>
+<h2 id="is-there-a-hosted-version"><a class="anchor" href="#is-there-a-hosted-version" aria-hidden="true" tabindex="-1">#</a>Is there a hosted version?</h2>
+<p>The software is self-hosted. Anyone may run an instance for others, as a gateway operator. If you use someone else&#39;s instance, their terms apply and you are trusting them with your payment statuses, though never with your wallet keys. If you want full control, run your own: it is one Node.js process and a SQLite file.</p>
+<h2 id="what-is-the-license"><a class="anchor" href="#what-is-the-license" aria-hidden="true" tabindex="-1">#</a>What is the license?</h2>
+<p>MIT. You can use, change and run it commercially. Tether, USDT and TRON are trademarks of their owners; TronGate is not affiliated with them.</p>
+<h2 id="how-do-i-report-a-security-problem"><a class="anchor" href="#how-do-i-report-a-security-problem" aria-hidden="true" tabindex="-1">#</a>How do I report a security problem?</h2>
+<p>Privately, through GitHub&#39;s <strong>Report a vulnerability</strong>. Don&#39;t open a public issue. See <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer"><code>SECURITY.md</code></a>.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/testing"><span>Previous</span>Testing</a>
+      <a class="pager-next" href="/docs/troubleshooting"><span>Next</span>Troubleshooting</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/faq.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#does-trongate-hold-my-money">Does TronGate hold my money?</a></li><li><a href="#can-the-gateway-operator-steal-payments">Can the gateway operator steal payments?</a></li><li><a href="#what-does-it-cost">What does it cost?</a></li><li><a href="#why-does-the-customer-have-to-send-an-odd-amount-like-49907423">Why does the customer have to send an odd amount like 49.907423?</a></li><li><a href="#which-deposit-mode-should-i-use">Which deposit mode should I use?</a></li><li><a href="#can-customers-pay-from-an-exchange">Can customers pay from an exchange?</a></li><li><a href="#can-my-own-wallet-be-an-exchange-deposit-address">Can my own wallet be an exchange deposit address?</a></li><li><a href="#a-customer-sent-usdt-on-another-network-or-sent-trx-what-now">A customer sent USDT on another network, or sent TRX. What now?</a></li><li><a href="#how-do-refunds-work">How do refunds work?</a></li><li><a href="#what-happens-if-the-customer-pays-after-the-invoice-expired">What happens if the customer pays after the invoice expired?</a></li><li><a href="#how-long-does-a-payment-take-to-confirm">How long does a payment take to confirm?</a></li><li><a href="#how-do-i-test-without-real-money">How do I test without real money?</a></li><li><a href="#can-i-accept-a-token-other-than-usdt">Can I accept a token other than USDT?</a></li><li><a href="#can-i-run-several-stores-on-one-gateway">Can I run several stores on one gateway?</a></li><li><a href="#what-if-i-lose-the-database">What if I lose the database?</a></li><li><a href="#do-i-need-a-trongrid-api-key">Do I need a TronGrid API key?</a></li><li><a href="#what-is-the-fee-wallet">What is the fee wallet?</a></li><li><a href="#what-data-does-trongate-store">What data does TronGate store?</a></li><li><a href="#which-languages-does-the-checkout-support">Which languages does the checkout support?</a></li><li><a href="#has-the-code-been-audited">Has the code been audited?</a></li><li><a href="#is-there-a-hosted-version">Is there a hosted version?</a></li><li><a href="#what-is-the-license">What is the license?</a></li><li><a href="#how-do-i-report-a-security-problem">How do I report a security problem?</a></li></ul></aside>
+</div>
+</body>
+</html>

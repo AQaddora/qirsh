@@ -39,7 +39,7 @@ If the store runs on localhost and the gateway elsewhere, expose the store with 
 | Scenario | How | Expected |
 |---|---|---|
 | Happy path | pay exact amount | order paid once, from webhook only |
-| Duplicate webhook | dashboard → Webhooks → *Retry now* on a delivered event | no double fulfilment |
+| Duplicate webhook | `POST /api/v1/webhooks/<event id>/retry` on a delivered event (the dashboard button only shows for undelivered ones) | no double fulfilment |
 | Forged webhook | `curl -X POST <store webhook> -d '{"type":"invoice.paid",...}'` with no/invalid signature | 400, order unchanged |
 | Stale signature | replay a captured request > 5 min later | 400 |
 | Store down | stop store, pay, restart | webhook retried (10 s, 30 s, 2 m, 10 m …) and processed |

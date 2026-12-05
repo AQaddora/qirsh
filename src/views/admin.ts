@@ -27,6 +27,11 @@ export function adminPage(config: Config) {
     <label class="fl">Password<input type="password" name="password" autocomplete="current-password" required></label>
     <button class="btn btn-primary" type="submit">Sign in</button>
     <p class="err" id="login-err" hidden></p>
+    ${
+      config.site.legalPages
+        ? `<p class="login-legal">By signing in you agree to the <a href="/legal/terms">Terms</a>. See the <a href="/legal/privacy">Privacy Policy</a>.</p>`
+        : ""
+    }
   </form>
 </div>
 

@@ -1,5 +1,5 @@
-import type { FastifyInstance } from "fastify";
-import { readFileSync, readdirSync } from "node:fs";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import QRCode from "qrcode";
 import type { Config } from "../config.js";
 import type { InvoiceRow, InvoiceService } from "../invoices.js";
@@ -10,15 +10,35 @@ import { invoiceToPublicJson } from "../serialize.js";
 import { adminPage } from "../views/admin.js";
 import { checkoutPage, notFoundPage, type CheckoutContext } from "../views/checkout.js";
 import { resolveLocale, translator } from "../views/i18n.js";
+import { landingPage } from "../views/landing.js";
+import { LEGAL_PAGES, legalIndexPage, legalPage, loadLegalDocs, type LegalSlug } from "../views/site.js";
 
 const PUBLIC_DIR = new URL("../../public/", import.meta.url);
+/** Built docs pages (scripts/build-docs.mjs) and the images they use. */
+const DOCS_HTML_DIR = new URL("../../public/docs/", import.meta.url);
+const LEGAL_HTML_DIR = new URL("../../public/legal/", import.meta.url);
+const DOCS_MEDIA_DIRS = { screenshots: new URL("../../docs/screenshots/", import.meta.url), assets: new URL("../../docs/assets/", import.meta.url) };
 const MIME: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
+  ".html": "text/html; charset=utf-8",
 };
+
+/** Reads every file with a known type from a fixed directory into memory (no path traversal possible). */
+function loadDir(dir: URL, only?: string[]): Map<string, { body: Buffer; type: string }> {
+  const files = new Map<string, { body: Buffer; type: string }>();
+  if (!existsSync(dir)) return files;
+  for (const name of readdirSync(dir)) {
+    const ext = name.slice(name.lastIndexOf("."));
+    if (!MIME[ext] || (only && !only.includes(ext))) continue;
+    if (!statSync(new URL(name, dir)).isFile()) continue;
+    files.set(name, { body: readFileSync(new URL(name, dir)), type: MIME[ext] });
+  }
+  return files;
+}
 
 /** Strict CSP: no inline scripts, no third-party origins. */
 const CSP = [
@@ -48,15 +68,15 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
       brand: { name: project?.name ?? config.brand.name, color: project?.brand_color ?? config.brand.color },
       network: inv.network,
       token: config.networks[inv.network].token,
+      legal: config.site.legalPages,
     };
   };
 
-  // Static assets are loaded once into memory from a fixed directory: no path traversal possible.
-  const assets = new Map<string, { body: Buffer; type: string }>();
-  for (const name of readdirSync(PUBLIC_DIR)) {
-    const ext = name.slice(name.lastIndexOf("."));
-    if (MIME[ext]) assets.set(name, { body: readFileSync(new URL(name, PUBLIC_DIR)), type: MIME[ext] });
-  }
+  // Static files are loaded once into memory from fixed directories: no path traversal possible.
+  const assets = loadDir(PUBLIC_DIR, [".css", ".js", ".svg", ".png", ".ico"]);
+  const docsPages = loadDir(DOCS_HTML_DIR, [".html"]);
+  const docsMedia = { screenshots: loadDir(DOCS_MEDIA_DIRS.screenshots), assets: loadDir(DOCS_MEDIA_DIRS.assets) };
+  const legalDocs = config.site.legalPages ? loadLegalDocs(LEGAL_HTML_DIR) : new Map();
 
   app.addHook("onSend", async (_req, reply, payload) => {
     reply.header("x-content-type-options", "nosniff");
@@ -74,7 +94,39 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
     return reply.type(asset.type).header("cache-control", "public, max-age=300").send(asset.body);
   });
 
-  app.get("/", async (_req, reply) => reply.redirect("/admin"));
+  app.get("/", async (_req, reply) =>
+    config.site.landingPage ? reply.type("text/html; charset=utf-8").send(landingPage(config)) : reply.redirect("/admin"),
+  );
+  app.get("/robots.txt", async (_req, reply) =>
+    reply
+      .type("text/plain; charset=utf-8")
+      .send("User-agent: *\nDisallow: /pay/\nDisallow: /admin\nDisallow: /api/\nDisallow: /dashboard/\nAllow: /\n"),
+  );
+
+  // Documentation, built from docs/*.md into public/docs/ by `npm run docs:build`.
+  const sendDoc = (reply: FastifyReply, slug: string) => {
+    const page = docsPages.get(`${slug}.html`);
+    if (!page) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
+    return reply.type(page.type).send(page.body);
+  };
+  app.get("/docs", async (_req, reply) => sendDoc(reply, "index"));
+  app.get<{ Params: { page: string } }>("/docs/:page", async (req, reply) => sendDoc(reply, req.params.page === "index" ? "" : req.params.page));
+  app.get<{ Params: { dir: "screenshots" | "assets"; file: string } }>("/docs/:dir/:file", async (req, reply) => {
+    const file = docsMedia[req.params.dir]?.get(req.params.file);
+    if (!file) return reply.code(404).send("Not found");
+    return reply.type(file.type).header("cache-control", "public, max-age=86400").send(file.body);
+  });
+
+  // Legal pages, built from legal/*.md and filled from OPERATOR_* settings. LEGAL_PAGES=false turns them off.
+  if (config.site.legalPages) {
+    app.get("/legal", async (_req, reply) => reply.type("text/html; charset=utf-8").send(legalIndexPage(config, legalDocs)));
+    app.get<{ Params: { slug: string } }>("/legal/:slug", async (req, reply) => {
+      const slug = req.params.slug as LegalSlug;
+      const doc = LEGAL_PAGES.some((p) => p.slug === slug) ? legalDocs.get(slug) : undefined;
+      if (!doc) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
+      return reply.type("text/html; charset=utf-8").send(legalPage(config, slug, doc));
+    });
+  }
   app.get("/health", async (_req, reply) => {
     const w = watcher.health();
     // The HTTP status depends on the watcher only: a stuck sweeper loses no payments, and a restart would not fix it.

@@ -200,7 +200,8 @@ beforeAll(async () => {
 // ---------------------------------------------------------------- build
 
 describe("build", () => {
-  it("the committed artifact equals a fresh compile", () => {
+  // A full solc compile: seconds on a quiet machine, much longer on a busy CI runner.
+  it("the committed artifact equals a fresh compile", { timeout: 60_000 }, () => {
     const fresh = serializeArtifact(buildArtifact(compileContracts()));
     expect(readFileSync(ARTIFACT_PATH, "utf8")).toBe(fresh);
     const a = forwardersArtifact();

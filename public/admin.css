@@ -39,6 +39,8 @@ code { font-family: var(--mono); font-size: .92em; }
 .login-card { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 28px; display: grid; gap: 12px; box-shadow: 0 30px 70px -30px rgba(0,0,0,.6); }
 .login-card h1 { margin: 10px 0 0; font-size: 22px; letter-spacing: -.02em; }
 .login-card p { margin: 0; color: var(--muted); }
+.login-legal { font-size: 12.5px; margin-top: 4px !important; }
+.login-legal a { color: var(--text); }
 input, select { width: 100%; padding: 11px 13px; border-radius: 11px; border: 1px solid var(--border); background: var(--panel-2); outline: none; transition: border-color .15s, box-shadow .15s; }
 input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 25%, transparent); }
 .err { color: var(--danger) !important; font-size: 13px; margin: 0; }

@@ -4,6 +4,8 @@ data
 .env
 .git
 sdk/node_modules
-docs
+docs/*
+!docs/screenshots
+!docs/assets
 examples
 test

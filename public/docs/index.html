@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TronGate documentation · TronGate docs</title>
+<meta name="description" content="TronGate is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store&#39;s backend creates an invoice, the customer pays on a hosted checkout page,…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs" aria-current="page">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs" aria-current="page">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="trongate-documentation">TronGate documentation</h1>
+<p>TronGate is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store&#39;s backend creates an invoice, the customer pays on a hosted checkout page, and your store receives a signed webhook when the payment is final. The money goes to a wallet you control. In the default mode the server holds no keys at all; in the optional forwarder mode it holds one fee-payer key that can pay TRX for sweeps and cannot send customer funds anywhere but the project&#39;s own wallet. One gateway can serve many stores, each as its own project with its own wallet, API keys, webhook and users.</p>
+<h2 id="start-here"><a class="anchor" href="#start-here" aria-hidden="true" tabindex="-1">#</a>Start here</h2>
+<ul>
+<li><a href="/docs/concepts">Concepts</a>: projects, users, invoices, statuses, the two deposit modes, sweeps and webhooks.</li>
+<li><a href="/docs/quick-start">Quick start</a>: a working gateway on the Nile testnet in about five minutes.</li>
+</ul>
+<h2 id="run-a-gateway"><a class="anchor" href="#run-a-gateway" aria-hidden="true" tabindex="-1">#</a>Run a gateway</h2>
+<ul>
+<li><a href="/docs/hosting">Hosting guide</a>: Docker, Node with systemd, nginx or Caddy with HTTPS, backups, upgrades, monitoring.</li>
+<li><a href="/docs/configuration">Configuration</a>: every environment variable, its default and its limits.</li>
+<li><a href="/docs/operator-guide">Operator guide</a>: the admin console, projects, users, API keys, forwarder setup, the admin CLI.</li>
+<li><a href="/docs/network-fees">Network fees</a>: the per-project fee for forwarder sweeps (draft, pending implementation).</li>
+</ul>
+<h2 id="integrate-a-store"><a class="anchor" href="#integrate-a-store" aria-hidden="true" tabindex="-1">#</a>Integrate a store</h2>
+<ul>
+<li><a href="/docs/integration">Integration guide</a>: the shortest path from &quot;create invoice&quot; to &quot;order fulfilled&quot;.</li>
+<li><a href="/docs/api">API reference</a>: every endpoint, with request and response examples.</li>
+<li><a href="/docs/webhooks">Webhooks</a>: events, the signature header, and verification code in Node, PHP and Python.</li>
+<li><a href="/docs/sdk">Node SDK</a>: the zero-dependency client in <code>sdk/</code>.</li>
+<li><a href="/docs/testing">Testing</a>: simulated payments, real Nile transfers and the edge cases a store must handle.</li>
+</ul>
+<h2 id="help"><a class="anchor" href="#help" aria-hidden="true" tabindex="-1">#</a>Help</h2>
+<ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul>
+<h2 id="reference"><a class="anchor" href="#reference" aria-hidden="true" tabindex="-1">#</a>Reference</h2>
+<ul>
+<li><a href="/docs/design-forwarders">Forwarder mode design</a>: contracts, address derivation, transaction checks and the threat model, in full.</li>
+<li><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer">Security policy</a>: what the server holds, the threat model and the operator checklist.</li>
+<li><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md" rel="noopener noreferrer">Contracts</a>: the forwarder and factory contracts, and how to flush an address by hand.</li>
+</ul>
+<h2 id="where-to-start"><a class="anchor" href="#where-to-start" aria-hidden="true" tabindex="-1">#</a>Where to start</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You are</th>
+<th>Read first</th>
+<th>Then</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A developer adding USDT payments to a store</td>
+<td><a href="/docs/integration">Integration guide</a></td>
+<td><a href="/docs/webhooks">Webhooks</a>, <a href="/docs/testing">Testing</a>, <a href="/docs/api">API reference</a></td>
+</tr>
+<tr>
+<td>An operator running a gateway for one or more stores</td>
+<td><a href="/docs/quick-start">Quick start</a></td>
+<td><a href="/docs/hosting">Hosting guide</a>, <a href="/docs/operator-guide">Operator guide</a>, <a href="/docs/configuration">Configuration</a></td>
+</tr>
+<tr>
+<td>A contributor working on TronGate itself</td>
+<td><a href="/docs/concepts">Concepts</a></td>
+<td><a href="/docs/design-forwarders">Forwarder mode design</a>, <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/CONTRIBUTING.md" rel="noopener noreferrer">CONTRIBUTING.md</a>, <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/AGENTS.md" rel="noopener noreferrer">AGENTS.md</a></td>
+</tr>
+</tbody></table>
+</div>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <span></span>
+      <a class="pager-next" href="/docs/concepts"><span>Next</span>Concepts</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/README.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#start-here">Start here</a></li><li><a href="#run-a-gateway">Run a gateway</a></li><li><a href="#integrate-a-store">Integrate a store</a></li><li><a href="#help">Help</a></li><li><a href="#reference">Reference</a></li><li><a href="#where-to-start">Where to start</a></li></ul></aside>
+</div>
+</body>
+</html>

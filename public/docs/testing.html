@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing · TronGate docs</title>
+<meta name="description" content="Test your integration in three stages: simulated payments, real transfers on the Nile testnet, then the edge cases your store has to survive. Do all of it…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing" aria-current="page">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing" aria-current="page">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="testing">Testing</h1>
+<p>Test your integration in three stages: simulated payments, real transfers on the Nile testnet, then the edge cases your store has to survive. Do all of it on a testnet project before you take real money.</p>
+<h2 id="level-1-simulated-payments"><a class="anchor" href="#level-1-simulated-payments" aria-hidden="true" tabindex="-1">#</a>Level 1: simulated payments</h2>
+<p>No wallet needed. The gateway marks an invoice paid without a transfer and sends a real, signed <code>invoice.paid</code> webhook, so your whole webhook path runs.</p>
+<p>Set up a testnet project with simulation on:</p>
+<ul>
+<li><strong>Dashboard project:</strong> Admin, <strong>+ New project</strong>, pick <em>Nile testnet</em> and tick <em>Allow simulated payments</em>. Use that project&#39;s API key and webhook secret.</li>
+<li><strong>Single-store mode:</strong> <code>NETWORK=nile</code> and <code>ALLOW_SIMULATION=true</code> in <code>.env</code>.</li>
+</ul>
+<p>Simulation is refused on mainnet, by design.</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash"># Create an invoice
+curl -s -X POST https://pay.example.com/api/v1/invoices \
+  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{&quot;amount&quot;:&quot;10&quot;,&quot;order_id&quot;:&quot;TEST-1&quot;}&#39;
+
+# Pay it (fires a signed invoice.paid webhook)
+curl -s -X POST https://pay.example.com/api/v1/invoices/&lt;inv_id&gt;/simulate-payment \
+  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+<p>Or open the project&#39;s <strong>Invoices</strong> tab and press <strong>Simulate paid</strong> on a pending invoice.</p>
+<p>The simulated invoice gets a <code>tx_id</code> starting with <code>simtx_</code> and <code>from_address</code> <code>T_SIMULATED_SENDER</code>. In forwarder mode no funds arrive, so nothing is swept.</p>
+<h2 id="level-2-real-transfers-on-nile"><a class="anchor" href="#level-2-real-transfers-on-nile" aria-hidden="true" tabindex="-1">#</a>Level 2: real transfers on Nile</h2>
+<ol>
+<li>Install <a href="https://www.tronlink.org" rel="noopener noreferrer">TronLink</a> and switch it to <strong>Nile Testnet</strong>.</li>
+<li>Get test TRX and test USDT from the Nile faucet: <a href="https://nileex.io/join/getJoinPage" rel="noopener noreferrer">https://nileex.io/join/getJoinPage</a></li>
+<li>Create an invoice on a Nile project and open its <code>checkout_url</code>.</li>
+<li>Pay with <strong>Pay with TronLink</strong>, or send exactly <code>amount_due</code> to <code>pay_address</code> by hand.</li>
+</ol>
+<p>What to expect:</p>
+<ul>
+<li>The checkout switches to <em>Confirming</em> within one poll (<code>POLL_INTERVAL_SECONDS</code>, 10 s by default). Your store gets <code>invoice.confirming</code>.</li>
+<li>About a minute later the transfer is solidified. The checkout shows <em>Payment received</em>, your store gets <code>invoice.paid</code>, and the shopper is sent to <code>success_url</code>.</li>
+</ul>
+<p>Nile USDT has its own contract (<code>TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf</code>). Testnet transfers never match mainnet invoices and the other way round.</p>
+<h2 id="the-store-checklist"><a class="anchor" href="#the-store-checklist" aria-hidden="true" tabindex="-1">#</a>The store checklist</h2>
+<p>Every store should pass these before going live.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Scenario</th>
+<th>How</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Happy path</td>
+<td>Pay the exact amount</td>
+<td>Order paid once, from the webhook only</td>
+</tr>
+<tr>
+<td>Duplicate webhook</td>
+<td>Redeliver a delivered event with <code>POST /api/v1/webhooks/:id/retry</code></td>
+<td>No second fulfilment</td>
+</tr>
+<tr>
+<td>Forged webhook</td>
+<td><code>curl -X POST &lt;store webhook&gt; -d &#39;{&quot;type&quot;:&quot;invoice.paid&quot;}&#39;</code> without a signature, or with a wrong one</td>
+<td><code>400</code>, order unchanged</td>
+</tr>
+<tr>
+<td>Stale signature</td>
+<td>Replay a captured request more than 5 minutes later</td>
+<td><code>400</code></td>
+</tr>
+<tr>
+<td>Store down</td>
+<td>Stop the store, pay, start it again</td>
+<td>Webhook retried (10 s, 30 s, 2 min, 10 min...) and processed</td>
+</tr>
+<tr>
+<td>Expiry</td>
+<td>Create with <code>&quot;ttl_minutes&quot;: 5</code> and don&#39;t pay</td>
+<td><code>invoice.expired</code>, order released</td>
+</tr>
+<tr>
+<td>Wrong amount</td>
+<td>On Nile, send the base amount without the unique digits</td>
+<td>Invoice stays pending, the transfer is listed as <em>unmatched</em> in the dashboard</td>
+</tr>
+<tr>
+<td>Manual settlement</td>
+<td>Dashboard, Transfers, <strong>Assign...</strong> that transfer to the invoice</td>
+<td><code>invoice.paid</code> with <code>settled_manually: true</code> and the real <code>amount_paid</code>. The store holds an underpaid order for review</td>
+</tr>
+<tr>
+<td>Arabic checkout</td>
+<td>Open <code>checkout_url?lang=ar</code>, or create with <code>&quot;locale&quot;: &quot;ar&quot;</code></td>
+<td>Right-to-left page; amount and address stay left to right</td>
+</tr>
+<tr>
+<td>Thank-you page without paying</td>
+<td>Open <code>success_url</code> directly</td>
+<td>Order still shows unpaid</td>
+</tr>
+<tr>
+<td>Retry checkout</td>
+<td>Start checkout twice for one order</td>
+<td>Same <code>checkout_url</code> (idempotent on <code>order_id</code>)</td>
+</tr>
+<tr>
+<td>Price change</td>
+<td>Change the order total while its invoice is open, then start checkout</td>
+<td><code>409 order_conflict</code>; your store handles it</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="forwarder-mode-on-nile"><a class="anchor" href="#forwarder-mode-on-nile" aria-hidden="true" tabindex="-1">#</a>Forwarder mode on Nile</h2>
+<p>Only if the project uses, or will use, forwarder mode. The operator needs a fee wallet with faucet TRX, a Nile factory and a Nile project switched to <em>Address per invoice</em> (see <a href="/docs/operator-guide">Operator guide</a>). Use real Nile USDT: simulated payments settle the invoice but move nothing.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Scenario</th>
+<th>How</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Round amount</td>
+<td>Create <code>{&quot;amount&quot;:&quot;10&quot;}</code></td>
+<td><code>deposit_mode: &quot;forwarder&quot;</code>, <code>amount_due: &quot;10&quot;</code>, <code>pay_address</code> is a new address, <code>forwarder</code> is filled in</td>
+</tr>
+<tr>
+<td>Happy path</td>
+<td>Send exactly 10 USDT to <code>pay_address</code></td>
+<td><code>invoice.confirming</code>, <code>invoice.paid</code>, later <code>invoice.swept</code>. The wallet receives 10 USDT</td>
+</tr>
+<tr>
+<td>Fulfil on paid only</td>
+<td>Watch the store while the sweep is pending</td>
+<td>Fulfilled once at <code>invoice.paid</code>; <code>invoice.swept</code> changes nothing</td>
+</tr>
+<tr>
+<td>Partial, then top-up</td>
+<td>Send 4, then 6</td>
+<td>After 4: still <code>pending</code>, <code>amount_received: &quot;4&quot;</code>, checkout asks for the remaining 6. After 6: paid, swept once</td>
+</tr>
+<tr>
+<td>Partial at expiry</td>
+<td><code>ttl_minutes: 5</code>, send 4, wait</td>
+<td><code>invoice.expired</code> with <code>amount_received: &quot;4&quot;</code>. <strong>Accept</strong> asks for confirmation, then sends <code>invoice.paid</code> with <code>settled_manually: true</code> and <code>amount_paid: &quot;4&quot;</code>. The store must not ship a 10 USDT order for it</td>
+</tr>
+<tr>
+<td>Late payment</td>
+<td>Let an invoice expire, then pay in full</td>
+<td>Stays <code>expired</code>; settled only when someone presses <strong>Accept</strong></td>
+</tr>
+<tr>
+<td>Overpayment</td>
+<td>Send 12 to a 10 invoice</td>
+<td><code>paid</code> with <code>amount_paid: &quot;12&quot;</code></td>
+</tr>
+<tr>
+<td>Customer pays the wallet</td>
+<td>Send to the project wallet instead of <code>pay_address</code></td>
+<td>Listed as <em>unmatched</em>; forwarder invoices never match by amount</td>
+</tr>
+<tr>
+<td>Wrong asset</td>
+<td>Send Nile TRX to a fresh deposit address</td>
+<td>Not counted as payment; an admin can move it with <strong>Recover...</strong></td>
+</tr>
+<tr>
+<td>Recovery without the database</td>
+<td><code>npm run admin -- recover-forwarder --network nile --factory T... --destination &lt;wallet&gt; --invoice &lt;id&gt;</code></td>
+<td>Prints the same address as <code>pay_address</code> and its balance</td>
+</tr>
+<tr>
+<td>Fee wallet empty</td>
+<td>Drain the fee wallet, pay an invoice</td>
+<td>Invoice still becomes <code>paid</code>; the sweep waits and resumes after a top-up</td>
+</tr>
+</tbody></table>
+</div>
+<p>The full list, including the rollout checks before mainnet, is in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/skills/trongate-test-payments/SKILL.md" rel="noopener noreferrer"><code>skills/trongate-test-payments/SKILL.md</code></a>.</p>
+<h2 id="testing-your-webhook-handler-locally"><a class="anchor" href="#testing-your-webhook-handler-locally" aria-hidden="true" tabindex="-1">#</a>Testing your webhook handler locally</h2>
+<p>The gateway must reach your store over the network. Options:</p>
+<ul>
+<li><strong>A tunnel.</strong> Expose the local store, for example <code>cloudflared tunnel --url http://localhost:3000</code>, and set the project&#39;s webhook URL to the tunnel&#39;s <code>https://</code> address plus your route.</li>
+<li><strong>A local gateway.</strong> Run TronGate on your machine in single-store mode with <code>WEBHOOK_URL=http://localhost:3000/webhooks/trongate</code>. The single-store project may use local URLs. Dashboard projects need <code>ALLOW_PRIVATE_WEBHOOKS=true</code> for that, which is for development only.</li>
+</ul>
+<p>Then press <strong>Send test event</strong> in the project&#39;s settings (or <code>POST /api/v1/webhooks/test</code>). It sends a signed <code>ping</code> and shows the status your endpoint answered.</p>
+<p>To unit-test the signature check without a gateway, use the fixed secret, body and signature from <a href="/docs/webhooks#a-worked-example">the worked example</a>. Your verifier must accept it with the timestamp check disabled, and reject it after you change one byte of the body.</p>
+<h2 id="testing-the-gateway-itself"><a class="anchor" href="#testing-the-gateway-itself" aria-hidden="true" tabindex="-1">#</a>Testing the gateway itself</h2>
+<p>For contributors working on this repo:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">npm ci
+npm test            # vitest: unit tests and full payment flows
+npm run typecheck   # server and SDK</code></pre></div>
+<ul>
+<li>Tests never touch the network. <code>FakeChain</code> in <code>test/helpers.ts</code> plays TronGrid: you push transfers into it and the watcher reads them. It also implements the forwarder chain port (balances, flush estimates, sweeps).</li>
+<li><code>test/flow.test.ts</code> covers invoices, the watcher and webhooks end to end. Any behaviour change there needs a test.</li>
+<li><code>test/forwarders.test.ts</code> covers forwarder mode against <code>FakeChain</code>.</li>
+<li><code>test/contracts.test.ts</code> compiles the Solidity in <code>contracts/</code> and runs it on an in-process EVM. It also checks that <code>contracts/artifacts/forwarders.json</code> matches a fresh compile, so run <code>npm run contracts:build</code> after changing a contract.</li>
+<li>Money is integer base units everywhere (<code>src/money.ts</code>). Tests should use strings like <code>&quot;10.004213&quot;</code>, never floats.</li>
+</ul>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/sdk"><span>Previous</span>Node SDK</a>
+      <a class="pager-next" href="/docs/faq"><span>Next</span>FAQ</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/testing.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#level-1-simulated-payments">Level 1: simulated payments</a></li><li><a href="#level-2-real-transfers-on-nile">Level 2: real transfers on Nile</a></li><li><a href="#the-store-checklist">The store checklist</a></li><li><a href="#forwarder-mode-on-nile">Forwarder mode on Nile</a></li><li><a href="#testing-your-webhook-handler-locally">Testing your webhook handler locally</a></li><li><a href="#testing-the-gateway-itself">Testing the gateway itself</a></li></ul></aside>
+</div>
+</body>
+</html>

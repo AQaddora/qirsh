@@ -6,6 +6,8 @@ import { brandMark, esc, layout, type Branded } from "./html.js";
 export interface CheckoutContext extends Branded {
   network: Network;
   token: NetworkInfo["token"];
+  /** Link the gateway's Terms and Privacy pages in the footer (LEGAL_PAGES). */
+  legal?: boolean;
 }
 import type { Translator } from "./i18n.js";
 
@@ -105,7 +107,11 @@ ${BG}
     </div>
   </section>
 
-  <footer class="foot">${esc(t(forwarder ? "footerForwarder" : "footer"))} <a href="https://github.com/AQaddora/usdt-payment-gateway" target="_blank" rel="noopener noreferrer">TronGate</a></footer>
+  <footer class="foot">${esc(t(forwarder ? "footerForwarder" : "footer"))} <a href="https://github.com/AQaddora/usdt-payment-gateway" target="_blank" rel="noopener noreferrer">TronGate</a>${
+    config.legal
+      ? `<span class="foot-legal"><a href="/legal/terms" target="_blank" rel="noopener">${esc(t("terms"))}</a> · <a href="/legal/privacy" target="_blank" rel="noopener">${esc(t("privacy"))}</a></span>`
+      : ""
+  }</footer>
   <div class="toast" id="toast" role="status"></div>
 </main>`;
 

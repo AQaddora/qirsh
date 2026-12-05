@@ -1,0 +1,2438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forwarder mode: a deposit address per invoice · TronGate docs</title>
+<meta name="description" content="Status: design, approved direction (&quot;forwarder mode&quot;). Target: Nile first, mainnet after a soak and a contract review. An adversarial review was applied on…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders" aria-current="page">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders" aria-current="page">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="forwarder-mode-a-deposit-address-per-invoice">Forwarder mode: a deposit address per invoice</h1>
+<p>Status: design, approved direction (&quot;forwarder mode&quot;). Target: Nile first, mainnet after a soak and a contract review.
+An adversarial review was applied on 2026-12-05. What it changed, and why, is listed in &quot;Review notes&quot; at the end.</p>
+<p>This document is the implementation spec. Names, types, SQL and Solidity here are meant to be used as written.
+Everything marked <strong>Verified</strong> was checked while writing this design (prototype compiled with solc 0.8.19 and run on
+<code>@ethereumjs/evm</code>, or read from TronGrid). Everything marked <strong>Verify on Nile</strong> is a rollout gate (section 10.3).</p>
+<h2 id="0-what-we-are-building-in-one-page"><a class="anchor" href="#0-what-we-are-building-in-one-page" aria-hidden="true" tabindex="-1">#</a>0. What we are building, in one page</h2>
+<p>Today every invoice is paid to the project&#39;s single wallet and matched by unique amount digits (<code>49.907423</code>).
+Forwarder mode is an optional, per-project alternative:</p>
+<ul>
+<li>Every invoice gets <strong>its own deposit address</strong> and a <strong>round amount</strong> (<code>49.90</code>).</li>
+<li>The deposit address is the counterfactual CREATE2 address of a tiny forwarder contract. Its <strong>only possible
+destination is the project&#39;s wallet</strong>, because the destination is hashed into the address.</li>
+<li>After the payment confirms, the gateway calls the factory once: deploy the forwarder (if needed) and flush the
+USDT to the wallet. That call is paid by a <strong>fee-payer wallet</strong> whose key the server holds.</li>
+<li>The fee-payer key can pay TRX for energy and nothing else of value. It cannot move USDT anywhere except to the
+wallet bound into each address. The merchant wallet&#39;s keys are never on the server. The fee wallet holds a small
+TRX float and nothing else.</li>
+<li>Sweeps cost TRX, so the fee wallet is a target for griefing. Only balances worth more than a sweep are swept
+automatically, and spending is capped per project per day (section 7).</li>
+<li>Unique-amount mode stays the default and is unchanged.</li>
+</ul>
+<p>Decisions (each is explained in its section):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>D1</td>
+<td>Forwarders are <strong>stateless EIP-1167 clones</strong>. The destination is not stored: the factory re-derives the clone address from <code>(destination, salt)</code> on every call, so only the right destination can address a clone. No <code>init</code>, no storage write, cheapest possible deploy.</td>
+</tr>
+<tr>
+<td>D2</td>
+<td>The factory is <strong>ownerless, stateless, permissionless</strong>. One deployment per network can serve every TronGate install.</td>
+</tr>
+<tr>
+<td>D3</td>
+<td>The factory <strong>calibrates the CREATE2 prefix in its constructor</strong> (0x41 on the TVM, 0xff on an EVM) by creating a probe clone. The same bytecode is therefore correct on TRON and executable in tests on ethereumjs.</td>
+</tr>
+<tr>
+<td>D4</td>
+<td><code>salt</code> is <strong>derived from the invoice id</strong>: <code>keccak256(&quot;TronGate forwarder salt v1:&quot; ‖ invoice_id)</code> (ids are random, about 131 bits). It is also stored on the invoice, but it is not a secret and nothing relies on it being one. With an invoice id, the wallet and the factory, anyone can recompute a deposit address and flush it to the wallet <strong>without the database</strong>.</td>
+</tr>
+<tr>
+<td>D5</td>
+<td>Detection stays <strong>transfer-based</strong> (TronGrid TRC-20 history per address). A <strong>balance lens</strong> in the factory (<code>balancesOf(token, address[])</code>, one constant call per 100 addresses) tells the watcher which addresses changed, so idle addresses cost no per-address requests. Two safety nets make this complete: an address is scanned again and again until the books explain its balance (<code>balance = received − swept</code>), and the destination wallet stays polled, because every flush (ours or a stranger&#39;s) arrives there as a transfer from the deposit address. The lens reverts rather than report a 0 it did not read.</td>
+</tr>
+<tr>
+<td>D6</td>
+<td>Auto-settlement rule is the same as today: the transfer that completes the amount must be on-chain <strong>before <code>expires_at</code></strong>. Partial, late and extra payments are attributed to the invoice (never &quot;unmatched&quot;), shown in the dashboard, and settled with one click (<strong>Accept</strong>).</td>
+</tr>
+<tr>
+<td>D7</td>
+<td>Sweep automatically only what is worth the fee: the funds that <strong>paid</strong> an invoice (from <code>SWEEP_MIN_AMOUNT</code>), and any other balance (partial, late, extra) only from <code>SWEEP_STRAY_MIN_AMOUNT</code>. Smaller balances stay at their address, which is safe, until someone presses <em>Sweep now</em>. Fee spending is capped per project per day. Sweep state lives on the invoice, every broadcast transaction is logged in <code>sweep_txs</code>.</td>
+</tr>
+<tr>
+<td>D8</td>
+<td>Transactions are built by TronGrid, then <strong>rebuilt locally from what we asked for and compared byte for byte</strong> before signing. The signer only accepts a <code>VerifiedTx</code>. A lying TronGrid cannot make the key sign a TRX transfer, a larger fee limit or anything else we did not ask for.</td>
+</tr>
+<tr>
+<td>D9</td>
+<td>Addresses are only derived from factories whose <strong>on-chain code matches the committed artifact</strong> (<code>forwarder_factories</code> table). A wrong factory address would otherwise strand funds forever.</td>
+</tr>
+<tr>
+<td>D10</td>
+<td>One new webhook event: <code>invoice.swept</code>. Stores still fulfil on <code>invoice.paid</code>.</td>
+</tr>
+<tr>
+<td>D11</td>
+<td>A deposit address is <strong>watched forever</strong> (once a day after 180 days). Customers reuse addresses, and one lens request covers 100 of them.</td>
+</tr>
+<tr>
+<td>D12</td>
+<td>A project can have at most <code>FORWARDER_MAX_OPEN_INVOICES</code> open forwarder invoices. Amount mode is capped by its amount slots; forwarder mode needs its own cap so a checkout flood cannot exhaust the API quota that payment detection depends on.</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="1-contracts"><a class="anchor" href="#1-contracts" aria-hidden="true" tabindex="-1">#</a>1. Contracts</h2>
+<h3 id="11-layout"><a class="anchor" href="#11-layout" aria-hidden="true" tabindex="-1">#</a>1.1 Layout</h3>
+<div class="code"><pre><code>contracts/
+  TronGateForwarder.sol          logic contract behind every deposit address
+  TronGateForwarderFactory.sol   CREATE2 clone factory, flush entry points, balance lens
+  test/Mocks.sol                 MockUSDT, LyingToken, ReentrantToken, RejectingReceiver (tests only)
+  artifacts/forwarders.json      committed build output (ABI, bytecode, immutable ranges)
+  README.md                      what the contracts do, how to rebuild, how to flush by hand on Tronscan
+scripts/compile-contracts.mjs    solc-js build -&gt; contracts/artifacts/forwarders.json</code></pre></div>
+<p>Compiler settings (fixed, also recorded in the artifact): solc <code>0.8.19</code>, <code>evmVersion: &quot;london&quot;</code>,
+<code>optimizer: { enabled: true, runs: 200 }</code>, <code>metadata: { bytecodeHash: &quot;none&quot; }</code> (so the bytecode does not depend on
+file paths or comments). <strong>Verified</strong>: with these settings neither contract contains <code>PUSH0</code> (0x5f), <code>SELFDESTRUCT</code>
+or (in the logic contract) <code>DELEGATECALL</code>. Sizes: factory creation code 5207 bytes, factory runtime 3033 bytes,
+forwarder runtime 1425 bytes (re-measured after the review&#39;s change to <code>balancesOf</code>).</p>
+<p><code>package.json</code> scripts: <code>&quot;contracts:build&quot;: &quot;node scripts/compile-contracts.mjs&quot;</code>. <code>solc</code> stays a devDependency, the
+runtime reads only the JSON artifact. The Dockerfile&#39;s final stage gains <code>COPY contracts/artifacts ./contracts/artifacts</code>.</p>
+<p>Artifact shape (<code>contracts/artifacts/forwarders.json</code>):</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;compiler&quot;: { &quot;version&quot;: &quot;0.8.19+commit.7dd6d404&quot;, &quot;evmVersion&quot;: &quot;london&quot;, &quot;optimizer&quot;: { &quot;enabled&quot;: true, &quot;runs&quot;: 200 }, &quot;bytecodeHash&quot;: &quot;none&quot; },
+  &quot;contracts&quot;: {
+    &quot;TronGateForwarderFactory&quot;: {
+      &quot;abi&quot;: [],
+      &quot;bytecode&quot;: &quot;&lt;creation code hex, no 0x&gt;&quot;,
+      &quot;deployedBytecode&quot;: &quot;&lt;runtime hex with immutables zeroed, as solc prints it&gt;&quot;,
+      &quot;immutableRanges&quot;: [{ &quot;start&quot;: 279, &quot;length&quot;: 32 }],
+      &quot;methodIdentifiers&quot;: { &quot;flush(address,bytes32,address)&quot;: &quot;3ce3efa9&quot; }
+    },
+    &quot;TronGateForwarder&quot;: { &quot;abi&quot;: [], &quot;bytecode&quot;: &quot;&quot;, &quot;deployedBytecode&quot;: &quot;&quot;, &quot;immutableRanges&quot;: [], &quot;methodIdentifiers&quot;: {} }
+  }
+}</code></pre></div>
+<p><code>immutableRanges</code> is solc&#39;s <code>evm.deployedBytecode.immutableReferences</code> flattened and sorted by <code>start</code>. <code>immutables</code>
+holds the same ranges grouped by variable name (solc keys them by AST id; the build maps ids to names), so
+verification can check every reference of each immutable.
+<code>src/tron/artifact.ts</code> loads the file once with
+<code>readFileSync(new URL(&quot;../../contracts/artifacts/forwarders.json&quot;, import.meta.url))</code> (same pattern as <code>public/</code>),
+which resolves from both <code>src/tron/</code> (tsx) and <code>dist/tron/</code> (build).</p>
+<h3 id="12-trongateforwardersol-use-as-written-prototype-verified"><a class="anchor" href="#12-trongateforwardersol-use-as-written-prototype-verified" aria-hidden="true" tabindex="-1">#</a>1.2 <code>TronGateForwarder.sol</code> (use as written; prototype-verified)</h3>
+<div class="code" data-lang="solidity"><pre><code class="language-solidity">// SPDX-License-Identifier: MIT
+pragma solidity 0.8.19;
+
+/// @title TronGate forwarder logic
+/// @notice Logic behind every deposit address. Deposit addresses are EIP-1167 clones of this contract,
+///         created by the factory with CREATE2. The contract has no storage and no owner: it only obeys the
+///         factory, and the factory can only ever name the destination that is hashed into the clone&#39;s address.
+contract TronGateForwarder {
+    /// @notice The factory that deployed this logic contract. Lives in code, so clones see it through delegatecall.
+    address public immutable factory;
+
+    constructor() {
+        factory = msg.sender;
+    }
+
+    /// @notice Lets a deployed deposit address receive TRX from contracts.
+    receive() external payable {}
+
+    /// @notice Sends this address&#39;s whole balance of `token` to `destination`.
+    /// @dev TRON USDT returns false from a successful transfer(), so neither the call&#39;s success flag nor its
+    ///      return data is trusted. The only check is that the balance of this address went down.
+    function flushToken(address token, address destination) external returns (uint256 moved) {
+        require(msg.sender == factory, &quot;TG: only factory&quot;);
+        uint256 before = _balanceOf(token);
+        if (before == 0) return 0;
+        (bool ignored, ) = token.call(abi.encodeWithSelector(0xa9059cbb, destination, before));
+        ignored;
+        uint256 remaining = _balanceOf(token);
+        require(remaining &lt; before, &quot;TG: token did not move&quot;);
+        moved = before - remaining;
+    }
+
+    /// @notice Sends this address&#39;s whole TRX balance to `destination`.
+    function flushTRX(address payable destination) external returns (uint256 moved) {
+        require(msg.sender == factory, &quot;TG: only factory&quot;);
+        moved = address(this).balance;
+        if (moved == 0) return 0;
+        (bool ok, ) = destination.call{value: moved}(&quot;&quot;);
+        require(ok, &quot;TG: TRX send failed&quot;);
+    }
+
+    function _balanceOf(address token) private view returns (uint256 balance) {
+        (bool ok, bytes memory data) = token.staticcall(abi.encodeWithSelector(0x70a08231, address(this)));
+        require(ok &amp;&amp; data.length &gt;= 32, &quot;TG: balanceOf failed&quot;);
+        balance = abi.decode(data, (uint256));
+    }
+}</code></pre></div>
+<h3 id="13-trongateforwarderfactorysol-use-as-written-prototype-verified"><a class="anchor" href="#13-trongateforwarderfactorysol-use-as-written-prototype-verified" aria-hidden="true" tabindex="-1">#</a>1.3 <code>TronGateForwarderFactory.sol</code> (use as written; prototype-verified)</h3>
+<div class="code" data-lang="solidity"><pre><code class="language-solidity">// SPDX-License-Identifier: MIT
+pragma solidity 0.8.19;
+
+import &quot;./TronGateForwarder.sol&quot;;
+
+/// @title TronGate forwarder factory
+/// @notice Ownerless and stateless. A deposit address is the CREATE2 address of an EIP-1167 clone whose salt is
+///         keccak256(abi.encode(destination, salt)). Anyone may deploy a clone or flush it, and the only place
+///         its funds can go is the destination that is part of its address.
+contract TronGateForwarderFactory {
+    /// @notice Logic contract every clone delegates to.
+    address public immutable implementation;
+    /// @notice keccak256 of the clone creation code (constant for this factory).
+    bytes32 public immutable cloneCodeHash;
+    /// @notice First byte of the CREATE2 preimage on this chain: 0x41 on the TVM, 0xff on the EVM.
+    bytes1 public immutable create2Prefix;
+
+    event ForwarderDeployed(address indexed forwarder, address indexed destination, bytes32 salt);
+    /// @param token The token that moved, or address(0) for TRX.
+    event Flushed(address indexed forwarder, address indexed destination, address indexed token, uint256 amount);
+
+    constructor() {
+        address impl = address(new TronGateForwarder());
+        bytes memory code = _cloneCode(impl);
+        bytes32 codeHash = keccak256(code);
+        // Calibrate the CREATE2 prefix against the chain itself, so a wrong formula can never ship:
+        // create one throwaway clone and see which preimage reproduces its address.
+        address probe;
+        assembly {
+            probe := create2(0, add(code, 0x20), mload(code), 0)
+        }
+        require(probe != address(0), &quot;TG: probe failed&quot;);
+        bytes1 prefix;
+        if (probe == _derive(0x41, bytes32(0), codeHash)) prefix = 0x41;
+        else if (probe == _derive(0xff, bytes32(0), codeHash)) prefix = 0xff;
+        else revert(&quot;TG: unknown CREATE2 scheme&quot;);
+        implementation = impl;
+        cloneCodeHash = codeHash;
+        create2Prefix = prefix;
+    }
+
+    // ---------------------------------------------------------------- views
+
+    /// @notice The deposit address for (destination, salt). It exists as an address before any deployment.
+    function forwarderAddress(address destination, bytes32 salt) public view returns (address) {
+        return _derive(create2Prefix, _salt(destination, salt), cloneCodeHash);
+    }
+
+    /// @notice Same derivation with an explicit prefix. Lets tests cross-check the 0x41 formula on an EVM.
+    function forwarderAddressWithPrefix(bytes1 prefix, address destination, bytes32 salt) external view returns (address) {
+        return _derive(prefix, _salt(destination, salt), cloneCodeHash);
+    }
+
+    function isDeployed(address destination, bytes32 salt) external view returns (bool) {
+        return forwarderAddress(destination, salt).code.length != 0;
+    }
+
+    /// @notice Balances of many holders in one call (the watcher&#39;s change detector).
+    /// @dev All or nothing. If any balanceOf call fails or returns short data the whole call reverts: a silent 0
+    ///      would look exactly like &quot;someone flushed this address&quot; to the watcher.
+    function balancesOf(address token, address[] calldata holders) external view returns (uint256[] memory balances) {
+        balances = new uint256[](holders.length);
+        for (uint256 i = 0; i &lt; holders.length; i++) {
+            (bool ok, bytes memory data) = token.staticcall(abi.encodeWithSelector(0x70a08231, holders[i]));
+            require(ok &amp;&amp; data.length &gt;= 32, &quot;TG: balanceOf failed&quot;);
+            balances[i] = abi.decode(data, (uint256));
+        }
+    }
+
+    // ---------------------------------------------------------------- actions (all permissionless)
+
+    /// @notice Deploys the clone for (destination, salt) if it is not deployed yet. Idempotent.
+    function deploy(address destination, bytes32 salt) public returns (address forwarder) {
+        require(destination != address(0), &quot;TG: zero destination&quot;);
+        forwarder = forwarderAddress(destination, salt);
+        if (forwarder.code.length == 0) {
+            bytes memory code = _cloneCode(implementation);
+            bytes32 s = _salt(destination, salt);
+            address created;
+            assembly {
+                created := create2(0, add(code, 0x20), mload(code), s)
+            }
+            require(created == forwarder, &quot;TG: create2 failed&quot;);
+            emit ForwarderDeployed(forwarder, destination, salt);
+        }
+    }
+
+    /// @notice Deploys if needed, then sends the deposit address&#39;s whole `token` balance to `destination`.
+    function flush(address destination, bytes32 salt, address token) public returns (uint256 amount) {
+        address forwarder = deploy(destination, salt);
+        amount = TronGateForwarder(payable(forwarder)).flushToken(token, destination);
+        if (amount != 0) emit Flushed(forwarder, destination, token, amount);
+    }
+
+    /// @notice Deploys if needed, then sends the deposit address&#39;s whole TRX balance to `destination`.
+    function flushTRX(address destination, bytes32 salt) external returns (uint256 amount) {
+        address forwarder = deploy(destination, salt);
+        amount = TronGateForwarder(payable(forwarder)).flushTRX(payable(destination));
+        if (amount != 0) emit Flushed(forwarder, destination, address(0), amount);
+    }
+
+    /// @notice flush() for many deposit addresses of one destination. Empty addresses are skipped, not reverted.
+    function flushMany(address destination, bytes32[] calldata salts, address token) external returns (uint256 total) {
+        for (uint256 i = 0; i &lt; salts.length; i++) {
+            total += flush(destination, salts[i], token);
+        }
+    }
+
+    // ---------------------------------------------------------------- internals
+
+    function _salt(address destination, bytes32 salt) private pure returns (bytes32) {
+        return keccak256(abi.encode(destination, salt));
+    }
+
+    function _derive(bytes1 prefix, bytes32 salt, bytes32 codeHash) private view returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(prefix, address(this), salt, codeHash)))));
+    }
+
+    /// @dev EIP-1167 minimal proxy creation code for `impl` (55 bytes, 45 bytes of runtime code).
+    function _cloneCode(address impl) private pure returns (bytes memory) {
+        return abi.encodePacked(hex&quot;3d602d80600a3d3981f3363d3d373d3d3d363d73&quot;, impl, hex&quot;5af43d82803e903d91602b57fd5bf3&quot;);
+    }
+}</code></pre></div>
+<p>Selectors (<strong>Verified</strong> from solc <code>methodIdentifiers</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Selector</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>flush(address,bytes32,address)</code></td>
+<td><code>3ce3efa9</code></td>
+</tr>
+<tr>
+<td><code>flushTRX(address,bytes32)</code></td>
+<td><code>ecbd6eee</code></td>
+</tr>
+<tr>
+<td><code>flushMany(address,bytes32[],address)</code></td>
+<td><code>7b93fc7f</code></td>
+</tr>
+<tr>
+<td><code>deploy(address,bytes32)</code></td>
+<td><code>32c02a14</code></td>
+</tr>
+<tr>
+<td><code>forwarderAddress(address,bytes32)</code></td>
+<td><code>19e8131e</code></td>
+</tr>
+<tr>
+<td><code>forwarderAddressWithPrefix(bytes1,address,bytes32)</code></td>
+<td><code>514ab65d</code></td>
+</tr>
+<tr>
+<td><code>isDeployed(address,bytes32)</code></td>
+<td><code>4d16a9fa</code></td>
+</tr>
+<tr>
+<td><code>balancesOf(address,address[])</code></td>
+<td><code>e098e844</code></td>
+</tr>
+<tr>
+<td><code>implementation()</code> / <code>cloneCodeHash()</code> / <code>create2Prefix()</code></td>
+<td><code>5c60da1b</code> / <code>3fefc032</code> / <code>f6e9e41b</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>Event topics: <code>Flushed(address,address,address,uint256)</code> =
+<code>f5c342afbc0fd5497d66d2246a8208902c06a969755b7f7c415041a67d222caf</code>,
+<code>ForwarderDeployed(address,address,bytes32)</code> = <code>2211fc4e7096d5cc5ab1fcc4fbaec5de042ca727561d98d410ce9583b9ccc137</code>.</p>
+<h3 id="14-salt-scheme-how-the-destination-is-bound"><a class="anchor" href="#14-salt-scheme-how-the-destination-is-bound" aria-hidden="true" tabindex="-1">#</a>1.4 Salt scheme: how the destination is bound</h3>
+<div class="code"><pre><code>create2Salt   = keccak256(abi.encode(address destination, bytes32 salt))      // 64-byte preimage
+cloneInitCode = 3d602d80600a3d3981f3363d3d373d3d3d363d73 ++ implementation20 ++ 5af43d82803e903d91602b57fd5bf3
+depositAddr20 = keccak256(0x41 ++ factory20 ++ create2Salt ++ keccak256(cloneInitCode))[12..32]
+depositAddr   = base58check(0x41 ++ depositAddr20)</code></pre></div>
+<p><code>salt</code> is the invoice&#39;s 32 bytes, derived from the invoice id (D4, section 2.2). It only makes addresses distinct. It
+is public by design and is not what protects the funds. The destination is part of the CREATE2 salt, so a different destination is a
+different address. The clone itself stores nothing. Every factory entry point takes <code>(destination, salt)</code>, derives the
+address from them, and tells that clone to pay <code>destination</code>. To make a clone pay anyone else, a caller would have to
+find a second <code>(destination&#39;, salt&#39;)</code> with the same Keccak-256 hash.</p>
+<h3 id="15-edge-cases-and-why-they-are-safe"><a class="anchor" href="#15-edge-cases-and-why-they-are-safe" aria-hidden="true" tabindex="-1">#</a>1.5 Edge cases and why they are safe</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>USDT <code>transfer()</code> returns false</td>
+<td>Ignored. <code>flushToken</code> checks only that the forwarder&#39;s balance went down. <strong>Verified</strong> with <code>MockUSDT</code> (returns false, moves funds).</td>
+</tr>
+<tr>
+<td>Token claims success, moves nothing</td>
+<td>Reverts <code>TG: token did not move</code>. <strong>Verified</strong> with <code>LyingToken</code>.</td>
+</tr>
+<tr>
+<td>Token reverts (frozen/blacklisted forwarder or destination)</td>
+<td>The balance did not move, so the flush reverts. Funds stay at the deposit address and can be flushed later. <strong>Verified</strong>.</td>
+</tr>
+<tr>
+<td>Fee-on-transfer token</td>
+<td>Irrelevant: the check is on the sender side. <code>moved</code> is what left the forwarder.</td>
+</tr>
+<tr>
+<td>Address already deployed</td>
+<td><code>deploy</code> is a no-op, <code>flush</code> just flushes. A second payment to the same address is flushed the same way. <strong>Verified</strong> (top-up flush: ~10k gas on the EVM with the mock token).</td>
+</tr>
+<tr>
+<td>Empty address</td>
+<td>Deployed: <code>flush</code> returns 0 without reverting and emits nothing (~3.9k gas), so a double sweep costs little and <code>flushMany</code> never fails because one address is empty. <strong>Not deployed: <code>flush</code> still deploys the clone (about 52k gas, roughly 5 TRX) and moves nothing</strong> (<strong>Verified</strong> on the EVM). The sweeper therefore never broadcasts a flush whose dry run reports <code>amount == 0</code> (section 7.3).</td>
+</tr>
+<tr>
+<td>Front-run <code>deploy</code></td>
+<td>Harmless, deployment is idempotent and the clone is identical whoever deploys it.</td>
+</tr>
+<tr>
+<td>TRX sent to the address</td>
+<td><code>flushTRX</code>. <strong>Verified</strong> for an address funded before deployment and for value sent to a deployed clone (<code>receive()</code>). A TRX transfer to an undeployed address activates it as a normal account (the sender pays the activation fee). The later CREATE2 still works: under the Constantinople rules java-tron refuses CREATE2 only when a <strong>contract</strong> already exists at the address, converts an existing normal account into a contract account and keeps its balance (<strong>Verified</strong> in java-tron <code>Program.createContractImpl</code>: <code>contractAlreadyExists = existingAccount != null &amp;&amp; isContractExist(…)</code>, then <code>updateAccountType(AccountType.Contract)</code>). So nobody can block a deployment, and lock the USDT behind it, by sending dust first. This stays a <strong>Nile rollout gate</strong> anyway (10.3), because it is the one TVM behaviour whose failure would lock funds. Once the clone is deployed the network rejects plain TRX transfers to it (<code>Cannot transfer TRX to a smartContract.</code>, <strong>Verified</strong> in <code>TransferActuator</code>).</td>
+</tr>
+<tr>
+<td>TRC-10 token sent to the address</td>
+<td>Never counted as a payment: the watcher reads only TRC-20 transfers of the configured token contract, so a fake TRC-10 &quot;USDT&quot; cannot pay an invoice. <strong>Not recoverable</strong>: stock solc cannot emit the TVM token-transfer opcode, so the forwarder has no TRC-10 exit. In practice TRC-10 dust is worthless spam; the docs say so. Before deployment it activates the account exactly like TRX and is covered by the same CREATE2 rule and the same Nile gate. Signed transactions never carry <code>call_token_value</code> or <code>token_id</code> (3.3).</td>
+</tr>
+<tr>
+<td>Zero-value transfers to the address</td>
+<td>USDT accepts <code>transfer(x, 0)</code> and <code>transferFrom(anyone, x, 0)</code> (the address-poisoning trick). They move nothing, never change a balance, and the watcher drops them (6.3).</td>
+</tr>
+<tr>
+<td>Token call fails inside the lens</td>
+<td><code>balancesOf</code> reverts with <code>TG: balanceOf failed</code>, also when <code>token</code> is not a contract. The watcher sees a failed tick, never an invented 0 that it would read as &quot;flushed&quot;. <strong>Verified</strong> on the EVM.</td>
+</tr>
+<tr>
+<td>The project wallet is an exchange deposit address</td>
+<td>A sweep reaches the wallet as a transfer made <strong>by a contract</strong>. USDT still emits a normal <code>Transfer</code> event, but some exchanges do not credit deposits sent by contracts, and TRX recovered with <code>flushTRX</code> is an internal transaction that many exchanges ignore. The settings card and the docs tell the merchant to use a self-custody wallet, or to confirm with the exchange first (5.2).</td>
+</tr>
+<tr>
+<td>Wrong token sent</td>
+<td><code>flush(destination, salt, thatToken)</code>. Any token contract with <code>balanceOf</code> and <code>transfer</code>.</td>
+</tr>
+<tr>
+<td>Reentrancy</td>
+<td>Neither contract has storage. A malicious token or destination that re-enters can only trigger more flushes to the bound destination.</td>
+</tr>
+<tr>
+<td>Direct call to a clone or to the logic contract</td>
+<td>Reverts <code>TG: only factory</code>. <strong>Verified</strong>. Funds sent to the logic contract itself are not recoverable (document it, nobody has a reason to do it).</td>
+</tr>
+<tr>
+<td><code>destination == address(0)</code></td>
+<td>Reverts <code>TG: zero destination</code>. <strong>Verified</strong>.</td>
+</tr>
+<tr>
+<td>Logic contract destroyed</td>
+<td>Impossible: no <code>SELFDESTRUCT</code>, no <code>DELEGATECALL</code>, no owner. The test asserts the opcodes are absent.</td>
+</tr>
+<tr>
+<td>Wrong CREATE2 formula</td>
+<td>The constructor reverts unless the probe clone lands where one of the two formulas says, and <code>deploy</code> reverts unless <code>create2</code> returns the predicted address.</td>
+</tr>
+</tbody></table>
+</div>
+<h3 id="16-why-a-compromised-fee-key-cannot-redirect-funds"><a class="anchor" href="#16-why-a-compromised-fee-key-cannot-redirect-funds" aria-hidden="true" tabindex="-1">#</a>1.6 Why a compromised fee key cannot redirect funds</h3>
+<p>The fee key is an ordinary TRON account. It is not an owner or admin of anything: the factory has no privileged
+functions and the clones obey only the factory. With the key an attacker can do exactly what any stranger can do,
+call <code>flush</code>, which sends funds to the wallet bound into the address, plus spend the fee wallet&#39;s own TRX. Keep that
+balance small (section 5), and keep nothing else there: whatever the fee wallet holds besides its TRX float (tokens,
+staked TRX) belongs to whoever has the key. Never reuse a merchant wallet&#39;s key as the fee key; <code>requirements()</code>
+refuses a project whose wallet is the fee payer.</p>
+<h3 id="17-cost"><a class="anchor" href="#17-cost" aria-hidden="true" tabindex="-1">#</a>1.7 Cost</h3>
+<p>Measured on the EVM with a cheap mock token (execution gas, without the token&#39;s own transfer cost):
+deploy + flush about 56k, flush of an already deployed address about 10k, factory deployment about 967k.
+On TRON a USDT transfer adds roughly 65k energy (130k when the receiving wallet holds no USDT), and USDT is subject
+to the dynamic energy model. Expect <strong>about 110k to 130k energy for a first sweep</strong>, which is about 11 to 13 TRX at
+the current price of 100 sun per energy (<strong>Verified</strong> on mainnet and Nile: <code>getEnergyFee = 100</code>), or close to zero if
+the fee wallet has staked or delegated energy. Deploying the factory costs about 1M energy (about 100 TRX).
+<strong>Verify on Nile</strong> and put the measured numbers in the README.</p>
+<p>A sweep is therefore worth a few US dollars of TRX unless the energy is staked or rented. Two consequences run
+through the rest of this design: a balance smaller than the cost of moving it is not swept automatically (7.1), and
+the README must tell merchants that forwarder mode has a per-payment cost that amount mode does not have, so
+<code>SWEEP_MIN_AMOUNT</code> (also the smallest invoice) should not be far below it.</p>
+<h2 id="2-off-chain-address-derivation"><a class="anchor" href="#2-off-chain-address-derivation" aria-hidden="true" tabindex="-1">#</a>2. Off-chain address derivation</h2>
+<h3 id="21-srctronaddressts-extend-the-existing-file"><a class="anchor" href="#21-srctronaddressts-extend-the-existing-file" aria-hidden="true" tabindex="-1">#</a>2.1 <code>src/tron/address.ts</code> (extend the existing file)</h3>
+<div class="code" data-lang="ts"><pre><code class="language-ts">export function base58CheckEncode(payload: Uint8Array): string;           // payload = 0x41 ++ 20 bytes
+export function base58CheckDecode(address: string): Uint8Array;           // 21 bytes, throws on bad checksum/prefix
+export function tronToEvm(address: string): Uint8Array;                   // 20 bytes
+export function evmToTron(addr20: Uint8Array): string;                    // T...
+export function addressFromPublicKey(uncompressed65: Uint8Array): string; // keccak256(pub[1..65])[12..32]
+export function addressFromPrivateKey(key: Uint8Array): string;</code></pre></div>
+<p><code>isValidTronAddress</code> keeps its behaviour and is reimplemented on top of <code>base58CheckDecode</code>.</p>
+<h3 id="22-srctroncreate2ts"><a class="anchor" href="#22-srctroncreate2ts" aria-hidden="true" tabindex="-1">#</a>2.2 <code>src/tron/create2.ts</code></h3>
+<div class="code" data-lang="ts"><pre><code class="language-ts">/** TRON derives CREATE2 addresses with 0x41 where Ethereum uses 0xff. */
+export const TVM_CREATE2_PREFIX = 0x41;
+
+/** keccak256(prefix ++ deployer20 ++ salt32 ++ initCodeHash32)[12..32] */
+export function create2Address(deployer20: Uint8Array, salt32: Uint8Array, initCodeHash32: Uint8Array, prefix = TVM_CREATE2_PREFIX): Uint8Array;
+
+/** EIP-1167 creation code for `implementation20` (55 bytes). Must stay byte-identical to the factory&#39;s _cloneCode. */
+export function cloneInitCode(implementation20: Uint8Array): Uint8Array;
+export function cloneCodeHash(implementation20: Uint8Array): Uint8Array;
+
+/** keccak256(abi.encode(destination, salt)): 12 zero bytes ++ destination20 ++ salt32 */
+export function forwarderCreate2Salt(destination20: Uint8Array, salt32: Uint8Array): Uint8Array;
+
+export interface ForwarderParams {
+  factory: string;        // T...
+  cloneCodeHash: string;  // 0x + 64 hex, from forwarder_factories
+  destination: string;    // T...
+  salt: string;           // 0x + 64 hex
+}
+/** The deposit address (T...) for an invoice. Pure, no network. */
+export function forwarderAddress(p: ForwarderParams, prefix = TVM_CREATE2_PREFIX): string;
+
+/**
+ * 0x + 64 hex: keccak256(utf8(&quot;TronGate forwarder salt v1:&quot; + invoiceId)).
+ * Deterministic and public on purpose (D4): an invoice id is enough to find and flush its address without the database.
+ */
+export function forwarderSaltForInvoice(invoiceId: string): string;</code></pre></div>
+<p>Hashing uses <code>keccak_256</code> from <code>@noble/hashes/sha3</code>. All inputs are length-checked and throw on anything else.</p>
+<h3 id="23-test-vectors-testcreate2testts"><a class="anchor" href="#23-test-vectors-testcreate2testts" aria-hidden="true" tabindex="-1">#</a>2.3 Test vectors (<code>test/create2.test.ts</code>)</h3>
+<p>Five independent layers, all offline (every value below was recomputed during the review with <code>@noble/hashes</code>):</p>
+<ol>
+<li><p><strong>EIP-1014 official vectors</strong> with <code>prefix = 0xff</code> prove the function shape:
+<code>(0x00…00, 0x00…00, 0x00) → 0x4D1A2e2bB4F88F0250f26Ffff098B0b30B26BF38</code>,
+<code>(0xdeadbeef00…00, 0, 0x00) → 0xB928f69Bb1D91Cd65274e3c79d8986362984fDA3</code>,
+<code>(0x00…00deadbeef, 0x00…00cafebabe, 0xdeadbeef) → 0x60f3f640a8508fC6a86d45DF051962668E1e8AC7</code>,
+<code>(0, 0, empty) → 0xE33C0C7F7df4809055C3ebA6c09CFe4BaF1BD9e0</code>.</p>
+</li>
+<li><p><strong>Hand-computed TVM vectors</strong> (computed with a separate pure-Python Keccak, not with <code>@noble</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>deployer20</th>
+<th>salt</th>
+<th>initCode</th>
+<th>address20</th>
+<th>base58</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>00…00</code></td>
+<td><code>00…00</code></td>
+<td><code>00</code></td>
+<td><code>65a4f4773d93d98362d0dc131dd51ada88c34f7f</code></td>
+<td><code>TKEerhofQTEicnAHg9HWdsMzm1mA6dBDwM</code></td>
+</tr>
+<tr>
+<td><code>deadbeef00…00</code></td>
+<td><code>00…00</code></td>
+<td><code>00</code></td>
+<td><code>29a2574c282a56ab6d8e12c922a0d63625a243ef</code></td>
+<td><code>TDmMBaJ8s3pjwH6voNuYDQVMhgQNsMgaL6</code></td>
+</tr>
+<tr>
+<td><code>00…00deadbeef</code></td>
+<td><code>00…00cafebabe</code></td>
+<td><code>deadbeef</code></td>
+<td><code>ece484536af6315b7af4b9f5ad31eb684e1b3aa4</code></td>
+<td><code>TXZnDxq7amkCpeghQYbqj74vba2nTktxRV</code></td>
+</tr>
+<tr>
+<td><code>00…00</code></td>
+<td><code>00…00</code></td>
+<td>(empty)</td>
+<td><code>fb3a2d661eb5d8b080361a50803c425352242465</code></td>
+<td><code>TYsaJSXG8yHSd7V1NaGYQmLjsPyG4VoDhM</code></td>
+</tr>
+</tbody></table>
+</div>
+</li>
+<li><p><strong>A real mainnet contract</strong> (<strong>Verified</strong> against TronGrid on 2026-12-05). The SunSwap V2 USDT/WTRX pair is
+created with CREATE2, and the 0x41 formula reproduces its address:</p>
+<div class="code"><pre><code>factory     TKWJdrQkqHisa1X8HUdHEfREvTzw4pMAaY   (689abaeeed3f0bb3585773192e23224cac25dd41)
+token0      891cdb91d149f23b1a45d9c5ca78a88d0cb44c18   (WTRX, TNUC9Qb1rRpS5CbWLmNMxXBjyFoydXjWFR)
+token1      a614f803b6fd780986a42c78ec9c7f77e6ded13c   (USDT, TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t)
+salt        keccak256(token0 ++ token1) = a3180ab4660d65d7ba55bb4d985a145099e89c1e70c28311c89054447e3c4aee
+codeHash    6d3f89421f83e4b62e628de8fc7ff2b014a79bf8fd8e8b0ea46e4a1d9409b67d
+pair        3a10321a4e97a64d9376af42ec07d5fa50294b35   (TFGDbUyP8xez44C76fin3bn3Ss6jugoUwJ)</code></pre></div>
+<p>The test asserts <code>create2Address(factory, salt, codeHash) == pair</code> and that the 0xff prefix does <strong>not</strong> match.</p>
+</li>
+<li><p><strong>Forwarder vectors</strong> (hand-computed, placeholder addresses):</p>
+<div class="code"><pre><code>factory        TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
+implementation TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs   (42a1e39aefa49290f2b3f9ed688d7cecf86cd6e0)
+destination    TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf   (eca9bc828a3005b9a3b909f2cc5c2a54794de05f)
+cloneInitCode  3d602d80600a3d3981f3363d3d373d3d3d363d7342a1e39aefa49290f2b3f9ed688d7cecf86cd6e05af43d82803e903d91602b57fd5bf3
+cloneCodeHash  739a5a69a0731e55054c9def8ef3447fa6af82cd86d8e14e0afc4199ed203a80
+salt 0x00…01   create2Salt bb4917527175d79adc10f5ad0bdde214064235a7bc323416c96384b149071487  → TYxsZkcLMXpVdEsJfrdXZUc1MPWBxWG8rJ
+salt 0xab…ab   create2Salt e25816637dda9e8cac6aa6d56e8b14892bbe69e1a97b1e8d9b7006c2fd51d2f1  → TFoBfPJV98xmcv5nJegNxPayRoZtSg4R1T</code></pre></div>
+<p>Vectors with leading zero bytes (same factory and implementation). They catch the classic bug of losing leading
+zeros in a hex or BigInt conversion, which would produce addresses that can never be flushed:</p>
+<div class="code"><pre><code>destination with leading zeros   T9yD14Nj9j7xAB4dbGeiX9h8unkp2kApxw (00…00ff), salt 0x00…02
+                                 create2Salt 16ed800b3553d170d9b9afe6d01a73447a37318a016996524f15d95a2ceafbc3 → TYBKytF5kG87FHyUoVps5Yv4XvHtQ8wPmy
+address with a leading zero      destination TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf, salt 0x00…3e
+                                 address20 006e33265feb5b7ec26c96d3236b1703d6ef048b → TA1V1sjtcBtQKX8GP2R7V12HppVkMTnK6K</code></pre></div>
+</li>
+<li><p><strong>Salt derivation</strong> (section 2.2):</p>
+<div class="code"><pre><code>forwarderSaltForInvoice(&quot;inv_0000000000000000000000&quot;) = 081f687806b7d82a03000de41bf1cda7c870aedd113f3479fc1c8c0ff82f5109
+with the factory, implementation and destination of layer 4:
+create2Salt b6464dd5ca6fc74d5dfcb166102b627d28b098de683ff0075fc091086e9b87be → TVH4Ax5pjcVd8twezNGtv6Xy4c3iBq7AD9</code></pre></div>
+</li>
+</ol>
+<p>Key vectors for <code>addressFromPrivateKey</code>: key <code>0x00…01</code> → <code>TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC</code>
+(<code>7e5f4552091a69125d5dfcb7b8c2659029395bdf</code>); key <code>0x0123456789abcdef</code> repeated four times →
+<code>TZ1EafTG8FRtE6ef3H2dhaucDdjv36fzPY</code>.</p>
+<p>The contract test (section 9.2) closes the loop: on the EVM, <code>factory.forwarderAddress()</code> equals the TypeScript
+derivation with prefix 0xff, and <code>factory.forwarderAddressWithPrefix(0x41, …)</code> equals it with prefix 0x41. On a real
+TVM the factory constructor and <code>verifyFactory</code> (section 5.4) check the same thing against the chain.</p>
+<h2 id="3-tron-transaction-signer-and-broadcaster"><a class="anchor" href="#3-tron-transaction-signer-and-broadcaster" aria-hidden="true" tabindex="-1">#</a>3. TRON transaction signer and broadcaster</h2>
+<p>Four small modules. None of them is imported by the watcher&#39;s read path.</p>
+<h3 id="31-srctronabits"><a class="anchor" href="#31-srctronabits" aria-hidden="true" tabindex="-1">#</a>3.1 <code>src/tron/abi.ts</code></h3>
+<p>Only what the factory needs: <code>selector(signature)</code>, <code>encodeAddress</code>, <code>encodeBytes32</code>, <code>encodeUint</code>,
+<code>encodeAddressArray</code> (head offset, length, items), <code>decodeUint</code>, <code>decodeUintArray</code>, <code>decodeAddress</code>,
+<code>decodeRevertReason</code> (<code>08c379a0</code> + ABI string, otherwise undefined). Addresses are encoded as 12 zero bytes plus the
+20-byte form (never the 0x41 prefix).</p>
+<h3 id="32-srctronrpcts-tronrpc"><a class="anchor" href="#32-srctronrpcts-tronrpc" aria-hidden="true" tabindex="-1">#</a>3.2 <code>src/tron/rpc.ts</code>: <code>TronRpc</code></h3>
+<div class="code" data-lang="ts"><pre><code class="language-ts">export class TronRpcError extends Error {
+  constructor(message: string, readonly code: string, readonly retryable: boolean) { super(message); }
+}
+
+export interface UnsignedTx { txID: string; raw_data_hex: string; raw_data: unknown; visible: true }
+export interface SignedTx extends UnsignedTx { signature: string[] }
+
+export interface TxInfo {
+  blockNumber: number; blockTimestamp: number; feeSun: number; energyUsed: number;
+  result: &quot;SUCCESS&quot; | string;                 // receipt.result, e.g. REVERT, OUT_OF_ENERGY
+  revertReason?: string;                      // decoded from contractResult[0] or resMessage
+  logs: { address: string; topics: string[]; data: string }[];
+}
+
+export class TronRpc {
+  constructor(baseUrl: string, opts?: { apiKey?: string; fetch?: typeof fetch; timeoutMs?: number; minIntervalMs?: number });
+
+  /** /wallet/triggerconstantcontract, or /walletsolidity/… when solid. Never throws for a revert. */
+  callConstant(p: { owner: string; contract: string; selector: string; parameter: string; solid?: boolean }):
+    Promise&lt;{ ok: boolean; result: string; energyUsed: number; revertReason?: string }&gt;;
+  /** /wallet/triggersmartcontract with call_value 0. */
+  buildTrigger(p: { owner: string; contract: string; selector: string; parameter: string; feeLimitSun: number }): Promise&lt;UnsignedTx&gt;;
+  /** /wallet/deploycontract. */
+  buildDeploy(p: { owner: string; bytecode: string; abi: string; name: string; feeLimitSun: number }): Promise&lt;UnsignedTx &amp; { contract_address: string }&gt;;
+  /** /wallet/broadcasttransaction. Resolves when the node accepted it; throws TronRpcError otherwise. */
+  broadcast(tx: SignedTx): Promise&lt;void&gt;;
+  /** /walletsolidity/gettransactioninfobyid (solid) or /wallet/…; undefined when the node answers {}. */
+  transactionInfo(txId: string, solid: boolean): Promise&lt;TxInfo | undefined&gt;;
+  account(address: string): Promise&lt;{ exists: boolean; balanceSun: number }&gt;;          // {} =&gt; exists: false
+  accountResource(address: string): Promise&lt;{ energyAvailable: number; bandwidthAvailable: number }&gt;;
+  contractInfo(address: string): Promise&lt;{ runtimeCode: string } | undefined&gt;;         // /wallet/getcontractinfo
+  energyPriceSun(): Promise&lt;number&gt;;                                                    // getchainparameters.getEnergyFee, cached 10 min
+}</code></pre></div>
+<p>Rules:</p>
+<ul>
+<li><p><code>fetch</code> is injected (default global <code>fetch</code>). Tests pass a fake. Every request has <code>AbortSignal.timeout(15_000)</code>.</p>
+</li>
+<li><p>All requests send <code>visible: true</code>, so addresses are base58 in both directions.</p>
+</li>
+<li><p><code>TRON-PRO-API-KEY</code> is sent only when an API key is configured (today: mainnet only, same rule as <code>TronGridClient</code>).</p>
+</li>
+<li><p>Requests go through one queue per instance with <code>minIntervalMs</code> (default 80 ms) between them.</p>
+</li>
+<li><p>Reads retry twice on HTTP 429/5xx and on network errors (500 ms, 1500 ms). <strong><code>broadcast</code> never retries itself.</strong></p>
+</li>
+<li><p>Response shapes (<strong>Verified</strong> against TronGrid):</p>
+<ul>
+<li>constant call OK: <code>{ result: { result: true }, energy_used, energy_penalty, constant_result: [&quot;&lt;hex&gt;&quot;], transaction }</code>.</li>
+<li>constant call revert: <code>{ result: { result: true, message: &quot;REVERT opcode executed&quot; }, constant_result: [&quot;&quot;], transaction: { ret: [{ ret: &quot;FAILED&quot; }] } }</code>.
+<code>ok</code> is false when <code>result.result !== true</code>, or <code>result.message</code> is set, or <code>transaction.ret[0].ret === &quot;FAILED&quot;</code>.</li>
+<li><code>triggersmartcontract</code>: <code>{ transaction: { raw_data, raw_data_hex, txID, visible }, result: { result: true } }</code>.</li>
+<li><code>deploycontract</code>: <code>{ raw_data, raw_data_hex, txID, visible, contract_address: &quot;41…&quot; }</code> (no <code>transaction</code> wrapper).</li>
+<li><code>gettransactioninfobyid</code> for an unknown transaction: <code>{}</code>. <code>getaccount</code> for a never-activated address: <code>{}</code>.</li>
+<li>An error body looks like <code>{ &quot;Error&quot;: &quot;class … : message&quot; }</code>: throw <code>TronRpcError(code &quot;node_error&quot;)</code>.</li>
+</ul>
+</li>
+<li><p><code>broadcast</code> result mapping (<code>{ result: true }</code> or <code>{ code, message: &lt;hex-encoded text&gt; }</code>, decode the message):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>code</code></th>
+<th>Meaning for the caller</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>result: true</code></td>
+<td>accepted</td>
+</tr>
+<tr>
+<td><code>DUP_TRANSACTION_ERROR</code></td>
+<td>accepted (already in the pool)</td>
+</tr>
+<tr>
+<td><code>SERVER_BUSY</code>, <code>NO_CONNECTION</code>, <code>NOT_ENOUGH_EFFECTIVE_CONNECTION</code>, <code>BLOCK_UNSOLIDIFIED</code>, HTTP 429/5xx, timeout</td>
+<td><code>retryable: true</code>. The fate of the transaction is unknown</td>
+</tr>
+<tr>
+<td><code>SIGERROR</code>, <code>CONTRACT_VALIDATE_ERROR</code>, <code>CONTRACT_EXE_ERROR</code>, <code>BANDWITH_ERROR</code>, <code>TAPOS_ERROR</code>, <code>TOO_BIG_TRANSACTION_ERROR</code>, <code>TRANSACTION_EXPIRATION_ERROR</code>, <code>OTHER_ERROR</code></td>
+<td><code>retryable: false</code>. The node rejected it, it will never land</td>
+</tr>
+</tbody></table>
+</div>
+<p><strong>Verify on Nile</strong>: record one real response for each row we can provoke and keep them as test fixtures.</p>
+</li>
+</ul>
+<h3 id="33-srctrontxts-decode-and-verify-before-signing"><a class="anchor" href="#33-srctrontxts-decode-and-verify-before-signing" aria-hidden="true" tabindex="-1">#</a>3.3 <code>src/tron/tx.ts</code>: decode and verify before signing</h3>
+<p>A 40-line protobuf reader (varint and length-delimited fields only; any other wire type throws) decodes
+<code>raw_data_hex</code>. Layout (<strong>Verified</strong> on real TronGrid output): <code>Transaction.raw</code> fields <code>1 ref_block_bytes</code>,
+<code>4 ref_block_hash</code>, <code>8 expiration</code>, <code>11 contract</code>, <code>14 timestamp</code>, <code>18 fee_limit</code>. <code>contract</code> = <code>{ 1 type, 2 parameter: Any { 1 type_url, 2 value } }</code>. <code>TriggerSmartContract</code> value = <code>{ 1 owner_address (21 bytes), 2 contract_address (21 bytes), 3 call_value, 4 data, 5 call_token_value, 6 token_id }</code>. <code>CreateSmartContract</code> value =
+<code>{ 1 owner_address, 2 new_contract { 1 origin_address, 3 abi, 4 bytecode, 5 call_value, 6 consume_user_resource_percent, 7 name, 8 origin_energy_limit } }</code>.</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">declare const verified: unique symbol;
+/** Only tx.ts can make one. The signer accepts nothing else. */
+export type VerifiedTx = UnsignedTx &amp; { readonly [verified]: true; readonly expiration: number };
+
+export class TxVerificationError extends Error {}
+
+export function verifyTriggerTx(tx: UnsignedTx, expect: {
+  owner: string;            // fee payer
+  contract: string;         // a factory from forwarder_factories
+  data: Uint8Array;         // selector + arguments we asked for
+  feeLimitSun: number;
+  maxFeeLimitSun: number;   // config.forwarder.sweepFeeLimitSun
+  now: number;
+}): VerifiedTx;
+
+export function verifyDeployTx(tx: UnsignedTx &amp; { contract_address: string }, expect: {
+  owner: string; bytecode: Uint8Array; feeLimitSun: number; now: number;
+}): VerifiedTx &amp; { contractAddress: string };</code></pre></div>
+<p><code>verifyTriggerTx</code> does not rely on its parser understanding everything a node could put into a transaction. It
+<strong>rebuilds the transaction from our own expectation and compares bytes</strong>. It throws unless all of these hold:</p>
+<ol>
+<li><code>sha256(raw_data_hex) === txID</code> (hex, case-insensitive).</li>
+<li>Decode <code>raw_data_hex</code> strictly (rules below) and take exactly four values from it: <code>ref_block_bytes</code> (2 bytes),
+<code>ref_block_hash</code> (8 bytes), <code>expiration</code> and <code>timestamp</code>. Nothing else from the node is used.</li>
+<li>Encode a fresh <code>Transaction.raw</code> from those four values plus <strong>what we asked for</strong>: one contract of <code>type = 31</code> with
+the <code>TriggerSmartContract</code> type URL, <code>owner_address = 0x41 ++ expect.owner</code>, <code>contract_address = 0x41 ++ expect.contract</code>, <code>data = expect.data</code>, <code>fee_limit = expect.feeLimitSun</code>, and no other field. Fields are written in
+field-number order and zero values are omitted, which is how java-tron serializes. The result must equal
+<code>raw_data_hex</code> <strong>byte for byte</strong>. A memo, a second contract, <code>call_value</code>, <code>call_token_value</code>, <code>token_id</code>,
+<code>Permission_id</code>, a repeated or unknown field or a non-canonical encoding all change the bytes, whether or not the
+verifier knows about them.</li>
+<li><code>expect.data</code> starts with the selector of <code>flush</code>, <code>flushTRX</code>, <code>flushMany</code> or <code>deploy</code>, and <code>expect.contract</code> is a
+row of <code>forwarder_factories</code> for this network.</li>
+<li><code>expect.feeLimitSun</code> is an integer with <code>0 &lt; feeLimitSun &lt;= expect.maxFeeLimitSun</code>.</li>
+<li><code>timestamp &lt;= expiration</code>, <code>expiration − timestamp &lt;= 15 min</code> and <code>expiration &lt;= expect.now + 15 min</code>. There is no
+lower bound against the server clock: signing an already expired transaction is harmless (it can never land), and a
+skewed clock must not silently stop every sweep.</li>
+</ol>
+<p>Strict decoding: varints are decoded with <code>BigInt</code> and may be at most 10 bytes long (never with 32-bit bit operators:
+a <code>fee_limit</code> of <code>2^32 + x</code> must not read as <code>x</code>); only wire types 0 and 2 exist; every message at every nesting level
+accepts only its known field numbers, each at most once; lengths must not run past the buffer and no bytes may be left
+over. A test re-encodes the fixture below and gets the identical hex (<strong>Verified</strong> during the review with a
+20-line encoder: canonical field order with zero values omitted reproduces the fixture exactly).</p>
+<p><code>verifyDeployTx</code> checks 1 and 6, a fee limit that equals the CLI&#39;s and is at most 2,000 TRX, and uses the same strict
+decoder (the node encodes the ABI, so rebuilding the bytes is not practical for a deployment; unknown and repeated
+fields are still rejected at every level). It also requires: one contract of <code>type === 30</code> with the
+<code>CreateSmartContract</code> type URL, <code>owner_address</code> and <code>new_contract.origin_address</code> equal the fee payer,
+<code>new_contract.bytecode</code> equals the artifact&#39;s factory creation code, <code>call_value</code>, <code>call_token_value</code> and <code>token_id</code>
+absent or zero, <code>consume_user_resource_percent === 100</code> (callers pay for their own calls, the deployer&#39;s energy can
+never be spent by strangers), <code>origin_energy_limit</code> equal to what we asked, and the returned
+<code>contract_address</code> equals <code>0x41 ++ keccak256(txID ++ 0x41 ++ owner20)[12..32]</code> (<strong>Verified</strong>: this formula reproduces
+TronGrid&#39;s <code>contract_address</code>).</p>
+<p>The <code>VerifiedTx</code> brand is a compile-time guard only. <code>tx.ts</code> therefore also keeps a module-private <code>WeakSet</code> of the
+objects it verified and exports <code>isVerifiedTx(tx)</code>; the signer checks it at run time (3.4).</p>
+<p>The node rebuilds the transaction from the JSON <code>raw_data</code> when broadcasting. If that JSON differed from the hex we
+verified, our signature would not match and the node would answer <code>SIGERROR</code>. The signature therefore commits to
+exactly the bytes we checked.</p>
+<p>Test fixture (<strong>Verified</strong>, a real unsigned transaction built by Nile TronGrid; it was never signed with a funded key
+or broadcast): owner <code>TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC</code> (private key <code>0x00…01</code>), contract
+<code>TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf</code>, <code>fee_limit</code> 50000000, <code>expiration</code> 1796464812000, <code>timestamp</code> 1796464753603.</p>
+<div class="code"><pre><code>raw_data_hex
+0a028fd82208f763f8ba9621b80140e0bf96ada4345acf01081f12ca010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e74726163741294010a15417e5f4552091a69125d5dfcb7b8c2659029395bdf121541eca9bc828a3005b9a3b909f2cc5c2a54794de05f22643ce3efa9000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05fabababababababababababababababababababababababababababababababab000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05f70c3f792ada434900180e1eb17
+txID
+ff669a50e7db71857638b4436c25b39ca422cf1c187e8080871471e17a22f583
+signature with key 0x00…01 (r ++ s ++ recovery id)
+32333bbfe84cac887a8c29abbc0774bd05f6d4fe3789676addbe25e4f9b2c03f2bd671992fbdd9a1440a589a4624e5db00c797390729ccfdad90661cd80f6cbf00</code></pre></div>
+<p>JSON <code>raw_data</code> of the same fixture, for the fake fetch:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{&quot;ref_block_bytes&quot;:&quot;8fd8&quot;,&quot;ref_block_hash&quot;:&quot;f763f8ba9621b801&quot;,&quot;expiration&quot;:1796464812000,&quot;contract&quot;:[{&quot;parameter&quot;:{&quot;value&quot;:{&quot;owner_address&quot;:&quot;TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC&quot;,&quot;contract_address&quot;:&quot;TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf&quot;,&quot;data&quot;:&quot;3ce3efa9000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05fabababababababababababababababababababababababababababababababab000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05f&quot;},&quot;type_url&quot;:&quot;type.googleapis.com/protocol.TriggerSmartContract&quot;},&quot;type&quot;:&quot;TriggerSmartContract&quot;}],&quot;timestamp&quot;:1796464753603,&quot;fee_limit&quot;:50000000}</code></pre></div>
+<h3 id="34-srctronsignerts-tronsigner"><a class="anchor" href="#34-srctronsignerts-tronsigner" aria-hidden="true" tabindex="-1">#</a>3.4 <code>src/tron/signer.ts</code>: <code>TronSigner</code></h3>
+<div class="code" data-lang="ts"><pre><code class="language-ts">export class TronSigner {
+  constructor(privateKey: Uint8Array);   // 32 bytes, 0 &lt; key &lt; n, otherwise throws
+  readonly address: string;              // T...
+  /** Signs sha256(raw_data), i.e. the txID. Returns the transaction with one 65-byte signature. */
+  sign(tx: VerifiedTx): SignedTx;
+}</code></pre></div>
+<ul>
+<li><code>secp256k1.sign(txIdBytes, key)</code> from <code>@noble/curves/secp256k1</code> (RFC 6979, low-S). Signature hex is
+<code>r(32) ++ s(32) ++ recovery(1)</code> with recovery <code>00</code> or <code>01</code> (what TronWeb produces).</li>
+<li><code>sign</code> throws unless <code>isVerifiedTx(tx)</code> is true, and it recomputes <code>sha256(raw_data_hex) === txID</code> itself. A cast to
+<code>VerifiedTx</code> is not enough to get a signature.</li>
+<li>Before returning, recover the public key from the signature and require that its address equals <code>address</code>.</li>
+<li>The class has no method that signs arbitrary bytes. The private key lives in a <code>#private</code> field and the class
+defines <code>toJSON()</code> and <code>[util.inspect.custom]</code> that return <code>&quot;[TronSigner T…]&quot;</code>.</li>
+</ul>
+<h3 id="35-srctronforwarder-chaints-the-port-the-app-uses"><a class="anchor" href="#35-srctronforwarder-chaints-the-port-the-app-uses" aria-hidden="true" tabindex="-1">#</a>3.5 <code>src/tron/forwarder-chain.ts</code>: the port the app uses</h3>
+<p>The watcher and sweeper never see protobuf or HTTP. They use this interface. <code>TronForwarderChain</code> implements it with
+<code>TronRpc</code> + <code>TronSigner</code> + the artifact. <code>FakeChain</code> implements it in tests.</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">export type Asset = { kind: &quot;token&quot;; contract: string } | { kind: &quot;trx&quot; };
+
+export interface FlushRequest {
+  network: Network;
+  factory: string;       // invoice.forwarder_factory
+  destination: string;   // invoice.forwarder_destination
+  salt: string;          // invoice.forwarder_salt
+  asset: Asset;
+}
+
+export interface FlushEstimate { energy: number; feeSun: number; amount: bigint }
+export interface PreparedFlush { txId: string; expiration: number; feeLimitSun: number; signed: SignedTx }
+
+export type TxStatus =
+  | { state: &quot;pending&quot; }                                                          // seen, not solidified yet
+  | { state: &quot;success&quot;; moved: bigint; feeSun: number; energyUsed: number; blockTimestamp: number }
+  | { state: &quot;failed&quot;; reason: string; feeSun: number }
+  | { state: &quot;unknown&quot; };                                                         // no node knows it
+
+export interface FeeWalletStatus {
+  address: string; exists: boolean; balanceSun: number; energyAvailable: number;
+  /** Balance of the network&#39;s payment token. Should be 0: the fee wallet is not a place to keep funds. */
+  tokenBalance: bigint;
+  level: &quot;ok&quot; | &quot;low&quot; | &quot;empty&quot;;
+}
+
+export interface ForwarderChain {
+  /** The fee payer&#39;s address, or undefined when no key is configured. */
+  readonly feePayer?: string;
+  /** Token balances through the factory lens, one constant call per call (callers chunk). */
+  balances(q: { network: Network; factory: string; token: string; holders: string[]; solid: boolean }): Promise&lt;bigint[]&gt;;
+  /** Dry run with the fee payer as caller. A revert is returned, not thrown. */
+  estimateFlush(req: FlushRequest): Promise&lt;({ ok: true } &amp; FlushEstimate) | { ok: false; reason: string }&gt;;
+  /** Build, verify, sign. Nothing is sent. */
+  prepareFlush(req: FlushRequest, feeLimitSun: number): Promise&lt;PreparedFlush&gt;;
+  /** Send a prepared transaction. Throws TronRpcError; `retryable` means &quot;fate unknown&quot;. */
+  broadcast(network: Network, tx: PreparedFlush): Promise&lt;void&gt;;
+  txStatus(network: Network, txId: string, expect: { factory: string; forwarder: string; asset: Asset }): Promise&lt;TxStatus&gt;;
+  /** Timestamp of the latest solidified block. Chain time, not the server clock (used to declare a transaction dead). */
+  solidTime(network: Network): Promise&lt;number&gt;;
+  feeWallet(network: Network): Promise&lt;FeeWalletStatus&gt;;                          // cached 30 s
+  /** Checks the factory on-chain against the artifact (section 5.4). Throws FactoryVerificationError. */
+  verifyFactory(network: Network, address: string): Promise&lt;{ implementation: string; cloneCodeHash: string }&gt;;
+}</code></pre></div>
+<p>Details of <code>TronForwarderChain</code>:</p>
+<ul>
+<li><strong>Reading needs no key.</strong> <code>TronForwarderChain</code> is always constructed, with or without a fee payer key. Without one,
+<code>feePayer</code> is undefined and <code>estimateFlush</code>, <code>prepareFlush</code> and <code>broadcast</code> throw, while <code>balances</code>, <code>txStatus</code>,
+<code>solidTime</code> and <code>verifyFactory</code> work. Payment detection must never depend on the key. Lens calls use the factory&#39;s
+own address as <code>owner_address</code> (a constant call only needs a valid address).</li>
+<li><strong>Energy estimate</strong>: <code>callConstant</code> of the same call, <code>owner</code> = fee payer. <code>energyUsed</code> already includes the dynamic
+energy penalty. <code>feeSun = energyUsed * energyPriceSun()</code>. <code>amount</code> = the decoded return value. An estimate with
+<code>amount == 0</code> is never turned into a transaction: on an undeployed address it would pay for a deployment that moves
+nothing.</li>
+<li><strong>Fee limit</strong> (the sweeper computes it, integers only):
+<code>feeLimitSun = clamp(ceil(energy * 13 / 10) * energyPrice, 1_000_000, config.forwarder.sweepFeeLimitSun)</code>.
+If <code>energy * energyPrice &gt; sweepFeeLimitSun</code> the sweep is not sent (error text names both numbers).
+A fee limit is <strong>always</strong> set, and <code>verifyTriggerTx</code> requires it to equal what we asked for.</li>
+<li><strong>txStatus</strong>: ask the solidity node first (<code>success</code>/<code>failed</code> only from solidified data). If it answers <code>{}</code>, ask the
+full node: found means <code>pending</code>, <code>{}</code> means <code>unknown</code>. <code>moved</code> is the <code>amount</code> word of the <code>Flushed</code> log (topic
+above) that was emitted <strong>by <code>expect.factory</code></strong>, whose <code>forwarder</code> topic is <code>expect.forwarder</code> and whose <code>token</code> topic
+is the requested asset; it is 0 when there is no such log. Logs of any other address or forwarder are ignored. <code>failed.reason</code> is <code>receipt.result</code> plus the decoded revert reason.</li>
+<li><strong>feeWallet level</strong>: <code>empty</code> when the account does not exist or <code>balanceSun + energyAvailable * energyPrice</code> is below
+the cost of one sweep (use <code>sweepFeeLimitSun / 2</code> as the yardstick), <code>low</code> when <code>balanceSun &lt; feeWalletMinSun</code>,
+otherwise <code>ok</code>. A non-zero <code>tokenBalance</code> is reported as a warning in the fee wallet card and in <code>requirements()</code>.</li>
+<li><strong>Idempotency</strong>: TRON has no account nonce, so nothing sequences transactions. The sweeper keeps at most one open
+transaction per invoice and asset (unique index in section 4), persists the <code>txId</code> and <code>expiration</code> <strong>before</strong>
+broadcasting, and never builds a replacement until the old one is confirmed failed, or the <strong>solidified chain time</strong>
+(<code>solidTime</code>) is past its <code>expiration</code> and no node knows it. A duplicate flush would be harmless anyway (it moves 0 and costs a few thousand energy).</li>
+</ul>
+<h2 id="4-database-migration-v5"><a class="anchor" href="#4-database-migration-v5" aria-hidden="true" tabindex="-1">#</a>4. Database: migration v5</h2>
+<p>Append to <code>MIGRATIONS</code> in <code>src/db.ts</code> (<strong>Verified</strong>: runs on a v4 database, existing rows get <code>deposit_mode = &#39;amount&#39;</code>,
+no foreign key breakage):</p>
+<div class="code" data-lang="sql"><pre><code class="language-sql">-- v5: forwarder deposit mode (a deposit address per invoice, swept to the project wallet).
+ALTER TABLE projects ADD COLUMN deposit_mode TEXT NOT NULL DEFAULT &#39;amount&#39; CHECK (deposit_mode IN (&#39;amount&#39;,&#39;forwarder&#39;));
+ALTER TABLE projects ADD COLUMN forwarder_factory TEXT;
+
+-- Factories whose on-chain code was verified against the committed artifact. Addresses are only ever derived from these.
+CREATE TABLE forwarder_factories (
+  network         TEXT NOT NULL,
+  address         TEXT NOT NULL,
+  implementation  TEXT NOT NULL,
+  clone_code_hash TEXT NOT NULL,
+  deploy_tx_id    TEXT,
+  verified_at     INTEGER NOT NULL,
+  PRIMARY KEY (network, address)
+);
+
+ALTER TABLE invoices ADD COLUMN deposit_mode TEXT NOT NULL DEFAULT &#39;amount&#39; CHECK (deposit_mode IN (&#39;amount&#39;,&#39;forwarder&#39;));
+ALTER TABLE invoices ADD COLUMN forwarder_factory TEXT;
+ALTER TABLE invoices ADD COLUMN forwarder_salt TEXT;
+ALTER TABLE invoices ADD COLUMN forwarder_destination TEXT;
+ALTER TABLE invoices ADD COLUMN amount_received INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN amount_detected INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN deposit_balance INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN deposit_changed_at INTEGER;
+ALTER TABLE invoices ADD COLUMN deposit_scanned_at INTEGER;
+ALTER TABLE invoices ADD COLUMN deposit_cursor INTEGER;
+ALTER TABLE invoices ADD COLUMN sweep_status TEXT CHECK (sweep_status IN (&#39;queued&#39;,&#39;broadcast&#39;,&#39;swept&#39;,&#39;failed&#39;,&#39;skipped&#39;));
+ALTER TABLE invoices ADD COLUMN sweep_tx_id TEXT;
+ALTER TABLE invoices ADD COLUMN sweep_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN sweep_next_attempt_at INTEGER;
+ALTER TABLE invoices ADD COLUMN sweep_error TEXT;
+ALTER TABLE invoices ADD COLUMN amount_swept INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN swept_at INTEGER;
+
+-- A deposit address belongs to exactly one invoice.
+CREATE UNIQUE INDEX idx_invoices_deposit ON invoices(network, pay_address) WHERE deposit_mode = &#39;forwarder&#39;;
+CREATE INDEX idx_invoices_deposit_watch ON invoices(network, expires_at) WHERE deposit_mode = &#39;forwarder&#39;;
+CREATE INDEX idx_invoices_sweep ON invoices(sweep_status, sweep_next_attempt_at) WHERE sweep_status IN (&#39;queued&#39;,&#39;broadcast&#39;);
+
+-- Every transaction the fee payer signed, for audit, fee accounting and crash recovery.
+CREATE TABLE sweep_txs (
+  tx_id           TEXT PRIMARY KEY,
+  invoice_id      TEXT NOT NULL REFERENCES invoices(id),
+  project_id      TEXT NOT NULL,
+  network         TEXT NOT NULL,
+  asset           TEXT NOT NULL,                       -- token contract (T...) or &#39;TRX&#39;
+  reason          TEXT NOT NULL CHECK (reason IN (&#39;paid&#39;,&#39;stray&#39;,&#39;manual&#39;,&#39;recover&#39;)),
+  status          TEXT NOT NULL CHECK (status IN (&#39;signed&#39;,&#39;broadcast&#39;,&#39;success&#39;,&#39;failed&#39;,&#39;dropped&#39;)),
+  amount_expected TEXT,                                -- base units as text (other tokens can exceed 2^53)
+  amount_moved    TEXT,
+  fee_limit_sun   INTEGER NOT NULL,
+  expiration      INTEGER NOT NULL,
+  energy_used     INTEGER,
+  fee_sun         INTEGER,
+  error           TEXT,
+  created_at      INTEGER NOT NULL,
+  resolved_at     INTEGER
+);
+CREATE INDEX idx_sweep_txs_invoice ON sweep_txs(invoice_id, created_at);
+-- At most one open transaction per deposit address and asset.
+CREATE UNIQUE INDEX idx_sweep_txs_inflight ON sweep_txs(invoice_id, asset) WHERE status IN (&#39;signed&#39;,&#39;broadcast&#39;);</code></pre></div>
+<p>Column meanings:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>projects.deposit_mode</code></td>
+<td>Mode for <strong>new</strong> invoices. Each invoice keeps its own copy.</td>
+</tr>
+<tr>
+<td><code>projects.forwarder_factory</code></td>
+<td>Factory used for new invoices. Set when the mode is enabled.</td>
+</tr>
+<tr>
+<td><code>invoices.pay_address</code></td>
+<td>Amount mode: the wallet. Forwarder mode: the deposit address.</td>
+</tr>
+<tr>
+<td><code>invoices.forwarder_factory</code> / <code>forwarder_salt</code> / <code>forwarder_destination</code></td>
+<td>Snapshot taken at creation. Sweeps use <strong>only</strong> these, never the project&#39;s current wallet or factory. <code>forwarder_salt</code> is <code>0x</code> + 64 hex and always equals <code>forwarderSaltForInvoice(id)</code>.</td>
+</tr>
+<tr>
+<td><code>invoices.amount_received</code></td>
+<td>Confirmed total sent to the deposit address (base units).</td>
+</tr>
+<tr>
+<td><code>invoices.amount_detected</code></td>
+<td>Same, including unconfirmed transfers.</td>
+</tr>
+<tr>
+<td><code>invoices.deposit_balance</code></td>
+<td>Last head-state balance the lens reported (change detection only).</td>
+</tr>
+<tr>
+<td><code>invoices.deposit_changed_at</code></td>
+<td>When the lens last saw a change, or a sweep resolved. Drives the hot scan window.</td>
+</tr>
+<tr>
+<td><code>invoices.deposit_scanned_at</code></td>
+<td>Last complete, successful transfer-history scan of the address.</td>
+</tr>
+<tr>
+<td><code>invoices.deposit_cursor</code></td>
+<td>Block timestamp up to which confirmed transfers to the address have been read. Scans resume from here (minus the usual overlap), so a history longer than one fetch is read over several ticks instead of being cut off.</td>
+</tr>
+<tr>
+<td><code>invoices.sweep_status</code></td>
+<td><code>NULL</code> nothing to sweep, <code>queued</code>, <code>broadcast</code>, <code>swept</code>, <code>failed</code> (needs a human), <code>skipped</code> (held at the address: below the automatic sweep minimum of 7.1).</td>
+</tr>
+<tr>
+<td><code>invoices.amount_swept</code></td>
+<td>Confirmed total flushed to the wallet. <code>amount_received - amount_swept</code> is what is still at the address. The sweeper corrects it when someone else flushed the address (7.3).</td>
+</tr>
+</tbody></table>
+</div>
+<p><code>InvoiceRow</code> and <code>ProjectRow</code> gain these fields with matching types (<code>deposit_mode: &quot;amount&quot; | &quot;forwarder&quot;</code>,
+nullable strings, numbers). <code>amount_due</code> equals <code>amount_base</code> in forwarder mode.</p>
+<p>Existing queries that must add <code>AND deposit_mode = &#39;amount&#39;</code>: <code>findMatch</code>, <code>allocateUniqueAmount</code>, <code>hasOpenInvoices</code>,
+and the existing branch of <code>walletsWithSettleableInvoices</code> (which gains a second branch for forwarder destinations,
+section 6.3). <code>assignTransfer</code> refuses a forwarder invoice explicitly (<code>invalid_state</code>), instead of relying on the
+address comparison. With these filters an amount-mode project behaves exactly as before the migration: the existing
+tests stay untouched and green, and a test opens a v4 database file, migrates it and settles an old invoice.</p>
+<h2 id="5-configuration-factories-and-the-cli"><a class="anchor" href="#5-configuration-factories-and-the-cli" aria-hidden="true" tabindex="-1">#</a>5. Configuration, factories and the CLI</h2>
+<h3 id="51-environment-srcconfigts-envexample"><a class="anchor" href="#51-environment-srcconfigts-envexample" aria-hidden="true" tabindex="-1">#</a>5.1 Environment (<code>src/config.ts</code>, <code>.env.example</code>)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>FEE_PAYER_PRIVATE_KEY</code></td>
+<td></td>
+<td>64 hex characters. The fee payer&#39;s key.</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE</code></td>
+<td></td>
+<td>Path to a file holding the key (Docker or Kubernetes secret). Set one of the two, not both.</td>
+</tr>
+<tr>
+<td><code>FORWARDER_FACTORY_MAINNET</code> / <code>_NILE</code> / <code>_SHASTA</code></td>
+<td>built-in address once we publish one, otherwise unset</td>
+<td>Factory per network.</td>
+</tr>
+<tr>
+<td><code>SWEEP_FEE_LIMIT_TRX</code></td>
+<td><code>50</code></td>
+<td>Hard cap per sweep transaction (1 to 1000).</td>
+</tr>
+<tr>
+<td><code>SWEEP_MIN_AMOUNT</code></td>
+<td><code>1</code></td>
+<td>Token units. The smallest balance that is ever swept without an admin&#39;s <code>force</code>, and the minimum invoice amount in forwarder mode. A sweep costs about 11 to 13 TRX: do not set this far below that value.</td>
+</tr>
+<tr>
+<td><code>SWEEP_STRAY_MIN_AMOUNT</code></td>
+<td><code>10</code></td>
+<td>Token units. Balances that did <strong>not</strong> pay an invoice (partial, late, extra, a reused address) are swept automatically only from this amount. Below it they stay at their address until <em>Sweep now</em>. Must be at least <code>SWEEP_MIN_AMOUNT</code>.</td>
+</tr>
+<tr>
+<td><code>SWEEP_PROJECT_DAILY_BUDGET_TRX</code></td>
+<td><code>1000</code></td>
+<td>Rolling 24 h cap on what the sweeps of one project may cost the fee wallet. When it is reached that project&#39;s sweeps wait (the funds stay safe at their addresses) and the dashboard says so. <code>0</code> disables the cap.</td>
+</tr>
+<tr>
+<td><code>FORWARDER_MAX_OPEN_INVOICES</code></td>
+<td><code>2000</code></td>
+<td>Per project. Creating another forwarder invoice while this many are <code>pending</code> or <code>confirming</code> answers <code>503 too_many_open_invoices</code>.</td>
+</tr>
+<tr>
+<td><code>FEE_WALLET_MIN_TRX</code></td>
+<td><code>100</code></td>
+<td>Below this the dashboard and logs warn.</td>
+</tr>
+<tr>
+<td><code>DEPOSIT_MODE</code></td>
+<td><code>amount</code></td>
+<td>Single-store (env-managed) project only: <code>amount</code> or <code>forwarder</code>.</td>
+</tr>
+</tbody></table>
+</div>
+<p><code>Config</code> additions:</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">export interface NetworkInfo { /* existing */ forwarderFactory?: string }
+
+export interface ForwarderConfig {
+  /** Present when a key is configured. The key is behind a function so JSON.stringify(config) cannot leak it. */
+  feePayer?: { address: string; privateKey(): Uint8Array };
+  sweepFeeLimitSun: number;     // parseAmount(SWEEP_FEE_LIMIT_TRX, 6)
+  sweepMinAmount: string;       // decimal string, parsed per network with the token&#39;s decimals
+  sweepStrayMinAmount: string;  // same; validated &gt;= sweepMinAmount
+  projectDailyBudgetSun: number; // parseAmount(SWEEP_PROJECT_DAILY_BUDGET_TRX, 6); 0 = no cap
+  maxOpenInvoices: number;
+  feeWalletMinSun: number;      // parseAmount(FEE_WALLET_MIN_TRX, 6)
+}
+export interface Config { /* existing */ forwarder: ForwarderConfig }
+export interface LegacyProjectConfig { /* existing */ depositMode: &quot;amount&quot; | &quot;forwarder&quot; }</code></pre></div>
+<p>TRX amounts are integer sun (1 TRX = 1,000,000 sun), parsed with <code>parseAmount(value, 6)</code>. No floats.</p>
+<p>Validation (<code>superRefine</code>): the key is 64 hex characters and a valid scalar; <code>FEE_PAYER_PRIVATE_KEY</code> and <code>_FILE</code> are
+mutually exclusive; factory values are valid TRON addresses; <code>SWEEP_STRAY_MIN_AMOUNT</code> is at least <code>SWEEP_MIN_AMOUNT</code>;
+<code>DEPOSIT_MODE=forwarder</code> requires a key and a factory for <code>NETWORK</code>. The key is never logged, never returned by any route, and never passed to the fee wallet card (only the
+address is). <code>NETWORKS</code> in <code>config.ts</code> gets an optional <code>forwarderFactory</code> per network: unset for all three until the
+Nile deployment, then Nile&#39;s canonical address, mainnet&#39;s only after the review. Env overrides the built-in value.</p>
+<h3 id="52-srcforwardersts-forwarderservice"><a class="anchor" href="#52-srcforwardersts-forwarderservice" aria-hidden="true" tabindex="-1">#</a>5.2 <code>src/forwarders.ts</code>: <code>ForwarderService</code></h3>
+<p>Owns the <code>forwarder_factories</code> table and the checks around enabling the mode.</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">export interface FactoryRow { network: Network; address: string; implementation: string; clone_code_hash: string; deploy_tx_id: string | null; verified_at: number }
+export interface Requirement { id: &quot;fee_payer&quot; | &quot;factory_configured&quot; | &quot;factory_verified&quot; | &quot;fee_wallet&quot; | &quot;destination&quot; | &quot;token&quot;; ok: boolean; message: string }
+
+export class ForwarderService {
+  constructor(db: DB, config: Config, chain: ForwarderChain | undefined, log: Logger, now?: () =&gt; number);
+  /** Sync, DB only. Used by invoice creation. */
+  factory(network: Network, address: string): FactoryRow | undefined;
+  /** Verifies on-chain and stores the row. Idempotent. */
+  register(network: Network, address: string, deployTxId?: string): Promise&lt;FactoryRow&gt;;
+  /** Registers every configured factory that is not in the table yet. Called at startup (not awaited) and by the sweeper every 5 minutes while one is missing. */
+  refresh(): Promise&lt;void&gt;;
+  /** The checklist shown next to the toggle. */
+  requirements(project: ProjectRow): Promise&lt;{ ok: boolean; factory?: string; checks: Requirement[] }&gt;;
+  /** Allocates the deposit address for a new invoice. Sync, DB only. Throws InvoiceError(503, &quot;forwarder_unavailable&quot;). */
+  allocate(project: ProjectRow, invoiceId: string): { payAddress: string; factory: string; salt: string; destination: string };
+}</code></pre></div>
+<p>Requirements, in order:</p>
+<ol>
+<li><code>fee_payer</code>: a key is configured.</li>
+<li><code>factory_configured</code>: <code>config.networks[project.network].forwarderFactory</code> is set.</li>
+<li><code>factory_verified</code>: the factory is in <code>forwarder_factories</code>, or <code>register</code> succeeds now.</li>
+<li><code>fee_wallet</code>: the fee wallet exists on this network and its level is not <code>empty</code> (a <code>low</code> level passes with a warning
+text). A fee wallet that holds the payment token also passes with a warning: &quot;move these funds out, this wallet&#39;s
+key is on the server&quot;.</li>
+<li><code>destination</code>: the project wallet is not the fee payer, the factory, the logic contract, the token contract or a
+deposit address of this gateway. In addition the on-chain <code>forwarderAddress(wallet, probeSalt)</code> (solidity node)
+must equal the local derivation <strong>for this exact wallet</strong>, which catches an encoding bug that only shows for
+particular address bytes before any customer is shown an address.</li>
+<li><code>token</code>: the lens returns a balance for the project wallet. The lens reverts when the token does not answer
+<code>balanceOf</code>, so this proves <code>TOKEN_CONTRACT</code> is a working token contract on this network.</li>
+</ol>
+<p>Next to the checklist the card shows one fixed notice that is not a check, because the server cannot test it:
+&quot;Use a wallet you control. Sweeps are sent by a contract, and some exchanges do not credit deposits that come from
+contracts.&quot;</p>
+<h3 id="53-deploying-the-factory"><a class="anchor" href="#53-deploying-the-factory" aria-hidden="true" tabindex="-1">#</a>5.3 Deploying the factory</h3>
+<p><code>npm run admin -- deploy-factory --network nile [--fee-limit-trx 500] [--force]</code>:</p>
+<ol>
+<li>Require a configured fee payer. Print its address and balance. Refuse when a factory is already configured for
+the network unless <code>--force</code>.</li>
+<li><code>rpc.buildDeploy</code> with the artifact&#39;s factory bytecode and ABI, name <code>TronGateForwarderFactory</code>,
+<code>consume_user_resource_percent: 100</code>, <code>origin_energy_limit: 10_000_000</code>, <code>call_value: 0</code>, the fee limit.</li>
+<li><code>verifyDeployTx</code> (section 3.3), sign, broadcast.</li>
+<li>Poll <code>transactionInfo(txId, solid = true)</code> for up to 3 minutes. Require <code>SUCCESS</code>.</li>
+<li><code>ForwarderService.register(network, contractAddress, txId)</code>, which runs the on-chain verification below.</li>
+<li>Print the address, the energy and fee used, and the line to add to the environment:
+<code>FORWARDER_FACTORY_NILE=T…</code>.</li>
+</ol>
+<p>The factory is ownerless, so whoever deploys it gains nothing. Once a canonical address is committed to <code>config.ts</code>
+operators do not need this command at all.</p>
+<h3 id="54-on-chain-factory-verification-verifyfactory"><a class="anchor" href="#54-on-chain-factory-verification-verifyfactory" aria-hidden="true" tabindex="-1">#</a>5.4 On-chain factory verification (<code>verifyFactory</code>)</h3>
+<p>A wrong factory address is the one mistake that can strand funds, so no address is ever derived from an unverified
+factory. Every call of this check goes to the <strong>solidity</strong> node (<code>solid: true</code>): a factory is accepted only once its
+deployment is final, because a factory lost in a reorg would get a different address when redeployed. All of these
+must hold:</p>
+<ol>
+<li><code>contractInfo(factory).runtimeCode</code> equals the artifact&#39;s factory <code>deployedBytecode</code> once the <code>immutableRanges</code> are
+zeroed in both. <strong>Verify on Nile</strong> that <code>runtimecode</code> is byte-identical to solc&#39;s runtime code.</li>
+<li><code>implementation()</code> returns an address whose runtime code equals the artifact&#39;s forwarder runtime the same way, and
+the forwarder&#39;s immutable word is this factory&#39;s address.</li>
+<li><code>create2Prefix()</code> is <code>0x41</code>.</li>
+<li><code>cloneCodeHash()</code> equals <code>keccak256(cloneInitCode(implementation))</code> computed locally.</li>
+<li>For two random <code>(destination, salt)</code> pairs and for one pair with leading zero bytes in both values,
+<code>forwarderAddress()</code> on-chain equals <code>forwarderAddress()</code> in <code>src/tron/create2.ts</code>.</li>
+<li>Every code reference of every immutable holds the expected word (<code>implementation</code>, the local <code>cloneCodeHash</code>,
+<code>0x41</code> left-aligned), and the forwarder&#39;s <code>factory</code> references all hold this factory. The getters read one copy
+each; <code>deploy()</code> reads another.</li>
+<li>Dry runs (constant calls, nothing is sent) of <code>deploy(probe)</code> return the locally derived address and of
+<code>flushTRX(probe)</code> succeed and return 0.</li>
+</ol>
+<p>This check trusts the node it asks, like every read in the gateway (T4). A node that lies here could make the gateway
+hand out addresses that cannot be flushed, so: the canonical factory entries committed to <code>config.ts</code> carry their
+<code>implementation</code> address as well, and <code>register</code> refuses a built-in factory whose on-chain answer differs from the
+committed constants. Operators who deploy their own factory on mainnet should look at it once on Tronscan before
+enabling a project.</p>
+<h3 id="55-other-cli-commands-srcclits"><a class="anchor" href="#55-other-cli-commands-srcclits" aria-hidden="true" tabindex="-1">#</a>5.5 Other CLI commands (<code>src/cli.ts</code>)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>fee-wallet new</code></td>
+<td>Generates a key locally (<code>secp256k1.utils.randomPrivateKey()</code>), prints the key once and the address, and explains where to put it and how much TRX to send. Nothing is stored.</td>
+</tr>
+<tr>
+<td><code>fee-wallet</code></td>
+<td>Address, and per network: balance, staked energy, level.</td>
+</tr>
+<tr>
+<td><code>verify-factory --network &lt;n&gt; [address]</code></td>
+<td>Runs 5.4 and registers the factory.</td>
+</tr>
+<tr>
+<td><code>sweep &lt;invoice&gt; [--trx | --token &lt;T…&gt;] [--force]</code></td>
+<td>One sweep, synchronously: preflight, send, wait for confirmation, print the transaction link. <code>--force</code> ignores the sweep minimums. The CLI is the operator, so it is exempt from the daily budget; it still never sends a flush whose dry run moves nothing.</td>
+</tr>
+<tr>
+<td><code>forwarders [--project &lt;id&gt;] [--unswept]</code></td>
+<td>CSV of <code>invoice, address, factory, destination, salt, received, swept, status</code>. A convenience export of what is still at deposit addresses.</td>
+</tr>
+<tr>
+<td><code>recover-forwarder --network &lt;n&gt; --factory &lt;T…&gt; --destination &lt;T…&gt; --invoice &lt;inv_…&gt; [--token &lt;T…&gt; | --trx] [--send]</code></td>
+<td><strong>Works without the database.</strong> Derives the salt from the invoice id and the address from the arguments, prints the address and its balance, and with <code>--send</code> flushes it using the fee payer. <code>--invoices-file &lt;path&gt;</code> takes one id per line. This is the disaster-recovery path: invoice ids are in the store&#39;s orders, in webhook logs and in checkout URLs.</td>
+</tr>
+</tbody></table>
+</div>
+<p>The CLI gets a small flag parser (<code>--name value</code>, <code>--flag</code>). Its logic lives in <code>ForwarderService</code> and <code>Sweeper</code> so
+it is testable with a fake fetch; the CLI file only parses arguments and prints.</p>
+<h2 id="6-invoices-matching-and-the-watcher"><a class="anchor" href="#6-invoices-matching-and-the-watcher" aria-hidden="true" tabindex="-1">#</a>6. Invoices, matching and the watcher</h2>
+<h3 id="61-creating-an-invoice-invoiceservicecreate"><a class="anchor" href="#61-creating-an-invoice-invoiceservicecreate" aria-hidden="true" tabindex="-1">#</a>6.1 Creating an invoice (<code>InvoiceService.create</code>)</h3>
+<p><code>InvoiceService</code> takes the <code>ForwarderService</code> as a new constructor argument. Inside the existing transaction:</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">const id = newId(&quot;inv&quot;);
+if (project.deposit_mode === &quot;forwarder&quot;) {
+  if (amountBase &lt; minSweepBase) throw new InvoiceError(`Amount must be at least ${min} ${symbol} for this project.`, 400, &quot;amount_too_small&quot;);
+  if (this.openForwarderInvoices(project.id) &gt;= this.config.forwarder.maxOpenInvoices)
+    throw new InvoiceError(&quot;Too many open invoices for this project. Try again shortly.&quot;, 503, &quot;too_many_open_invoices&quot;);
+}
+const forwarder = project.deposit_mode === &quot;forwarder&quot; ? this.forwarders.allocate(project, id) : undefined;
+const amountDue = forwarder ? amountBase : this.allocateUniqueAmount(...);
+// row.id = id, row.deposit_mode, row.pay_address = forwarder?.payAddress ?? project.merchant_address,
+// row.forwarder_factory / forwarder_salt / forwarder_destination from `forwarder`</code></pre></div>
+<ul>
+<li>The amount is round: <code>amount_due === amount_base</code>. There are no amount slots, so <code>amount_slots_exhausted</code> cannot
+happen and long TTLs are cheap.</li>
+<li><code>allocate</code> is DB-only and synchronous. It derives the salt with <code>forwarderSaltForInvoice(id)</code> and the address from the
+<code>forwarder_factories</code> row. It fails closed with <code>503 forwarder_unavailable</code> when the project&#39;s factory is not in
+<code>forwarder_factories</code>. It never falls back to amount mode silently.</li>
+<li>Both new checks run after the existing <code>order_id</code> lookup, so repeating the request for an order that already has an
+open invoice returns that invoice and is never refused by the cap.</li>
+<li>The cap (D12) exists because open invoices are what the watcher polls. Without it, a flood of checkouts would use up
+the API quota and delay payment detection for every project on the server.</li>
+<li>A missing fee payer key does <strong>not</strong> block creation. Payments are still detected and funds are safe at their
+addresses, sweeps simply wait. The dashboard shows a banner.</li>
+<li><code>order_id</code> idempotency is unchanged. <code>supersedeSiblings</code> is unchanged and still runs on <code>markPaid</code>: it is
+mode-agnostic, and in forwarder mode a payment to a superseded invoice&#39;s address is still attributed to that invoice
+and shown for refund, so nothing extra is needed.</li>
+</ul>
+<h3 id="62-matching-rules"><a class="anchor" href="#62-matching-rules" aria-hidden="true" tabindex="-1">#</a>6.2 Matching rules</h3>
+<p>Any transfer of the invoice&#39;s token to its deposit address belongs to that invoice. There is no amount matching and no
+&quot;unmatched&quot; bucket in forwarder mode.</p>
+<p>Definitions for an invoice: <code>received</code> = sum of confirmed transfers, <code>detected</code> = <code>received</code> plus unconfirmed
+transfers first seen less than 30 minutes ago (an unconfirmed transfer that never confirms stops counting, so the
+checkout does not keep showing money that is not coming), <code>crossing</code> = the first confirmed transfer (by block time)
+at which the running total reaches <code>amount_due</code>. Transfers with value 0 are ignored everywhere.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>detected &gt;= amount_due</code>, not all confirmed yet, last transfer in time</td>
+<td><code>pending → confirming</code> (<code>invoice.confirming</code>)</td>
+</tr>
+<tr>
+<td><code>received &gt;= amount_due</code> and <code>crossing.blockTimestamp &lt;= expires_at</code></td>
+<td><code>→ paid</code>, <code>tx_id</code>/<code>from_address</code> from <code>crossing</code>, <code>amount_paid = received</code>. Works from <code>pending</code>, <code>confirming</code> and <code>expired</code>, like today. <strong>Exception:</strong> an <code>expired</code> invoice is not settled automatically when another invoice of the same project with the same <code>order_ref</code> is already <code>paid</code>. The order was re-issued and paid elsewhere, so this is a duplicate payment: it is attributed, shown as &quot;duplicate&quot;, and left for the merchant to refund or <strong>Accept</strong>.</td>
+</tr>
+<tr>
+<td>Partial payment (<code>0 &lt; received &lt; amount_due</code>)</td>
+<td>Stays <code>pending</code>. <code>amount_received</code> shows on the API, the dashboard and the checkout (&quot;Received 40 of 50, send the remaining 10&quot;). A top-up to the same address completes it.</td>
+</tr>
+<tr>
+<td>Partial at expiry</td>
+<td><code>expired</code> with <code>amount_received &gt; 0</code>. The funds are swept to the wallet when they reach <code>SWEEP_STRAY_MIN_AMOUNT</code>, otherwise held at the address until <em>Sweep now</em> (7.1). The merchant can <strong>Accept</strong> (settle manually) or refund.</td>
+</tr>
+<tr>
+<td>Completed after <code>expires_at</code> (late)</td>
+<td>Attributed, swept or held (7.1), <strong>not</strong> settled automatically. The invoice stays <code>expired</code> and shows &quot;paid late&quot;. <strong>Accept</strong> settles it. Same contract with stores as today: a payment counts automatically only if it was sent before the deadline.</td>
+</tr>
+<tr>
+<td>More than <code>amount_due</code> at settlement</td>
+<td><code>paid</code>, <code>amount_paid = received</code> (so <code>coversOrderTotal</code> keeps working).</td>
+</tr>
+<tr>
+<td>Another transfer after <code>paid</code></td>
+<td>Attributed. <code>amount_received &gt; amount_paid</code> marks the invoice &quot;overpaid&quot;. The extra is swept or held (7.1).</td>
+</tr>
+<tr>
+<td>Transfer of another token or TRX</td>
+<td>Not detected, never counts as payment. Recoverable with <code>sweep --token</code> / <code>--trx</code>. TRC-10 tokens are neither detected nor recoverable (1.5).</td>
+</tr>
+</tbody></table>
+</div>
+<p><strong>Accept</strong> is <code>InvoiceService.acceptDeposit(projectId, id)</code>: forwarder invoices only, status <code>pending</code>, <code>confirming</code> or
+<code>expired</code>, <code>amount_received &gt; 0</code>. It calls <code>markPaid(id, lastConfirmedTransfer.tx_id, from, { amountPaid: amount_received, manual: true })</code>. Like <code>assignTransfer</code> today it answers <code>needs_confirmation</code> unless <code>force</code> is
+set when the invoice is underpaid (<code>amount_received &lt; amount_due</code>), was completed after <code>expires_at</code>, or has a paid
+sibling for the same order. Settling an invoice that the rules did not settle is always an explicit human decision. <code>/transfers/:id/assign</code> is unchanged and does not apply (forwarder transfers always
+have an invoice).</p>
+<h3 id="63-watcher-changes-srcwatcherts"><a class="anchor" href="#63-watcher-changes-srcwatcherts" aria-hidden="true" tabindex="-1">#</a>6.3 Watcher changes (<code>src/watcher.ts</code>)</h3>
+<p><code>PaymentWatcher</code> gets the <code>ForwarderChain</code> and a callback <code>onDepositChange(invoiceId)</code> wired to the sweeper. The chain
+is always present in the running server, with or without a fee payer key (3.5); the constructor argument is optional
+only so that existing amount-mode tests can leave it out.
+One tick is now: poll wallets (both modes), poll deposits (new), <code>expireOverdue()</code>.</p>
+<p><strong>Wallet polling changes.</strong></p>
+<ul>
+<li><code>wallets()</code> keeps returning every active project&#39;s wallet, in both modes. In forwarder mode the wallet is where
+flushes arrive, and watching it is what makes detection independent of who flushes an address and when (see
+&quot;Missed-flush safety&quot; below). The cost is one confirmed-history request per wallet per tick, as in amount mode.</li>
+<li><code>walletsWithSettleableInvoices()</code> returns the <code>pay_address</code> of settleable <strong>amount-mode</strong> invoices (as today) plus
+the <code>forwarder_destination</code> of forwarder invoices that are open, have unswept funds or a sweep in flight, or became
+terminal less than 7 days ago. This covers a project that changed its wallet or was disabled.</li>
+<li><code>hasOpenInvoices()</code> counts amount-mode invoices only, so a forwarder-only wallet gets no unconfirmed lookup.</li>
+<li><code>findMatch()</code> returns amount-mode invoices only. A customer who pays a forwarder project&#39;s wallet directly shows up
+as an unmatched transfer, which is the right outcome: visible and refundable.</li>
+<li><code>process()</code> first checks whether the transfer&#39;s <code>from</code> is a known deposit address
+(<code>SELECT id FROM invoices WHERE deposit_mode=&#39;forwarder&#39; AND network=? AND pay_address=?</code>). If so, the transfer is a
+<strong>flush arriving at the wallet</strong>. It is not stored, never matched against an amount-mode invoice and never listed as
+unmatched. Instead the watcher sets that invoice&#39;s <code>deposit_changed_at = now</code>, which forces a history scan of the
+deposit address, and calls <code>onDepositChange(invoice.id)</code>. Without this rule a customer could send an amount-mode
+invoice&#39;s exact amount to a forwarder address and get one payment credited twice when the sweep arrives.</li>
+</ul>
+<p><strong>Deposit polling: <code>pollDeposits()</code>.</strong></p>
+<p>Step 1, pick the watch list from the DB by tier:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Tier</th>
+<th>Invoices</th>
+<th>Lens cadence</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>hot</td>
+<td><code>pending</code> or <code>confirming</code>; or <code>sweep_status IN (&#39;queued&#39;,&#39;broadcast&#39;)</code>; or <code>deposit_changed_at</code> within 10 min; or terminal (<code>paid</code>/<code>expired</code>) for less than 60 min</td>
+<td>every tick</td>
+</tr>
+<tr>
+<td>warm</td>
+<td>terminal for less than 7 days</td>
+<td>every 5 minutes</td>
+</tr>
+<tr>
+<td>cold</td>
+<td>created less than 180 days ago</td>
+<td>every 6 hours</td>
+</tr>
+<tr>
+<td>archive</td>
+<td>everything older</td>
+<td>every 24 hours</td>
+</tr>
+</tbody></table>
+</div>
+<p><code>lastWarmAt</code>, <code>lastColdAt</code> and <code>lastArchiveAt</code> are kept in <code>meta</code> (<code>watcher.deposits.warm</code>, <code>.cold</code>, <code>.archive</code>). An
+address is never dropped from the watch list (D11): customers save addresses and pay them again months later, and
+funds nobody knows about are as good as locked. 100,000 old addresses cost 1,000 lens requests a day.</p>
+<p>Step 2, group the list by <code>(network, forwarder_factory, token_contract)</code> and call
+<code>chain.balances({ …, holders, solid: false })</code> in chunks of <strong>100</strong> addresses. One request per chunk. For each
+address whose balance differs from <code>deposit_balance</code>: store the new value and set <code>deposit_changed_at = now</code>.</p>
+<p>A balance is only ever stored from a successful lens call. The lens reverts when the token does not answer
+(<code>TG: balanceOf failed</code>); a revert, a timeout or a node limit writes nothing for that chunk. The chunk is retried once
+at half size in the same tick, and if that fails too the tick counts as failed. The watcher must never turn &quot;could not
+read&quot; into &quot;balance is 0&quot;.</p>
+<p>Step 3, scan addresses that need it. A scan is the existing per-address TRC-20 history call
+(<code>source.incomingTransfers</code>). An address needs a scan when any of these is true:</p>
+<ul>
+<li><strong>the books do not explain the balance</strong>: <code>deposit_balance &lt;&gt; amount_received - amount_swept</code> and the invoice has no
+sweep in flight. Either a payment is not indexed yet or someone else flushed the address. Cadence by the age of
+<code>deposit_changed_at</code>: every tick for 5 minutes, then once a minute for an hour, then every 10 minutes for as long as
+it lasts. There is deliberately <strong>no time limit</strong>: a payment that TronGrid indexes late must still be found, and
+money sitting at an address the gateway believes empty is effectively locked. <code>health()</code> reports how many addresses
+have been in this state for more than 30 minutes,</li>
+<li><code>deposit_changed_at</code> is within the last 5 minutes (indexing lag, solidification, a flush that arrived at the wallet,
+a balance that went up and down between two lens polls),</li>
+<li><code>status = &#39;confirming&#39;</code> or <code>amount_detected &lt;&gt; amount_received</code> (something is still unconfirmed),</li>
+<li>the invoice is <code>expired</code> and <code>deposit_scanned_at</code> is null or older than <code>expires_at</code> (one final scan at expiry),</li>
+<li>the invoice left the hot tier and <code>deposit_scanned_at</code> is older than the moment it became terminal (one final scan).</li>
+</ul>
+<p>Each scan reads confirmed transfers from <code>deposit_cursor − 10 min</code> (initially <code>created_at − 120 s</code>; the same
+cursor-and-overlap rule as <code>pollWallet</code>) and, for hot addresses, unconfirmed transfers of the last 30 minutes. When a
+page is incomplete (more transfers than one fetch returns), <code>deposit_cursor</code> moves to the newest transfer read and the
+address is scanned again on the next tick; otherwise it moves to the newest confirmed transfer seen.
+<code>deposit_scanned_at = now</code> is set only after a complete, successful scan. Someone who buries an address under
+thousands of dust transfers delays its scan by a few ticks and cannot hide a later payment. At most <strong>40 scans per
+tick</strong>, least recently scanned first; the rest wait for the next tick (deposit scans never set <code>catchingUp</code>).</p>
+<p>Step 4, <code>processDeposit(invoice, transfer, confirmed)</code> in one DB transaction:</p>
+<ol start="0">
+<li>Drop the transfer if its value is 0 (nothing is stored).</li>
+<li>Upsert the transfer with <code>invoice_id = invoice.id</code> (same <code>ON CONFLICT</code> as today, same id scheme).</li>
+<li>Recompute <code>received</code> and <code>detected</code> from <code>transfers</code> (definitions in 6.2) and store them on the invoice.</li>
+<li>Apply the table in 6.2 (<code>markConfirming</code>, <code>markPaid</code>).</li>
+<li>Call <code>onDepositChange(invoice.id)</code> so the sweeper can queue a sweep.</li>
+</ol>
+<p>Transfers are de-duplicated by id exactly as today, so re-reading an address is free of side effects.</p>
+<p><strong>Why the lens.</strong> TronGrid has no &quot;transfers to any of these addresses&quot; query, and polling every open address every
+10 seconds does not fit a free API plan (100,000 requests a day). With the lens an idle address costs 1/100 of a
+request per tick, and only addresses that actually changed are scanned. The wallet poll adds 8,640 requests a day per
+wallet at a 10 s interval, exactly what amount mode costs today.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Open invoices</th>
+<th>Poll interval</th>
+<th>Lens requests per day</th>
+<th>Extra per payment</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>100</td>
+<td>10 s</td>
+<td>8,640</td>
+<td>about 20 (scans until solidified)</td>
+</tr>
+<tr>
+<td>500</td>
+<td>10 s</td>
+<td>43,200</td>
+<td>about 20</td>
+</tr>
+<tr>
+<td>2,000</td>
+<td>20 s</td>
+<td>86,400</td>
+<td>about 20</td>
+</tr>
+</tbody></table>
+</div>
+<p><strong>Verified</strong>: TronGrid&#39;s per-address TRC-20 history returns transfers for addresses that were never activated (no TRX,
+<code>getaccount</code> answers <code>{}</code>), which is the normal state of a deposit address. <strong>Verify on Nile</strong>: the same for
+<code>only_unconfirmed</code>, and the lens with 100 holders.</p>
+<p><strong>Missed-flush safety.</strong> Salts are public (D4), so anyone can flush any deposit address at any time, at their own
+cost. Detection must not depend on a balance staying where it is, and it does not:</p>
+<ul>
+<li>A flush between two lens polls leaves the lens unchanged (0 before, 0 after). The flushed USDT, however, arrives at
+the destination wallet as a transfer <strong>from the deposit address</strong>. The wallet poll sees it and <code>process()</code> forces a
+history scan of that address, which finds the customer&#39;s confirmed transfer and settles the invoice as usual.</li>
+<li>If the lens did see the balance, the address stays in the &quot;books do not explain the balance&quot; state and keeps being
+scanned until the transfers are found.</li>
+<li>The final scans at expiry and on leaving the hot tier remain as a third net.</li>
+</ul>
+<p>A stranger&#39;s flush therefore costs the stranger a sweep fee, saves the merchant one, and delays nothing beyond the
+confirmation time that settlement needs anyway.</p>
+<p><code>health()</code> keeps its fields and gains <code>deposits_unreconciled</code> (addresses whose balance the books have not explained for
+more than 30 minutes; informational, it does not change <code>ok</code>). A lens failure counts as a failed tick like a wallet failure.</p>
+<h2 id="7-sweeper-srcsweeperts"><a class="anchor" href="#7-sweeper-srcsweeperts" aria-hidden="true" tabindex="-1">#</a>7. Sweeper (<code>src/sweeper.ts</code>)</h2>
+<h3 id="71-when-to-sweep"><a class="anchor" href="#71-when-to-sweep" aria-hidden="true" tabindex="-1">#</a>7.1 When to sweep</h3>
+<p><code>Sweeper.reconcile(invoiceId)</code> is synchronous and DB-only. It runs after every deposit change, and on the
+<code>invoice.paid</code> and <code>invoice.expired</code> events.</p>
+<div class="code"><pre><code>if invoice.deposit_mode != &#39;forwarder&#39;                        → return
+if invoice.status not in (&#39;paid&#39;,&#39;expired&#39;)                   → return      // an open invoice waits for its top-up
+if invoice.sweep_status in (&#39;queued&#39;,&#39;broadcast&#39;,&#39;failed&#39;)    → return      // failed waits for a human
+outstanding = amount_received - amount_swept
+if outstanding &lt;= 0                                           → return
+settlement = invoice.status == &#39;paid&#39; and amount_swept == 0                 // the funds that paid the invoice
+minimum    = settlement ? minSweep : max(minSweep, strayMin)
+if outstanding &lt; minimum                                      → sweep_status = &#39;skipped&#39;, sweep_error = &quot;held at the deposit address (below the automatic sweep minimum)&quot;
+else  sweep_status = &#39;queued&#39;, sweep_attempts = 0, sweep_next_attempt_at = now, sweep_error = NULL</code></pre></div>
+<p>So: the funds that paid an invoice are swept as soon as it is confirmed paid. Everything else (partial at expiry,
+late, extra, a reused address) is swept automatically only from <code>SWEEP_STRAY_MIN_AMOUNT</code>; below that it is held at its
+address, shown in the dashboard, and swept when someone presses <em>Sweep now</em>. A partial payment on a still-open invoice
+waits for the top-up. Simulated payments have <code>amount_received = 0</code> and are never queued.</p>
+<p><strong>Why two minimums.</strong> A sweep costs the fee wallet about 11 to 13 TRX. A paid invoice is backed by an order of at
+least <code>SWEEP_MIN_AMOUNT</code> at a price the merchant chose. A stray balance is backed by nothing: invoices can be created
+for free through any store&#39;s checkout, and if 1 USDT sent to an expired address triggered a sweep, an attacker would
+turn each dollar into several dollars of the merchant&#39;s TRX. With the stray minimum the merchant always receives more
+than the sweep costs, and nothing is lost by waiting: funds at a deposit address can only ever go to the wallet.</p>
+<h3 id="72-state-machine-invoicessweep_status"><a class="anchor" href="#72-state-machine-invoicessweep_status" aria-hidden="true" tabindex="-1">#</a>7.2 State machine (<code>invoices.sweep_status</code>)</h3>
+<div class="code"><pre><code>NULL ──reconcile──▶ queued ──prepared + persisted──▶ broadcast ──confirmed SUCCESS──▶ swept
+                      ▲  │                               │                              │
+                      │  └─ preflight error ─▶ queued    ├─ confirmed failure ─▶ queued │ new funds
+                      │     (attempts+1, backoff)        │   (attempts+1, backoff)      ▼
+                      │                                  └─ expired, unknown ──▶ queued queued
+   attempts == 10 ──▶ failed ──&quot;Sweep now&quot; / CLI──▶ queued (attempts = 0)
+   outstanding below the automatic minimum ──▶ skipped ──&quot;Sweep now&quot;──▶ queued</code></pre></div>
+<p>Backoff after a counted failure: 30 s, 2 m, 10 m, 30 m, 1 h, 3 h, 6 h, 12 h, 24 h, then <code>failed</code>.</p>
+<h3 id="73-one-tick"><a class="anchor" href="#73-one-tick" aria-hidden="true" tabindex="-1">#</a>7.3 One tick</h3>
+<p>The sweeper has its own timer (<code>max(pollIntervalMs, 10 s)</code>), a <code>running</code> guard like the watcher, and is started and
+stopped from <code>src/index.ts</code> next to the watcher. Without a fee payer key it still runs step 1 and reports
+<code>enabled: false</code>.</p>
+<p><strong>Step 1, resolve open transactions</strong> (<code>sweep_txs.status IN (&#39;signed&#39;,&#39;broadcast&#39;)</code>), using <code>chain.txStatus</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>success</code></td>
+<td><code>sweep_txs</code>: <code>success</code>, <code>amount_moved</code>, <code>fee_sun</code>, <code>energy_used</code>. For the invoice token: <code>amount_swept += moved</code> (if that exceeds <code>amount_received</code>, keep it and force a scan), <code>swept_at = now</code>, <code>sweep_tx_id</code>, <code>deposit_changed_at = now</code> (forces a history scan), <code>sweep_status = &#39;swept&#39;</code>, then <code>reconcile</code> (re-queues if more arrived). Emit <code>invoice.swept</code>.</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td><code>sweep_txs</code>: <code>failed</code> with the reason. Invoice: <code>attempts + 1</code>, backoff or <code>failed</code>, <code>sweep_error</code>.</td>
+</tr>
+<tr>
+<td><code>pending</code></td>
+<td>Nothing.</td>
+</tr>
+<tr>
+<td><code>unknown</code> and <code>solidTime &gt; expiration + 60 s</code></td>
+<td><code>sweep_txs</code>: <code>dropped</code>. Invoice: <code>queued</code>, <code>attempts + 1</code>, next attempt now. A transaction cannot be included after its expiration, and the comparison uses the <strong>chain&#39;s</strong> solidified time, not the server clock, so a lagging node or a skewed clock cannot declare a live transaction dead. <code>dropped</code> rows are looked up once more an hour later; one that landed after all is corrected to <code>success</code> or <code>failed</code> for the fee accounting.</td>
+</tr>
+<tr>
+<td><code>unknown</code>, solidified time not past the expiration</td>
+<td>Nothing (wait).</td>
+</tr>
+</tbody></table>
+</div>
+<p><strong>Step 2, send queued sweeps</strong> (<code>sweep_status = &#39;queued&#39; AND sweep_next_attempt_at &lt;= now</code>, oldest first, at most
+5 per tick):</p>
+<ol>
+<li>No fee payer key: <code>sweep_error = &quot;FEE_PAYER_PRIVATE_KEY is not set&quot;</code>, next attempt in 5 minutes, attempts unchanged.</li>
+<li>Read the <strong>solidified</strong> balance <code>B</code> of the address through the lens (<code>solid: true</code>). With
+<code>outstanding = amount_received − amount_swept</code>:<ul>
+<li><code>B == 0</code>: the funds are gone, and the only place they can have gone is the destination (flush is permissionless).
+One reading is not enough to write that down. Set <code>deposit_changed_at = now</code>, retry in 15 s (attempts unchanged),
+and only when a complete history scan has run <strong>after</strong> that reading and <code>B</code> is still 0, and, while the newest
+confirmed transfer is less than 10 minutes old (a lagging solidity node reads exactly 0 for a fresh payment), a
+head-state lens reading is 0 as well: set
+<code>amount_swept = amount_received</code>, <code>sweep_status = &#39;swept&#39;</code>, <code>swept_at = now</code>, <code>sweep_error = NULL</code>, and emit
+<code>invoice.swept</code> with <code>sweep.tx_id = null</code> (it was not our transaction). No transaction is sent.</li>
+<li><code>0 &lt; B &lt; outstanding</code>: either the last transfer is not solidified at this node yet, or someone else flushed part
+of what the books expect. Retry in 15 s, attempts unchanged, for at most 10 minutes after the invoice&#39;s newest
+confirmed transfer. After that the chain is right and the books are corrected: <code>amount_swept = amount_received − B</code>,
+and the sweep continues with <code>B</code>. Without this limit an address that a stranger flushed and a customer then paid
+again would stay <code>queued</code> forever.</li>
+<li><code>B</code> is below the applicable minimum of 7.1 and the sweep is not forced: <code>skipped</code>.</li>
+</ul>
+</li>
+<li><code>chain.estimateFlush</code>. A revert is a counted failure with its reason (for example <code>TG: token did not move</code>).
+<strong>An estimate with <code>amount == 0</code> is never sent</strong>; handle it like <code>B == 0</code>. Flushing an empty, undeployed address
+would pay about 5 TRX to deploy a clone and move nothing.</li>
+<li>Compute the fee limit (section 3.5). Over the cap: counted failure, the error names the estimate and the cap.</li>
+<li><strong>Daily budget.</strong> <code>spent</code> = over this project&#39;s <code>sweep_txs</code> created in the last 24 hours: <code>fee_limit_sun</code> of open
+rows (<code>signed</code>, <code>broadcast</code>) plus <code>max(fee_sun, energy_used × energy price)</code> of <code>success</code> and <code>failed</code> rows
+(<code>dropped</code> rows cost nothing; counting energy keeps the cap meaningful when the fee wallet uses staked energy). If
+<code>spent + feeLimitSun &gt; projectDailyBudgetSun</code>: <code>sweep_error = &quot;daily sweep budget reached (X of Y TRX)&quot;</code>, next
+attempt in 15 minutes, <strong>attempts unchanged</strong>. Sweeps started from the CLI are exempt.</li>
+<li><code>chain.feeWallet(network)</code>. If it cannot cover <code>feeLimitSun</code> plus 1 TRX of bandwidth:
+<code>sweep_error = &quot;fee wallet T… has X TRX, needs about Y&quot;</code>, next attempt in 5 minutes, <strong>attempts unchanged</strong>
+(waiting for a top-up is not a failure).</li>
+<li><code>chain.prepareFlush</code>. A <code>TxVerificationError</code> is a counted failure and is logged at <code>error</code> level with the
+mismatch: it means the node returned something we did not ask for.</li>
+<li>In one DB transaction: insert <code>sweep_txs</code> (<code>status = &#39;signed&#39;</code>, <code>reason</code> = <code>paid</code> when the invoice is paid and
+nothing was swept yet, else <code>stray</code> or <code>manual</code>) and set the invoice to <code>broadcast</code> with <code>sweep_tx_id</code>.</li>
+<li><code>chain.broadcast</code>. Accepted: <code>sweep_txs.status = &#39;broadcast&#39;</code>. <code>retryable</code> error: leave it <code>signed</code>, step 1 decides
+once the expiration passes. Non-retryable rejection: <code>sweep_txs.status = &#39;failed&#39;</code>, invoice back to <code>queued</code> as a
+counted failure.</li>
+</ol>
+<p>A transaction that fails on-chain with <code>OUT_OF_ENERGY</code> has burned its whole fee limit. It is a counted failure, the
+next attempt re-estimates with a fresh fee limit, and the daily budget bounds the total.</p>
+<p>A crash between 8 and 9 leaves a <code>signed</code> row that was never sent. Step 1 turns it into <code>dropped</code> after its
+expiration and the sweep is rebuilt. A crash after 9 is resolved by step 1 normally.</p>
+<h3 id="74-double-sweeps-and-why-they-are-harmless"><a class="anchor" href="#74-double-sweeps-and-why-they-are-harmless" aria-hidden="true" tabindex="-1">#</a>7.4 Double sweeps, and why they are harmless</h3>
+<p>At most one open transaction per invoice and asset is enforced by <code>idx_sweep_txs_inflight</code>. If two flushes ever ran
+anyway (a third party, the CLI and the server at once), the second moves 0, emits nothing and costs a few thousand
+energy, because by then the clone is deployed. Funds can only arrive at <code>forwarder_destination</code>. The expensive case, a
+flush of an address that is empty <strong>and</strong> undeployed, is excluded by step 3.</p>
+<h3 id="75-manual-sweeps-and-other-assets"><a class="anchor" href="#75-manual-sweeps-and-other-assets" aria-hidden="true" tabindex="-1">#</a>7.5 Manual sweeps and other assets</h3>
+<div class="code" data-lang="ts"><pre><code class="language-ts">class Sweeper {
+  start(): void; stop(): void; tick(): Promise&lt;void&gt;;
+  reconcile(invoiceId: string): void;
+  /** &quot;Sweep now&quot;: re-queue the invoice token. `force` ignores the minimum. Returns the invoice. */
+  sweepNow(projectId: string, invoiceId: string, opts?: { force?: boolean }): InvoiceRow;
+  /** Recover TRX or another token from the deposit address. Sends one transaction and returns its id. */
+  recover(invoiceId: string, asset: Asset): Promise&lt;{ txId: string; amount: string }&gt;;
+  /** Used by the CLI: run one sweep and wait for the result. */
+  sweepAndWait(invoiceId: string, opts?: { force?: boolean; asset?: Asset; timeoutMs?: number }): Promise&lt;TxStatus &amp; { txId?: string }&gt;;
+  health(): SweeperHealth;
+}</code></pre></div>
+<p><code>sweepNow</code> resets attempts and queues (it sends nothing when the balance is 0, see step 2). Without <code>force</code> it accepts
+a failed sweep or a held balance of at least <code>SWEEP_MIN_AMOUNT</code>: that is the merchant deciding the amount is worth
+the fee, and it stays subject to the daily budget. <code>force</code> (anything below <code>SWEEP_MIN_AMOUNT</code>) is accepted only from a
+dashboard admin or the CLI. The fee wallet belongs to the operator and may be shared by many projects; a project&#39;s
+member or API key must not be able to spend 12 TRX of it to move a cent. A manual or forced sweep is
+remembered in an in-memory <code>Map</code> of invoice id to <code>&quot;manual&quot;</code> or <code>&quot;forced&quot;</code> that step 2 consults and clears: <code>manual</code>
+lowers the minimum to <code>SWEEP_MIN_AMOUNT</code> (so a held stray balance can be moved), <code>forced</code> removes it. After a restart
+the button simply has to be pressed again. <code>recover</code> estimates first
+and refuses when the amount is 0, logs the transaction in <code>sweep_txs</code> with <code>reason = &#39;recover&#39;</code>, and does not touch
+<code>sweep_status</code>. <code>recover</code> is admin-only because an arbitrary token contract can burn energy up to the fee limit.</p>
+<h3 id="76-fee-wallet-monitoring"><a class="anchor" href="#76-fee-wallet-monitoring" aria-hidden="true" tabindex="-1">#</a>7.6 Fee wallet monitoring</h3>
+<p><code>SweeperHealth</code>:</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">interface SweeperHealth {
+  enabled: boolean;                   // a fee payer key is configured
+  ok: boolean;                        // no failed sweeps, nothing queued for more than 30 min, no wallet &#39;empty&#39;
+  queued: number; in_flight: number; failed: number;
+  held: number;                       // skipped: balances waiting below the automatic minimum
+  budget_exhausted: string[];         // project ids whose daily budget is used up
+  oldest_queued_at: string | null;
+  last_error: string | null;
+  fee_wallet: { address: string; networks: Partial&lt;Record&lt;Network, { balance_trx: string; energy_available: number; level: &quot;ok&quot; | &quot;low&quot; | &quot;empty&quot; }&gt;&gt; } | null;
+}</code></pre></div>
+<p>Only networks with forwarder invoices are queried. A level change is logged once (<code>warn</code> for <code>low</code>, <code>error</code> for
+<code>empty</code>). <code>/health</code> gains a <code>sweeper</code> object but its HTTP status still depends on the watcher only: a stuck sweeper does
+not lose payments, and restarting the container would not fix it.</p>
+<h2 id="8-api-webhooks-dashboard-checkout"><a class="anchor" href="#8-api-webhooks-dashboard-checkout" aria-hidden="true" tabindex="-1">#</a>8. API, webhooks, dashboard, checkout</h2>
+<h3 id="81-invoice-json-srcserializets"><a class="anchor" href="#81-invoice-json-srcserializets" aria-hidden="true" tabindex="-1">#</a>8.1 Invoice JSON (<code>src/serialize.ts</code>)</h3>
+<p>Added to <code>invoiceToJson</code> (authenticated API and webhooks):</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;deposit_mode&quot;: &quot;forwarder&quot;,
+  &quot;amount_received&quot;: &quot;50&quot;,
+  &quot;sweep&quot;: {
+    &quot;status&quot;: &quot;swept&quot;,
+    &quot;tx_id&quot;: &quot;…&quot;, &quot;tx_url&quot;: &quot;https://nile.tronscan.org/#/transaction/…&quot;,
+    &quot;amount_swept&quot;: &quot;50&quot;, &quot;swept_at&quot;: &quot;2026-12-05T10:00:00.000Z&quot;,
+    &quot;attempts&quot;: 0, &quot;error&quot;: null
+  },
+  &quot;forwarder&quot;: { &quot;factory&quot;: &quot;T…&quot;, &quot;destination&quot;: &quot;T…&quot;, &quot;salt&quot;: &quot;0x…&quot; }
+}</code></pre></div>
+<ul>
+<li><code>deposit_mode</code> is always present. <code>amount_received</code> is always present (<code>&quot;0&quot;</code> when nothing arrived; in amount mode it
+mirrors <code>amount_paid</code>).</li>
+<li><code>sweep</code> is <code>null</code> when <code>sweep_status</code> is <code>NULL</code>. <code>forwarder</code> is <code>null</code> in amount mode.</li>
+<li><code>pay_address</code> is the deposit address, <code>amount_due</code> equals <code>amount</code>.</li>
+</ul>
+<p>Added to <code>invoiceToPublicJson</code> (checkout): <code>deposit_mode</code>, <code>amount_received</code>, <code>amount_detected</code>, <code>amount_remaining</code>
+(<code>max(0, amount_due - amount_detected)</code>). Not <code>forwarder</code> or <code>sweep</code>: the checkout has no use for them. (The salt is
+not a secret, see D4. Nothing may be built on the assumption that it is.)</p>
+<p><code>projectToJson</code> adds <code>deposit_mode</code> and <code>forwarder_factory</code>.</p>
+<h3 id="82-routes"><a class="anchor" href="#82-routes" aria-hidden="true" tabindex="-1">#</a>8.2 Routes</h3>
+<p>Project scope (<code>src/routes/project-api.ts</code>, so both <code>/api/v1</code> and <code>/dashboard/api/projects/:pid</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>POST</code></td>
+<td><code>/invoices/:id/accept</code></td>
+<td>Body <code>{ &quot;force&quot;?: boolean }</code>. Settle a forwarder invoice manually with what it received (6.2). <code>409 needs_confirmation</code> for an underpaid, late or duplicate payment without <code>force</code>; <code>409 invalid_state</code> otherwise.</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/invoices/:id/sweep</code></td>
+<td>Body <code>{ &quot;force&quot;?: boolean }</code>. &quot;Sweep now&quot; for the invoice token. Returns the invoice. <code>409</code> in amount mode. <code>force</code> (below <code>SWEEP_MIN_AMOUNT</code>) is honoured only for a dashboard <strong>admin</strong> session; an API key or a member session gets <code>403 forbidden</code> (7.5).</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/invoices/:id/sweeps</code></td>
+<td>The invoice&#39;s <code>sweep_txs</code> (id, link, asset, reason, status, amounts, fee, error, times).</td>
+</tr>
+</tbody></table>
+</div>
+<p><code>ListQuery</code> gains <code>sweep_status</code>. The CSV export gains <code>deposit_mode</code>, <code>pay_address</code>, <code>amount_received</code>,
+<code>sweep_status</code>, <code>sweep_tx_id</code>. <code>/transfers</code> adds <code>to_address</code> to each row.</p>
+<p>Dashboard (<code>src/routes/dashboard.ts</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Who</th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GET</code></td>
+<td><code>/projects/:pid/forwarder</code></td>
+<td>members</td>
+<td><code>{ deposit_mode, factory, requirements: { ok, checks } | null, fee_wallet: { address, level } | null, sweeps: { queued, in_flight, failed } }</code>. <code>?requirements=0</code> answers from the database only (<code>requirements: null</code>). Own rate limit of 60 per minute.</td>
+</tr>
+<tr>
+<td><code>PATCH</code></td>
+<td><code>/projects/:pid/settings</code></td>
+<td>admin for this field</td>
+<td>accepts <code>deposit_mode</code>. Add it to <code>ADMIN_ONLY</code> and <code>ENV_MANAGED</code>. Enabling runs <code>requirements()</code> and answers <code>409 forwarder_requirements</code> with the failing checks; on success it stores <code>deposit_mode</code> and <code>forwarder_factory</code>.</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/admin/forwarder</code></td>
+<td>admin</td>
+<td><code>{ fee_payer: { configured, address }, networks: { &lt;n&gt;: { factory, verified, energy_price_sun, fee_wallet, sweeps, avg_fee_trx } } }</code></td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/admin/invoices/:id/recover</code></td>
+<td>admin</td>
+<td>Body <code>{ &quot;asset&quot;: &quot;trx&quot; | &quot;&lt;token address&gt;&quot; }</code>. Calls <code>Sweeper.recover</code>.</td>
+</tr>
+</tbody></table>
+</div>
+<p><code>/me</code> adds <code>sweeper</code>: <code>sweeper.health()</code> for admins, and for members <code>sweeper.summaryFor(their projects)</code> (counts and
+budget state of their own projects; no last error, no fee wallet balances, no other projects&#39; ids). <code>ProjectService.update</code> accepts <code>depositMode</code> and <code>forwarderFactory</code>; changing
+<code>network</code> while in forwarder mode requires a factory for the new network, otherwise it throws. <code>syncLegacyProject</code>
+applies <code>DEPOSIT_MODE</code> and the configured factory.</p>
+<h3 id="83-webhooks"><a class="anchor" href="#83-webhooks" aria-hidden="true" tabindex="-1">#</a>8.3 Webhooks</h3>
+<ul>
+<li>New event <strong><code>invoice.swept</code></strong>: sent when a sweep transaction for the invoice token is confirmed with an amount
+greater than zero, and when the gateway establishes that someone else flushed the address (then
+<code>sweep.tx_id</code> is <code>null</code>). <code>data.invoice.sweep</code> carries the transaction. Add it to <code>InvoiceEventType</code>, <code>DELIVERED_EVENTS</code>
+and the SDK&#39;s <code>WebhookEventType</code>. <code>InvoiceService</code> gets <code>notify(id, event)</code> for the sweeper to emit it.</li>
+<li>No other new events. <code>invoice.confirming</code>, <code>invoice.paid</code> and <code>invoice.expired</code> behave as today and now carry
+<code>amount_received</code>, <code>sweep</code> and <code>forwarder</code>.</li>
+<li>Guidance for stores (docs): fulfil on <code>invoice.paid</code>. At that point the funds are confirmed at an address whose only
+exit is the store&#39;s wallet. <code>invoice.swept</code> is for accounting.</li>
+</ul>
+<p>SDK (<code>sdk/src/index.ts</code>): add the new <code>Invoice</code> fields and the event type. <code>coversOrderTotal</code> is unchanged.</p>
+<h3 id="84-dashboard-ui-srcviewsadmints-publicadminjs-publicadmincss"><a class="anchor" href="#84-dashboard-ui-srcviewsadmints-publicadminjs-publicadmincss" aria-hidden="true" tabindex="-1">#</a>8.4 Dashboard UI (<code>src/views/admin.ts</code>, <code>public/admin.js</code>, <code>public/admin.css</code>)</h3>
+<p>No inline scripts, every interpolated value through <code>esc()</code>.</p>
+<ul>
+<li><strong>Settings → new card &quot;How customers pay&quot;</strong> (after the wallet card). Two radio options: <em>Unique amount (default)</em>
+and <em>Address per invoice (forwarder)</em>, each with one line of explanation. Under the second: the requirements
+checklist from <code>/projects/:pid/forwarder</code> (a tick or a cross and the message for each), the factory address, and the
+fee wallet address with its level, the fixed notice &quot;Use a wallet you control…&quot; (5.2) and one line on cost (&quot;each
+payment costs the fee wallet about 11 to 13 TRX&quot;). Admins get a <em>Save</em> button, disabled until every check passes. Members see the
+card read-only. Env-managed projects show &quot;Set by DEPOSIT_MODE in the server environment&quot;. Changing the wallet
+while in forwarder mode shows a note: existing invoices keep paying the old wallet.</li>
+<li><strong>Invoices table → new &quot;Sweep&quot; column</strong>, shown when the project is in forwarder mode or any listed invoice is.
+Badges: <code>queued</code>, <code>sweeping</code> (broadcast), <code>swept ↗</code> (links to <code>sweep.tx_url</code>), <code>failed</code> (title = <code>sweep.error</code>),
+<code>held</code> (skipped: below the automatic sweep minimum, title = amount at the address), <code>—</code>. The amount cell shows <code>received / due</code> when <code>amount_received</code> differs from <code>amount_due</code>, with
+a tag: <code>partial</code>, <code>paid late</code> (expired and <code>amount_received &gt;= amount_due</code>) or <code>overpaid</code>. Row actions: <strong>Accept</strong>
+(when <code>acceptDeposit</code> would succeed), <strong>Sweep now</strong> (when status is <code>failed</code>, <code>skipped</code>, or unswept funds remain; for a balance below <code>SWEEP_MIN_AMOUNT</code> the
+button is shown to admins only and sends <code>force</code>),
+and for admins <strong>Recover…</strong> (dialog: TRX or a token address).</li>
+<li><strong>Admin view → &quot;Fee wallet&quot; card</strong> (from <code>/admin/forwarder</code>): address with copy button, and per network the balance
+in TRX, available energy, level pill (<code>ok</code> / <code>low</code> / <code>empty</code> / <code>not configured</code>), factory address and whether it is
+verified, queued / in-flight / failed sweep counts, and the average fee of the last 20 sweeps. When no key is
+configured the card says how to create one (<code>npm run admin -- fee-wallet new</code>).</li>
+<li><strong>Header pill</strong>: next to <em>Live</em>, a warning state when <code>sweeper.ok</code> is false, with <code>last_error</code> as the title. A
+project whose daily sweep budget is used up shows a banner on its invoices page (&quot;Sweeps are paused until … :
+the daily fee budget is reached. Funds stay safe at their addresses.&quot;).</li>
+<li><strong>New invoice dialog</strong>: in forwarder mode the result shows the deposit address and the round amount.</li>
+</ul>
+<h3 id="85-checkout-srcviewscheckoutts-publiccheckoutjs-srcviewsi18nts"><a class="anchor" href="#85-checkout-srcviewscheckoutts-publiccheckoutjs-srcviewsi18nts" aria-hidden="true" tabindex="-1">#</a>8.5 Checkout (<code>src/views/checkout.ts</code>, <code>public/checkout.js</code>, <code>src/views/i18n.ts</code>)</h3>
+<ul>
+<li><code>data-mode=&quot;forwarder&quot;</code> on <code>&lt;body&gt;</code>. The amount is shown round, with at least two decimals and no highlighted
+digits (<code>&lt;mark&gt;</code> is not rendered). Label <code>sendAmount</code> (&quot;Send&quot;) instead of <code>sendExactly</code>.</li>
+<li>Hint <code>hintForwarder</code>: &quot;This address is only for this payment. Send {amount} {symbol} on TRON (TRC-20). Do not send
+any other coin or token to it.&quot;</li>
+<li>The QR code already encodes <code>pay_address</code>, which is now the deposit address. The route is unchanged.</li>
+<li>Partial payments: a banner <code>partialReceived</code> (&quot;Received {received} of {amount} {symbol}. Send the remaining
+{remaining}.&quot;) driven by the status poll (<code>amount_detected</code>, <code>amount_remaining</code>). The TronLink button and the
+copy-amount button use <code>amount_remaining</code> once something was received.</li>
+<li>Footer <code>footerForwarder</code>: &quot;Non-custodial · this address can only pay out to the merchant&#39;s wallet · Powered by&quot;.</li>
+<li>New keys in <strong>both</strong> <code>en</code> and <code>ar</code>: <code>sendAmount</code>, <code>hintForwarder</code>, <code>partialReceived</code>, <code>footerForwarder</code>.</li>
+<li>Document for merchants: a first-time recipient address costs the <strong>sender</strong> more energy for a USDT transfer (about
+130k instead of 65k) when paying from a self-custody wallet. Exchange withdrawals have a flat fee and are unaffected.</li>
+</ul>
+<h2 id="9-test-plan"><a class="anchor" href="#9-test-plan" aria-hidden="true" tabindex="-1">#</a>9. Test plan</h2>
+<p>Nothing in the test suite touches the network. <code>npm test</code> and <code>npm run typecheck</code> must pass.</p>
+<h3 id="91-testhelpersts-fakechain-extensions"><a class="anchor" href="#91-testhelpersts-fakechain-extensions" aria-hidden="true" tabindex="-1">#</a>9.1 <code>test/helpers.ts</code>: <code>FakeChain</code> extensions</h3>
+<p><code>FakeChain</code> keeps implementing <code>TransferSource</code> and additionally implements <code>ForwarderChain</code>:</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">class FakeChain implements TransferSource, ForwarderChain {
+  feePayer = &quot;TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC&quot;;
+  feeBalanceSun = 1_000_000_000;            // 1000 TRX
+  sweepFeeSun = 12_000_000;                 // charged per mined sweep
+  balanceCalls: { holders: number; solid: boolean }[] = [];
+  estimateFailure?: string;                 // makes estimateFlush return ok: false
+  broadcastError?: TronRpcError;            // makes broadcast throw
+  dropBroadcasts = false;                   // accepted but never mined
+  revertSweeps = false;                     // mined as failed
+  invalidFactory = false;                   // verifyFactory throws
+  lensFails = false;                        // balances() throws, like the reverting lens
+  historyLagMs = 0;                         // incomingTransfers hides transfers newer than this (late indexing)
+  chainTime?: number;                       // solidTime(); defaults to the test clock
+
+  pay(invoice: { pay_address: string }, value: string, opts?: { at?: number; confirmed?: boolean; txId?: string }): RawTransfer;
+  /** Executes broadcast sweeps: empties the address, records the transfer to the destination, charges the fee. */
+  mineSweeps(): void;
+  /** Someone else flushes the address (permissionless flush). */
+  thirdPartyFlush(address: string): void;
+  balanceOf(address: string, solid: boolean): bigint;   // confirmed (+ unconfirmed when !solid) in, minus flushed
+}</code></pre></div>
+<p>Mined sweeps and <code>thirdPartyFlush</code> are also pushed into <code>confirmed</code> as a transfer <strong>from the deposit address to the
+destination wallet</strong>, so the flush-arrival rule of 6.3 is exercised (not matched, not unmatched, forces a scan). <code>setup({ forwarder: true })</code> adds <code>FEE_PAYER_PRIVATE_KEY</code> (key <code>0x00…01</code>),
+<code>FORWARDER_FACTORY_NILE</code>, <code>DEPOSIT_MODE=forwarder</code>, passes the fake as <code>forwarderChain</code> to <code>buildApp</code>, awaits
+<code>forwarders.refresh()</code>, and returns <code>sweeper</code> and <code>forwarders</code>. <code>AppOptions</code> gains <code>forwarderChain?: ForwarderChain</code>
+and <code>rpcFetch?: typeof fetch</code>.</p>
+<h3 id="92-testcontractstestts-solc--ethereumjsevm-hardforklondon"><a class="anchor" href="#92-testcontractstestts-solc--ethereumjsevm-hardforklondon" aria-hidden="true" tabindex="-1">#</a>9.2 <code>test/contracts.test.ts</code> (solc + <code>@ethereumjs/evm</code>, <code>Hardfork.London</code>)</h3>
+<p>Compiles <code>contracts/</code> once in <code>beforeAll</code> (60 s timeout) with the fixed settings. Notes from the prototype:
+<code>solc.compile(JSON.stringify(input))</code> with every source keyed by its path relative to <code>contracts/</code> resolves the
+<code>import &quot;./TronGateForwarder.sol&quot;</code>. For execution: <code>createEVM({ common: new Common({ chain: Mainnet, hardfork: Hardfork.London }) })</code>, deploy and call with <code>evm.runCall({ caller, to?, data, value?, gasLimit })</code>, read
+<code>createdAddress</code> and <code>execResult.{ exceptionError, returnValue, executionGasUsed, logs }</code>, fund accounts with
+<code>evm.stateManager.putAccount(address, createAccount({ balance }))</code>. The TypeScript derivation is compared with the
+EVM by passing <code>prefix = 0xff</code>.</p>
+<ul>
+<li>The committed artifact equals a fresh compile (bytecode, ABI, immutable ranges). This keeps the JSON honest.</li>
+<li>No <code>PUSH0</code> in any bytecode (walk the opcodes, skip push data). No <code>SELFDESTRUCT</code> or <code>DELEGATECALL</code> in the forwarder.</li>
+<li>Factory deploys; <code>create2Prefix()</code> is <code>0xff</code> on the EVM; the probe exists.</li>
+<li><code>forwarderAddress()</code> equals <code>src/tron/create2.ts</code> with prefix 0xff; <code>forwarderAddressWithPrefix(0x41, …)</code> equals it
+with prefix 0x41; <code>cloneCodeHash()</code> equals <code>cloneCodeHash(implementation)</code>.</li>
+<li>Deployed clone code is exactly <code>363d3d373d3d3d363d73 ++ implementation ++ 5af43d82803e903d91602b57fd5bf3</code>.</li>
+<li>USDT-like token that returns false: fund the counterfactual address, <code>flush</code> deploys and moves everything, emits
+<code>ForwarderDeployed</code> and <code>Flushed</code>, returns the amount.</li>
+<li>Second <code>flush</code> returns 0, emits nothing, does not revert. Top-up then <code>flush</code> moves the new balance.</li>
+<li><code>LyingToken</code> reverts <code>TG: token did not move</code>. Frozen token reverts. Balance stays.</li>
+<li>Destination binding: <code>(destination2, salt)</code> is a different address and cannot touch the first address&#39;s funds.</li>
+<li>Direct <code>flushToken</code> / <code>flushTRX</code> on a clone and on the logic contract revert <code>TG: only factory</code>.</li>
+<li>Zero destination reverts.</li>
+<li><code>flushTRX</code> for an address funded before deployment and for value sent to a deployed clone; a receiver that rejects
+value reverts <code>TG: TRX send failed</code>.</li>
+<li><code>flushMany</code> with a mix of funded and empty addresses.</li>
+<li><code>ReentrantToken</code> (re-enters <code>factory.flush</code> from <code>transfer</code>) cannot move funds anywhere but the destination.</li>
+<li><code>balancesOf</code> returns balances in order, and reverts <code>TG: balanceOf failed</code> for a token whose <code>balanceOf</code> reverts and
+for a token address without code.</li>
+<li><code>flush</code> of an empty <strong>undeployed</strong> address deploys the clone and returns 0. The test records the gas so the cost the
+sweeper avoids (7.3 step 3) stays documented.</li>
+<li>Gas guard: deploy + flush under 70,000 execution gas and a flush of a deployed address under 15,000 with the mock.</li>
+</ul>
+<h3 id="93-testcreate2testts"><a class="anchor" href="#93-testcreate2testts" aria-hidden="true" tabindex="-1">#</a>9.3 <code>test/create2.test.ts</code></h3>
+<p>The five vector layers of section 2.3 (including the leading-zero vectors and the salt derivation), base58 round trips, the key vectors, and input validation (wrong lengths throw).</p>
+<h3 id="94-testtron-txtestts-fake-fetch"><a class="anchor" href="#94-testtron-txtestts-fake-fetch" aria-hidden="true" tabindex="-1">#</a>9.4 <code>test/tron-tx.test.ts</code> (fake <code>fetch</code>)</h3>
+<ul>
+<li>Decode the real fixture of section 3.3; <code>verifyTriggerTx</code> accepts it with the matching expectation, and re-encoding
+the decoded fixture reproduces <code>raw_data_hex</code> exactly.</li>
+<li>Each tampering is rejected: wrong <code>txID</code>, other contract address, other owner, changed <code>data</code>, selector outside the
+allow-list, <code>call_value</code> set, <code>call_token_value</code> or <code>token_id</code> set, <code>fee_limit</code> mismatch, <strong><code>fee_limit</code> of
+<code>2^32 + x</code></strong> (the 32-bit truncation case), a fee limit above <code>maxFeeLimitSun</code>, a second contract, an extra top-level
+field, a repeated field and an unknown field inside the contract and inside <code>TriggerSmartContract</code>, <code>Permission_id</code>,
+a non-canonical varint, trailing bytes, a <code>TransferContract</code> (type 1) with a valid hash, an expiration too far in
+the future. An expiration in the past is accepted (harmless, and it must not depend on the server clock).</li>
+<li><code>TronSigner</code>: the fixture signature with key <code>0x00…01</code> is reproduced exactly; the recovered address matches; a
+plain <code>UnsignedTx</code> is not accepted by the type, and an object cast to <code>VerifiedTx</code> that did not pass <code>tx.ts</code> is
+rejected at run time; the key does not appear in <code>JSON.stringify(signer)</code> or <code>util.inspect</code>.</li>
+<li><code>verifyDeployTx</code>: accepts artifact bytecode, rejects other bytecode, checks the contract address formula
+(txID <code>08ef158cd4a4d53c13c07548bb9098ce3fa931c793e0a39857f8abac19efbcf0</code> + owner key-1 address →
+<code>41de3cd07e63cebc686e0e3ac68a1bf3984509e1fc</code>, <strong>Verified</strong>).</li>
+<li><code>TronRpc</code>: constant call OK and revert shapes; broadcast mapping for every row of the table in 3.2; <code>{}</code> handling for
+<code>transactionInfo</code> and <code>account</code>; retries on 429 for reads and none for <code>broadcast</code>; API key header only when set.</li>
+<li><code>TronForwarderChain.verifyFactory</code>: passes on consistent fake responses and fails on each of the five checks.</li>
+<li><code>loadConfig</code>: key and file handling, mutual exclusion, bad hex, <code>DEPOSIT_MODE=forwarder</code> without a key.</li>
+</ul>
+<h3 id="95-testflowtestts-new-describeforwarder-mode-blocks"><a class="anchor" href="#95-testflowtestts-new-describeforwarder-mode-blocks" aria-hidden="true" tabindex="-1">#</a>9.5 <code>test/flow.test.ts</code>: new <code>describe(&quot;forwarder mode&quot;)</code> blocks</h3>
+<p>Invoices and API:</p>
+<ul>
+<li>Creates an invoice with a round <code>amount_due</code>, a unique <code>pay_address</code> that equals <code>forwarderAddress(...)</code> of the
+returned <code>forwarder</code> fields, and no <code>forwarder</code>/<code>sweep</code> in the public status JSON.</li>
+<li>100 invoices for the same amount all succeed with distinct addresses (no slot exhaustion).</li>
+<li><code>503 forwarder_unavailable</code> when the factory is not registered; <code>400 amount_too_small</code> below the minimum.</li>
+<li><code>forwarder.salt</code> equals <code>forwarderSaltForInvoice(id)</code>; the address can be recomputed from the invoice id, the wallet
+and the factory alone.</li>
+<li><code>503 too_many_open_invoices</code> at the cap; repeating an existing order&#39;s request is still answered with its invoice.</li>
+<li>Amount-mode projects behave exactly as before (the existing tests stay untouched and green).</li>
+</ul>
+<p>Watcher:</p>
+<ul>
+<li><code>pending → confirming → paid</code> with a round amount; webhooks <code>invoice.confirming</code>, <code>invoice.paid</code>.</li>
+<li>Two invoices of the same amount: a payment to one address settles only that invoice.</li>
+<li>Partial payment stays <code>pending</code> with <code>amount_received</code>; a top-up settles it; <code>amount_paid</code> is the total.</li>
+<li>Partial at expiry (an amount of at least <code>SWEEP_STRAY_MIN_AMOUNT</code>): <code>expired</code>, funds swept as stray, <strong>Accept</strong> with
+<code>force</code> turns it <code>paid</code> with <code>settled_manually</code>.</li>
+<li>Payment completed after <code>expires_at</code>: stays <code>expired</code>, attributed, swept; <strong>Accept</strong> works.</li>
+<li>Payment sent in time but detected after expiry: <code>expired → paid</code>.</li>
+<li>Overpayment and a second transfer after <code>paid</code>: attributed, <code>amount_received &gt; amount_paid</code>, swept.</li>
+<li>Rate-limit shape: 150 open invoices with no activity cause 2 <code>balances</code> calls and 0 history queries per tick; one
+payment causes history queries for that address only.</li>
+<li>A sweep arriving at the wallet is not recorded as an unmatched transfer.</li>
+<li>Warm and cold tiers: an expired invoice is still found when funds arrive a day later.</li>
+<li>Third-party flush between polls, and before the very first lens poll: the flush arriving at the wallet forces a scan
+and the payment is settled then, not only at expiry.</li>
+<li>A forwarder address receives exactly the amount of an open amount-mode invoice on the same wallet and is swept: the
+amount-mode invoice is <strong>not</strong> settled (no double credit).</li>
+<li>Late indexing (<code>historyLagMs</code> = 20 minutes after the lens saw the balance): the address keeps being scanned and the
+invoice is settled when the transfer appears; <code>deposits_unreconciled</code> counts it meanwhile.</li>
+<li><code>lensFails</code>: no balance is overwritten, the tick fails, nothing is marked swept.</li>
+<li>More transfers to one address than a single fetch returns: the cursor advances and a payment after the dust is found.</li>
+<li>Zero-value transfers are ignored (no row, no status change).</li>
+<li>An unconfirmed transfer that never confirms stops counting towards <code>amount_detected</code> after 30 minutes.</li>
+<li>An address older than 180 days is still checked (archive tier) and a payment to it is attributed.</li>
+<li>An expired invoice whose order was re-issued and paid is not settled automatically by an in-time payment found
+later; <strong>Accept</strong> without <code>force</code> answers <code>needs_confirmation</code>.</li>
+</ul>
+<p>Sweeper:</p>
+<ul>
+<li>Paid invoice: <code>queued → broadcast → swept</code>, <code>invoice.swept</code> webhook, <code>amount_swept</code>, <code>sweep.tx_url</code>.</li>
+<li>Nothing is sent before the balance is solidified.</li>
+<li>Estimate revert: backoff schedule, <code>failed</code> after 10 attempts, <strong>Sweep now</strong> resets and succeeds.</li>
+<li>Fee wallet too low: stays <code>queued</code> with the error, attempts unchanged, proceeds after a top-up.</li>
+<li>No fee payer key: invoices are created and paid, sweeps wait, <code>sweeper.enabled</code> is false.</li>
+<li>Broadcast with unknown fate (<code>retryable</code>), transaction never mined: after expiration it is <code>dropped</code> and rebuilt;
+never two open transactions for one invoice.</li>
+<li>Broadcast with unknown fate, transaction mined anyway: resolved as <code>success</code>, no second transaction.</li>
+<li>Mined failure (<code>revertSweeps</code>): counted failure, retried.</li>
+<li>Address already flushed by a third party: marked <code>swept</code> without a transaction.</li>
+<li>Dust: below <code>SWEEP_MIN_AMOUNT</code> is <code>skipped</code>; a forced sweep works for an admin and answers <code>403</code> for a member and for
+an API key.</li>
+<li>Griefing: 1 USDT sent to each of 50 expired invoices causes <strong>zero</strong> transactions and no fee; every invoice shows
+<code>held</code>. A stray balance of <code>SWEEP_STRAY_MIN_AMOUNT</code> is swept. A member&#39;s <em>Sweep now</em> moves a held balance.</li>
+<li>Daily budget: once a project&#39;s budget is used up its sweeps wait with the error text and unchanged attempts, another
+project still sweeps, and the first resumes when the window moves on.</li>
+<li>A dry run that reports <code>amount == 0</code> is never broadcast.</li>
+<li><code>0 &lt; B &lt; outstanding</code> (a stranger flushed, then a second payment arrived): after 10 minutes the books are corrected
+and the remaining balance is swept.</li>
+<li>A transaction is declared <code>dropped</code> by chain time: with the server clock far ahead and <code>chainTime</code> before the
+expiration, nothing is rebuilt.</li>
+<li>An address flushed by a third party emits <code>invoice.swept</code> with <code>sweep.tx_id = null</code>.</li>
+<li>A wallet change after invoice creation: the sweep still targets the snapshot destination.</li>
+<li>Simulated payment: no sweep is queued.</li>
+</ul>
+<p>Dashboard (<code>test/projects.test.ts</code>): only admins can change <code>deposit_mode</code>; enabling with failing requirements answers
+<code>409 forwarder_requirements</code>; <code>/admin/forwarder</code> never contains the private key; members can read
+<code>/projects/:pid/forwarder</code>; migration from a v4 database keeps old invoices in amount mode.</p>
+<h2 id="10-docs-threat-model-rollout"><a class="anchor" href="#10-docs-threat-model-rollout" aria-hidden="true" tabindex="-1">#</a>10. Docs, threat model, rollout</h2>
+<h3 id="101-documentation-changes"><a class="anchor" href="#101-documentation-changes" aria-hidden="true" tabindex="-1">#</a>10.1 Documentation changes</h3>
+<ul>
+<li><strong><code>AGENTS.md</code></strong>: replace &quot;The server must never hold private keys.&quot; with: &quot;The server never holds a merchant
+wallet&#39;s keys. The only key it may hold is the optional fee-payer key (<code>FEE_PAYER_PRIVATE_KEY</code>). It pays TRX for
+sweeps and cannot move customer funds anywhere except to a project&#39;s own wallet. The signer signs only transactions
+that passed <code>src/tron/tx.ts</code> verification; never add another signing path.&quot; Add: &quot;Contracts live in <code>contracts/</code>.
+After editing them run <code>npm run contracts:build</code> and commit <code>contracts/artifacts/forwarders.json</code>.&quot; and
+&quot;Forwarder-mode behaviour is tested in <code>test/flow.test.ts</code> with <code>FakeChain</code>; contracts in <code>test/contracts.test.ts</code>.&quot;</li>
+<li><strong><code>README.md</code></strong>: a Features bullet and a &quot;Two ways to match payments&quot; section (comparison table: amount shown,
+keys on the server, cost per payment, partial payments, setup); the new env table rows; API additions; the
+<code>invoice.swept</code> event; the updated Security model (below); measured costs from Nile. The &quot;Non-custodial&quot; bullet
+becomes mode-aware: in amount mode the server has no keys at all; in forwarder mode it has one fee key that cannot
+redirect funds. The section also says, plainly: each payment costs the fee wallet about 11 to 13 TRX; use a wallet
+you control as the project wallet (some exchanges do not credit deposits sent by contracts); send only the payment
+token to a deposit address (TRX is recoverable, other TRC-20 tokens are recoverable, TRC-10 tokens are not); small
+stray balances are held at their address until <em>Sweep now</em>.</li>
+<li><strong><code>SECURITY.md</code></strong>: scope gains &quot;anything that lets the fee-payer key, the server or a third party move funds from a
+deposit address to anywhere but the project wallet, or makes the gateway derive an address that cannot be flushed&quot;.
+Operator checklist gains: keep the fee wallet balance small and keep nothing else in it, never use a merchant
+wallet&#39;s key as the fee key, use <code>FEE_PAYER_PRIVATE_KEY_FILE</code>, back up the database, and know that
+<code>recover-forwarder</code> can flush any address from its invoice id if the database is ever lost.</li>
+<li><strong><code>.env.example</code></strong>: a &quot;Forwarder mode (optional)&quot; block with the variables of section 5.1.</li>
+<li><strong><code>skills/trongate-deploy/SKILL.md</code></strong>: enabling forwarder mode (create the fee wallet, fund it, factory, toggle,
+optional energy staking or delegation), monitoring the fee wallet. <strong><code>skills/trongate-integrate/SKILL.md</code></strong>: round
+amounts, new fields, <code>invoice.swept</code> is informational. <strong><code>skills/trongate-test-payments/SKILL.md</code></strong>: partial, late
+and over payments, and how to watch a sweep on Nile.</li>
+<li><strong><code>contracts/README.md</code></strong>: what the two contracts do, the address formula, and <strong>how to flush by hand</strong>: open the
+factory on Tronscan, <em>Write contract</em>, <code>flush(destination, salt, token)</code> with the values from the invoice&#39;s
+<code>forwarder</code> object or the <code>forwarders</code> CSV, or with <code>salt = keccak256(&quot;TronGate forwarder salt v1:&quot; + invoice id)</code>
+when only the invoice id is left. Any wallet can do it, the funds go to <code>destination</code>.</li>
+<li><strong><code>docs/design/forwarders.md</code></strong>: this file, kept as the design record.</li>
+</ul>
+<h3 id="102-threat-model"><a class="anchor" href="#102-threat-model" aria-hidden="true" tabindex="-1">#</a>10.2 Threat model</h3>
+<p>Assets: customer payments in flight (at deposit addresses), the merchant wallet, the fee wallet&#39;s TRX.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Threat</th>
+<th>Outcome</th>
+<th>Why / mitigation</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>T1</td>
+<td>Fee-payer key stolen</td>
+<td>The attacker can spend the fee wallet&#39;s TRX and call <code>flush</code>. <strong>No customer funds are lost or redirected.</strong></td>
+<td>The key has no role in any contract. <code>flush</code> pays only the bound destination. Keep the balance small, rotate by setting a new key (no on-chain change needed).</td>
+</tr>
+<tr>
+<td>T2</td>
+<td>Server or database fully compromised</td>
+<td>Same as amount mode for <strong>new</strong> invoices (the attacker can show any address or lie about statuses). Funds already at deposit addresses still only move to the wallet they were created for.</td>
+<td>The destination is in the address. Stores fulfil on signed webhooks and can cross-check <code>tx_id</code>. Future work: an SDK helper that recomputes <code>pay_address</code> from <code>forwarder</code> and the store&#39;s own wallet.</td>
+</tr>
+<tr>
+<td>T3</td>
+<td>TronGrid lies or is intercepted while building a transaction</td>
+<td>The transaction is rejected locally and nothing is signed.</td>
+<td><code>verifyTriggerTx</code> rebuilds the transaction from what we asked for and compares it byte for byte with what the node returned, so nothing we did not ask for can ride along (including a larger fee limit hidden behind a parser quirk). The signer accepts only objects that <code>tx.ts</code> verified, checked at run time.</td>
+</tr>
+<tr>
+<td>T4</td>
+<td>TronGrid lies about transfers or balances</td>
+<td>Wrong statuses, as today. No funds move wrongly.</td>
+<td>Unchanged trust assumption of the read path. Only solidified transfers settle invoices.</td>
+</tr>
+<tr>
+<td>T5</td>
+<td>Wrong factory address configured</td>
+<td>Would strand funds.</td>
+<td>Addresses are derived only from factories that passed <code>verifyFactory</code> (code comparison and live probes).</td>
+</tr>
+<tr>
+<td>T6</td>
+<td>Wrong CREATE2 formula</td>
+<td>Would strand funds.</td>
+<td>0x41 confirmed against a real mainnet contract; hand-computed vectors; constructor probe; <code>require(created == forwarder)</code>; on-chain versus off-chain probe; Nile soak.</td>
+</tr>
+<tr>
+<td>T7</td>
+<td>Dust or spam deposits to drain the fee wallet</td>
+<td>Bounded, and never profitable for the attacker.</td>
+<td>Only the funds that paid an invoice are swept from <code>SWEEP_MIN_AMOUNT</code>. Any other balance needs <code>SWEEP_STRAY_MIN_AMOUNT</code> (more than a sweep costs) or a deliberate <em>Sweep now</em>. No transaction is sent for <code>amount == 0</code>. Zero-value transfers are ignored. Per-transaction fee cap, per-project daily budget, at most 5 sweeps per tick.</td>
+</tr>
+<tr>
+<td>T8</td>
+<td>Third party flushes or deploys first, at any time (salts are public)</td>
+<td>None. The stranger pays the fee.</td>
+<td>Idempotent and destination-bound. The flush arrives at the wallet, the wallet poll forces a scan of the deposit address, the payment is settled from its confirmed transfer, and the sweeper records the address as swept.</td>
+</tr>
+<tr>
+<td>T9</td>
+<td>Reentrancy, malicious token passed to <code>flush</code></td>
+<td>None.</td>
+<td>No storage. The forwarder only ever calls <code>token.transfer(boundDestination, balance)</code> and <code>token.balanceOf(self)</code>.</td>
+</tr>
+<tr>
+<td>T10</td>
+<td>USDT freezes the deposit address or the wallet</td>
+<td>The flush reverts. Funds are frozen by the issuer, as they would be anywhere.</td>
+<td>Surfaced as a failed sweep with the reason.</td>
+</tr>
+<tr>
+<td>T11</td>
+<td>Database lost</td>
+<td>Recoverable.</td>
+<td>The salt is derived from the invoice id (D4). <code>recover-forwarder</code> needs only invoice ids (the store&#39;s orders, webhook logs, checkout URLs), the wallet and the factory, and <code>contracts/README.md</code> gives the formula for doing it by hand. Backups remain the fast path.</td>
+</tr>
+<tr>
+<td>T12</td>
+<td>Fee wallet empty</td>
+<td>Sweeps wait. Payments are still detected and safe.</td>
+<td>Dashboard card, logs, <code>/health</code> detail, <code>sweeper.ok</code>.</td>
+</tr>
+<tr>
+<td>T13</td>
+<td>Key leaks through logs or API</td>
+<td></td>
+<td>The key is behind a function in config, a <code>#private</code> field in the signer, never serialised, and a test asserts it is absent from <code>/admin/forwarder</code> and from <code>JSON.stringify</code>.</td>
+</tr>
+<tr>
+<td>T14</td>
+<td>Replay of a signed transaction</td>
+<td>None.</td>
+<td>TRON transactions expire (about 60 s) and are bound to a recent block. A replayed flush would be harmless anyway.</td>
+</tr>
+<tr>
+<td>T15</td>
+<td>Customer sends the wrong asset</td>
+<td>Recoverable.</td>
+<td><code>flushTRX</code> and <code>flush</code> with any token.</td>
+</tr>
+<tr>
+<td>T16</td>
+<td>Logic contract destroyed or upgraded</td>
+<td>Impossible.</td>
+<td>No <code>SELFDESTRUCT</code>, no <code>DELEGATECALL</code>, no owner, no proxy admin. A new version is a new factory address; old invoices keep theirs.</td>
+</tr>
+<tr>
+<td>T17</td>
+<td>TRX or TRC-10 dust sent to an address before its clone is deployed, to block the deployment</td>
+<td>None for the payment token. The TRX is recoverable, TRC-10 is not.</td>
+<td>java-tron allows CREATE2 onto an existing account that is not a contract and keeps its balance (source checked; Nile gate in 10.3). After deployment the network rejects plain TRX transfers to the contract.</td>
+</tr>
+<tr>
+<td>T18</td>
+<td>Checkout flood: thousands of invoices to exhaust the API quota and stall payment detection</td>
+<td>Bounded.</td>
+<td><code>FORWARDER_MAX_OPEN_INVOICES</code> per project. An idle address costs 1/100 of a request per poll, and terminal addresses move to slower tiers.</td>
+</tr>
+<tr>
+<td>T19</td>
+<td>The lens fails or returns garbage</td>
+<td>Nothing is marked swept or paid on a bad reading.</td>
+<td>The lens reverts instead of returning 0. Balances are stored only from successful calls. &quot;Swept by someone else&quot; needs a solidified 0 <strong>and</strong> a complete history scan after it. Settlement never uses the lens, only confirmed transfers. A node that lies consistently is T4.</td>
+</tr>
+<tr>
+<td>T20</td>
+<td>A project member or API key spends the operator&#39;s fee wallet (multi-project server)</td>
+<td>Bounded per project per day.</td>
+<td>Enabling the mode, <code>force</code> and <code>recover</code> are admin-only. Daily budget per project. <code>sweep_txs.project_id</code> gives per-project fee accounting.</td>
+</tr>
+<tr>
+<td>T21</td>
+<td>A payment is indexed late, or an address is buried under dust transfers</td>
+<td>Found late, never lost.</td>
+<td>Addresses whose balance the books cannot explain are scanned without a time limit, each address has its own scan cursor, and <code>deposits_unreconciled</code> shows up in <code>/health</code>.</td>
+</tr>
+<tr>
+<td>T22</td>
+<td>One transfer credited twice: to a forwarder invoice and, when swept, to an amount-mode invoice on the same wallet</td>
+<td>None.</td>
+<td>A transfer whose sender is a deposit address is never matched or listed as unmatched. Tested.</td>
+</tr>
+<tr>
+<td>T23</td>
+<td>A duplicate payment for a re-issued order settles a second invoice</td>
+<td>Not automatic.</td>
+<td>An expired invoice with a paid sibling is not settled automatically. <strong>Accept</strong> needs <code>force</code> for underpaid, late and duplicate payments. Stores stay idempotent per order as before.</td>
+</tr>
+<tr>
+<td>T24</td>
+<td>The project wallet is an exchange address that does not credit transfers sent by contracts</td>
+<td>Possible loss outside the gateway&#39;s control.</td>
+<td>Fixed notice in the settings card, README and deploy skill: use a wallet you control.</td>
+</tr>
+<tr>
+<td>T25</td>
+<td>A customer pays an old deposit address again months later</td>
+<td>Found and shown.</td>
+<td>Addresses are never dropped from the watch list (archive tier).</td>
+</tr>
+<tr>
+<td>T26</td>
+<td>The fee key is also the key of a wallet that holds value</td>
+<td>Whatever that wallet holds is exposed.</td>
+<td><code>requirements()</code> refuses a project wallet equal to the fee payer and warns when the fee wallet holds the payment token. Docs: a dedicated key, a small TRX float, nothing else.</td>
+</tr>
+</tbody></table>
+</div>
+<p>What forwarder mode changes for the operator: the server now signs transactions and spends TRX. It still cannot
+take customer funds. It is honest to keep calling the gateway non-custodial, and the README must say exactly what
+the fee key can and cannot do.</p>
+<h3 id="103-rollout"><a class="anchor" href="#103-rollout" aria-hidden="true" tabindex="-1">#</a>10.3 Rollout</h3>
+<ol>
+<li><strong>Build</strong> (this branch): contracts, artifact, modules, migration, sweeper, UI, tests. Forwarder mode is off unless
+a project enables it, and cannot be enabled without a factory, so merging is safe for existing installs.</li>
+<li><strong>Nile</strong>: create a fee wallet, fund it from the faucet, run <code>deploy-factory --network nile</code>, enable the mode on a
+test project. Acceptance checklist:<ul>
+<li>The factory deploys and <code>create2Prefix()</code> returns <code>0x41</code>. Record energy and fee.</li>
+<li><code>verifyFactory</code> passes, including the exact <code>runtimecode</code> comparison.</li>
+<li>Off-chain addresses equal <code>forwarderAddress()</code> for random salts.</li>
+<li>A USDT payment to a counterfactual address is seen unconfirmed, then confirmed, and settles the invoice.</li>
+<li>The lens works with 100 holders in one call.</li>
+<li>Deploy + flush succeeds. Record energy, fee, and the <code>Flushed</code> log as it appears in <code>gettransactioninfobyid</code>.</li>
+<li>A second payment to a deployed address is flushed. Record the cheaper cost.</li>
+<li>TRX sent to an address before deployment is recovered with <code>flushTRX</code>.</li>
+<li><strong>Activation gate (must pass before any mainnet use):</strong> send TRX dust to one counterfactual address and a TRC-10
+token to another, then send USDT to both and flush. Both deployments must succeed and the USDT must arrive.</li>
+<li>A plain TRX transfer to a <strong>deployed</strong> clone is rejected by the network.</li>
+<li>A flush sent by a wallet that is not the fee payer works, and the gateway follows it (settles, marks swept).</li>
+<li>The TRC-20 history endpoint still returns incoming transfers for an address <strong>after</strong> its clone is deployed
+(the address is then a contract account).</li>
+<li>The lens reverts for a token address without code, and the node reports that as a failed constant call.</li>
+<li>Measure the lens energy and response time for 100 holders against the real USDT contract.</li>
+<li>A deliberately low fee limit: record the <code>OUT_OF_ENERGY</code> shape. An unfunded fee wallet: record the broadcast error.</li>
+<li>A dropped transaction is rebuilt after expiration.</li>
+<li>Partial, late and over payments behave as in section 6.2.</li>
+<li>Save the real responses as fixtures in <code>test/fixtures/</code> and adjust <code>TronRpc</code> parsing if any shape differs.</li>
+</ul>
+</li>
+<li><strong>Publish Nile</strong>: commit the Nile factory address to <code>NETWORKS.nile.forwarderFactory</code>, update the README numbers.</li>
+<li><strong>Mainnet</strong>: only after at least a week and 50 sweeps on Nile without manual intervention, and an independent
+review of the two contracts (about 150 lines). Deploy the factory, run <code>verifyFactory</code>, enable one project with
+small invoices, watch the fee wallet card. Then commit the mainnet address.</li>
+</ol>
+<h2 id="appendix-a-file-change-list"><a class="anchor" href="#appendix-a-file-change-list" aria-hidden="true" tabindex="-1">#</a>Appendix A. File change list</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>contracts/*</code>, <code>scripts/compile-contracts.mjs</code></td>
+<td>New (section 1).</td>
+</tr>
+<tr>
+<td><code>src/tron/address.ts</code></td>
+<td>Base58check encode/decode, hex conversion, key to address.</td>
+</tr>
+<tr>
+<td><code>src/tron/abi.ts</code>, <code>create2.ts</code>, <code>artifact.ts</code>, <code>rpc.ts</code>, <code>tx.ts</code>, <code>signer.ts</code>, <code>forwarder-chain.ts</code></td>
+<td>New (sections 2 and 3).</td>
+</tr>
+<tr>
+<td><code>src/db.ts</code></td>
+<td>Migration v5.</td>
+</tr>
+<tr>
+<td><code>src/config.ts</code>, <code>.env.example</code></td>
+<td>Section 5.1.</td>
+</tr>
+<tr>
+<td><code>src/forwarders.ts</code></td>
+<td>New: <code>ForwarderService</code>.</td>
+</tr>
+<tr>
+<td><code>src/sweeper.ts</code></td>
+<td>New: <code>Sweeper</code>.</td>
+</tr>
+<tr>
+<td><code>src/invoices.ts</code></td>
+<td>Forwarder creation, new row fields, <code>acceptDeposit</code>, <code>notify</code>, mode filters on amount-mode queries, <code>invoice.swept</code> type.</td>
+</tr>
+<tr>
+<td><code>src/watcher.ts</code></td>
+<td>Wallet filter, own-sweep filter, <code>pollDeposits</code>, <code>processDeposit</code>.</td>
+</tr>
+<tr>
+<td><code>src/projects.ts</code></td>
+<td><code>deposit_mode</code>, <code>forwarder_factory</code>, env sync.</td>
+</tr>
+<tr>
+<td><code>src/serialize.ts</code>, <code>src/webhooks.ts</code></td>
+<td>New fields, <code>invoice.swept</code>.</td>
+</tr>
+<tr>
+<td><code>src/routes/project-api.ts</code>, <code>src/routes/dashboard.ts</code>, <code>src/routes/public.ts</code></td>
+<td>Section 8.2, <code>/health</code> detail.</td>
+</tr>
+<tr>
+<td><code>src/server.ts</code>, <code>src/index.ts</code>, <code>src/cli.ts</code></td>
+<td>Wiring, sweeper lifecycle, CLI commands.</td>
+</tr>
+<tr>
+<td><code>src/views/admin.ts</code>, <code>public/admin.js</code>, <code>public/admin.css</code></td>
+<td>Section 8.4.</td>
+</tr>
+<tr>
+<td><code>src/views/checkout.ts</code>, <code>src/views/i18n.ts</code>, <code>public/checkout.js</code>, <code>public/checkout.css</code></td>
+<td>Section 8.5.</td>
+</tr>
+<tr>
+<td><code>sdk/src/index.ts</code></td>
+<td>Types.</td>
+</tr>
+<tr>
+<td><code>Dockerfile</code>, <code>package.json</code></td>
+<td>Copy the artifact, <code>contracts:build</code> script.</td>
+</tr>
+<tr>
+<td><code>test/*</code></td>
+<td>Section 9.</td>
+</tr>
+<tr>
+<td><code>AGENTS.md</code>, <code>README.md</code>, <code>SECURITY.md</code>, <code>skills/*</code></td>
+<td>Section 10.1.</td>
+</tr>
+</tbody></table>
+</div>
+<p>Suggested build order: contracts and artifact → <code>address</code>/<code>abi</code>/<code>create2</code> with vectors → <code>tx</code>/<code>signer</code>/<code>rpc</code> with the
+fixture → migration and config → <code>ForwarderService</code> and invoice creation → watcher → sweeper → routes and
+serializer → UI and checkout → CLI → docs.</p>
+<h2 id="appendix-b-facts-checked-for-this-design"><a class="anchor" href="#appendix-b-facts-checked-for-this-design" aria-hidden="true" tabindex="-1">#</a>Appendix B. Facts checked for this design</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Fact</th>
+<th>How it was checked</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>TVM CREATE2 uses the 0x41 prefix</td>
+<td>Reproduced the address of the SunSwap V2 USDT/WTRX pair on mainnet (section 2.3). 0xff does not match.</td>
+</tr>
+<tr>
+<td>The contracts compile with solc 0.8.19 / london, no PUSH0</td>
+<td>Compiled with the installed <code>solc</code>, opcode walk.</td>
+</tr>
+<tr>
+<td>Counterfactual flush, false-returning token, TRX flush, binding, reverts</td>
+<td>Executed on <code>@ethereumjs/evm</code> 10.1.3 (London).</td>
+</tr>
+<tr>
+<td><code>txID = sha256(raw_data_hex)</code>, protobuf field layout, deploy address formula</td>
+<td>Real unsigned transactions built by Nile TronGrid, decoded locally.</td>
+</tr>
+<tr>
+<td>Response shapes of constant calls, reverts, missing transactions and accounts</td>
+<td>Read from TronGrid mainnet.</td>
+</tr>
+<tr>
+<td><code>getEnergyFee = 100</code>, <code>getMaxFeeLimit = 15,000 TRX</code>, dynamic energy enabled</td>
+<td><code>getchainparameters</code> on mainnet and Nile.</td>
+</tr>
+<tr>
+<td>TRC-20 history is available for never-activated addresses</td>
+<td>Queried two such USDT recipients on mainnet.</td>
+</tr>
+<tr>
+<td>Migration v5 applies to a v4 database</td>
+<td>Run in memory with <code>better-sqlite3</code>.</td>
+</tr>
+<tr>
+<td>CREATE2 onto an existing non-contract account succeeds and keeps the balance</td>
+<td>Read in java-tron <code>Program.createContractImpl</code> (<code>contractAlreadyExists = existingAccount != null &amp;&amp; isContractExist(…)</code>, then <code>updateAccountType(AccountType.Contract)</code>). Review, 2026-12-05. Still a Nile gate.</td>
+</tr>
+<tr>
+<td>Plain TRX transfers to a contract account are rejected</td>
+<td>Read in java-tron <code>TransferActuator.validate</code> (&quot;Cannot transfer TRX to a smartContract.&quot;). Review.</td>
+</tr>
+<tr>
+<td>Every vector, selector, event topic, the fixture <code>txID</code> and its signature</td>
+<td>Recomputed independently during the review with <code>@noble/hashes</code> and <code>@noble/curves</code>. All matched.</td>
+</tr>
+<tr>
+<td>Both contracts as printed here compile and contain no <code>PUSH0</code></td>
+<td>Recompiled during the review with the installed <code>solc</code> 0.8.19 / london, including the revised <code>balancesOf</code>.</td>
+</tr>
+<tr>
+<td>The lens reverts on a failing token and on a token without code; an empty undeployed flush costs about 52k gas</td>
+<td>Executed during the review on <code>@ethereumjs/evm</code> (London).</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="review-notes"><a class="anchor" href="#review-notes" aria-hidden="true" tabindex="-1">#</a>Review notes</h2>
+<p>Adversarial review, 2026-12-05. The goal was to find anything that could lose or lock merchant funds, redirect them,
+settle an unpaid invoice, fulfil twice, drain the fee wallet, break on TVM specifics, or break amount mode and its
+migration. Each item below was fixed in place in the sections named.</p>
+<h3 id="changed"><a class="anchor" href="#changed" aria-hidden="true" tabindex="-1">#</a>Changed</h3>
+<ol>
+<li><strong>Salts are derived from the invoice id instead of random (D4, 2.2, 2.3, 5.5, 6.1, T11).</strong> With random salts, losing
+the database locked every unswept address forever unless the store had kept the <code>forwarder</code> object. Now an invoice
+id, the wallet and the factory are enough to recompute and flush an address (<code>recover-forwarder</code>, no database).
+The price is that salts are public, so anyone can flush early; that was already true after the first sweep, flush
+is permissionless by design, and items 2 and 3 remove the one thing that relied on secrecy (detection).</li>
+<li><strong>The destination wallet stays polled in forwarder mode, and a transfer from a deposit address forces a scan of
+that address (6.3).</strong> The lens only sees balance changes. A flush between two lens polls (0 before, 0 after) hid
+the payment until the final scan at expiry, and a flushed payment to an already terminal address was never found.
+Every flush necessarily shows up at the wallet, so watching the wallet closes this for good. The original rule
+&quot;ignore transfers from deposit addresses&quot; is kept as part of it, because it also prevents a double credit (T22).</li>
+<li><strong>Addresses are scanned until the books explain the balance, with no time limit (6.3, T21).</strong> The original
+scanned for 5 minutes after a balance change. If TronGrid indexed the transfer later than that, the invoice
+stayed <code>pending</code> and the money sat at an address the gateway believed empty; one final scan at expiry was the only
+retry. Added the invariant <code>balance = received − swept</code>, a backoff cadence and a health counter.</li>
+<li><strong>The lens reverts instead of returning 0 for a failed token call (1.3, 1.5, 6.3, T19).</strong> A silent 0 (token call
+out of energy, wrong <code>TOKEN_CONTRACT</code>, node limit) was indistinguishable from &quot;someone flushed this address&quot;, and
+the sweeper would have marked unswept funds as swept. Balances are now stored only from successful calls, and
+&quot;flushed by someone else&quot; needs a solidified 0 plus a complete history scan after it. Factory sizes re-measured.</li>
+<li><strong>Two sweep minimums and a per-project daily budget (D7, 5.1, 7.1, 7.3, T7, T20).</strong> A sweep costs about 11 to 13
+TRX. Sweeping every terminal invoice from 1 USDT let anyone create invoices through a store&#39;s checkout and turn
+each dollar sent into several dollars of the merchant&#39;s TRX. Now only funds that paid an invoice are swept from
+<code>SWEEP_MIN_AMOUNT</code>; partial, late and extra balances need <code>SWEEP_STRAY_MIN_AMOUNT</code> (default 10) or a deliberate
+<em>Sweep now</em>. <code>SWEEP_PROJECT_DAILY_BUDGET_TRX</code> (default 1000) is the circuit breaker for everything else, including
+a tenant on a shared server. Held funds are safe: their only exit is the wallet.</li>
+<li><strong><code>force</code> is admin-only (7.5, 8.2).</strong> The sweep route is reachable with an API key and by members. <code>force</code> let them
+spend the operator&#39;s fee wallet to move dust.</li>
+<li><strong>A flush whose dry run moves nothing is never broadcast (1.5, 3.5, 7.3).</strong> The document said an empty flush costs
+about 3.9k gas. That holds only for a deployed address; on an undeployed one it deploys the clone for about 52k gas
+(measured), roughly 5 TRX for nothing.</li>
+<li><strong>The sweeper no longer waits forever when the solidified balance is below what the books expect (7.3).</strong> After a
+stranger&#39;s flush followed by another payment, <code>0 &lt; B &lt; outstanding</code> held permanently and the invoice stayed
+<code>queued</code>. After 10 minutes the chain wins and the books are corrected.</li>
+<li><strong>Transactions are verified by rebuilding them, not by parsing them (D8, 3.3, 3.4, T3).</strong> A field-by-field check is
+only as good as the parser: a 32-bit varint decoder reads a <code>fee_limit</code> of <code>2^32 + x</code> as <code>x</code>, and nested messages
+had no rule against unknown or repeated fields. The verifier now encodes the expected transaction itself and
+compares bytes; only the block reference, expiration and timestamp come from the node. The decoder is strict and
+uses <code>BigInt</code>. The signer checks at run time that an object really passed verification, since a type brand can be
+cast away. The lower bound on <code>expiration</code> against the server clock was dropped (harmless to sign, and clock skew
+would have stopped all sweeps silently).</li>
+<li><strong>A transaction is declared dropped by solidified chain time, not by the server clock (3.5, 7.3).</strong> With a skewed
+clock or a lagging node the sweeper could rebuild a transaction that was still alive.</li>
+<li><strong><code>txStatus</code> reads the amount only from the <code>Flushed</code> log of the expected factory, forwarder and token (3.5).</strong>
+&quot;The factory&#39;s Flushed log&quot; was not specific enough once <code>flushMany</code> or a re-entering token can emit several.</li>
+<li><strong>Detection never depends on the fee key (3.5, 6.3).</strong> The chain object was optional in the watcher; without a key
+there would have been no lens and no detection, while invoice creation still worked. Reads need no key and use
+the factory as the caller of constant calls.</li>
+<li><strong>Deposit addresses are watched forever (D11, 6.3, T25).</strong> Customers reuse addresses. After 180 days a payment
+would have been invisible. The archive tier costs one request per 100 addresses per day.</li>
+<li><strong>Per-address scan cursor (4, 6.3).</strong> Scans always started at the invoice&#39;s creation and one fetch is capped. An
+address buried under dust transfers would have hidden every later payment.</li>
+<li><strong>Zero-value transfers are ignored, and unconfirmed transfers stop counting after 30 minutes (6.2, 6.3).</strong> USDT
+allows zero-value <code>transfer</code> and <code>transferFrom</code> to any address (address poisoning), which would have filled the
+table and the history. An unconfirmed transfer that never confirmed kept <code>amount_detected</code> high forever.</li>
+<li><strong>Cap on open forwarder invoices per project (D12, 5.1, 6.1, T18).</strong> Amount mode is capped by amount slots.
+Forwarder mode had no cap, and open invoices are what the watcher polls.</li>
+<li><strong>No automatic settlement of an expired invoice whose order was already paid through a re-issued invoice; Accept
+needs <code>force</code> for underpaid, late and duplicate payments (6.2, 8.2, T23).</strong> Forwarder mode has no time limit on
+<code>expired → paid</code>, so this case is more likely than in amount mode, and it would send a second <code>invoice.paid</code> for
+one order.</li>
+<li><strong>TVM account facts written down and gated (1.5, 10.3, T17, Appendix B).</strong> TRX or TRC-10 dust activates a deposit
+address as a normal account before its clone exists. If CREATE2 failed on such an address, 1 TRX of dust would
+lock the USDT behind it. java-tron&#39;s source shows CREATE2 succeeds on a non-contract account and keeps its
+balance, and that plain TRX transfers to a deployed contract are rejected. This is now a hard Nile gate. TRC-10
+tokens are documented as not counted and not recoverable.</li>
+<li><strong>Project wallet guidance and checks (1.5, 1.6, 5.2, 8.4, 10.1, T24, T26).</strong> Sweeps arrive from a contract; some
+exchanges do not credit such deposits and most ignore internal TRX. The fee wallet must hold nothing but a TRX
+float. The destination check also covers the token contract and deposit addresses, and compares the on-chain
+address with the local one for the project&#39;s actual wallet.</li>
+<li><strong>Factory verification uses the solidity node and committed constants for built-in factories (5.4).</strong> A factory
+accepted before its deployment was final could vanish in a reorg, and a redeploy has a different address.</li>
+<li><strong>Leading-zero test vectors (2.3, 5.4).</strong> Random probes rarely hit an address or salt with leading zero bytes,
+which is where hex and BigInt conversions break, and a wrong derivation means unflushable addresses.</li>
+<li><strong>Amount-mode isolation spelled out (4).</strong> <code>assignTransfer</code> refuses forwarder invoices explicitly, and a test
+migrates a v4 database file and settles an old invoice.</li>
+</ol>
+<h3 id="checked-and-left-as-it-was"><a class="anchor" href="#checked-and-left-as-it-was" aria-hidden="true" tabindex="-1">#</a>Checked and left as it was</h3>
+<ul>
+<li>The 0x41 CREATE2 formula, all EIP-1014, TVM, SunSwap and forwarder vectors, the key vectors, every selector and event
+topic, the fixture <code>txID</code>, its signature and the deploy-address formula: recomputed independently, all correct.</li>
+<li>Both contracts compile as printed with solc 0.8.19 / london, without <code>PUSH0</code>, <code>SELFDESTRUCT</code> or (in the forwarder)
+<code>DELEGATECALL</code>. The balance-delta check for USDT&#39;s false return value, the destination binding through
+<code>keccak256(abi.encode(destination, salt))</code>, the stateless clone and the constructor&#39;s prefix probe are sound.</li>
+<li>Migration v5 (with the added column) applies to a v4 database and leaves existing rows in amount mode.</li>
+<li>Settlement uses only confirmed transfers of the configured TRC-20 contract. Nothing in the sweep path can change
+an invoice&#39;s status.</li>
+</ul>
+<h3 id="for-the-owner-to-decide"><a class="anchor" href="#for-the-owner-to-decide" aria-hidden="true" tabindex="-1">#</a>For the owner to decide</h3>
+<ul>
+<li>Defaults: <code>SWEEP_STRAY_MIN_AMOUNT = 10</code>, <code>SWEEP_PROJECT_DAILY_BUDGET_TRX = 1000</code>, <code>FORWARDER_MAX_OPEN_INVOICES = 2000</code>.
+They are chosen to be safe for a small install; a busy store raises the budget.</li>
+<li>Public salts (item 1) trade secrecy that nothing needs for recovery without the database. If early flushes by
+strangers are ever unwanted for a reason not seen here, the alternative is <code>HMAC(server secret, invoice id)</code>, which
+keeps recovery but adds a secret that must be backed up.</li>
+<li>The server cannot tell whether a project wallet is an exchange address (item 19). The notice is the only defence.</li>
+</ul>
+<h2 id="deviations-signer--rpc-stage"><a class="anchor" href="#deviations-signer--rpc-stage" aria-hidden="true" tabindex="-1">#</a>Deviations (signer / RPC stage)</h2>
+<p>Small departures from section 3, made while implementing <code>abi.ts</code>, <code>rpc.ts</code>, <code>tx.ts</code> and <code>signer.ts</code>:</p>
+<ul>
+<li><code>buildDeploy</code> and <code>verifyDeployTx</code> take an explicit <code>originEnergyLimit</code>. Section 3.3 requires <code>origin_energy_limit</code>
+to equal &quot;what we asked&quot;, but the printed signatures had no parameter for it.</li>
+<li><code>verifyTriggerTx</code> does not read <code>forwarder_factories</code> (it has no database). Check 4&#39;s factory membership is the
+caller&#39;s job (<code>TronForwarderChain</code>). The selector allow-list is built in and can be narrowed with <code>allowedSelectors</code>.</li>
+<li><code>verifyDeployTx</code> treats <code>SmartContract.abi</code> (field 3) as opaque bytes: it is metadata, and its entries are a
+repeated field. Every other level is decoded strictly.</li>
+<li><code>TronRpc</code> gains the options <code>retryDelaysMs</code> and <code>now</code> (tests), and <code>latestBlock(solid)</code> (getnowblock), which
+<code>ForwarderChain.solidTime</code> needs.</li>
+<li><code>broadcast</code>: besides the codes in the table, an unknown code, any HTTP error and any transport error are
+<code>retryable: true</code> (fate unknown). This only delays a rebuild until the expiration passes. A <code>{ &quot;Error&quot;: … }</code> body
+(the node could not parse the request) is <code>node_error</code>, <code>retryable: false</code>.</li>
+<li>Key loading (<code>parsePrivateKeyHex</code>, <code>loadPrivateKey({ key, file })</code>) lives in <code>signer.ts</code> for <code>config.ts</code> to call.
+Error messages never include the key.</li>
+<li><code>abi.ts</code>: <code>encodeAddressArray</code> / <code>encodeBytes32Array</code> return only the tail (length, items); <code>encodeArgs</code> writes the
+head offsets, so a dynamic argument can sit anywhere in the argument list.</li>
+</ul>
+<h2 id="deviations-integration-stage"><a class="anchor" href="#deviations-integration-stage" aria-hidden="true" tabindex="-1">#</a>Deviations (integration stage)</h2>
+<p>Departures from sections 3 to 10, made while wiring forwarder mode into the app:</p>
+<ul>
+<li><code>ForwarderChain</code> gains <code>forwarderAddressOnChain(q)</code> (the <code>destination</code> requirement check reads the on-chain
+derivation through the port instead of a raw RPC call).</li>
+<li><code>FlushEstimate.energyPriceSun</code> and <code>FeeWalletStatus.energyPriceSun</code> were added so the sweeper can compute the fee
+limit (<code>clamp(floor((energy × 13 + 9) / 10) × price, 1 TRX, SWEEP_FEE_LIMIT_TRX)</code>) without a second RPC call.
+<code>TxStatus.failed</code> carries <code>energyUsed</code> too, for the <code>sweep_txs</code> record.</li>
+<li><code>InvoiceService.useForwarders(forwarders)</code> is a setter rather than a constructor argument (the service is built
+before the chain port in <code>buildApp</code>). <code>PaymentWatcher</code> takes the chain as an optional 8th constructor argument.</li>
+<li>Tests: <code>setup(env, { forwarder: true })</code> instead of <code>setup({ forwarder: true })</code>. The forwarder-mode flow tests live
+in <code>test/forwarders.test.ts</code>, not in <code>describe(&quot;forwarder mode&quot;)</code> blocks in <code>test/flow.test.ts</code> (the file is already
+long). <code>AGENTS.md</code> names <code>test/forwarders.test.ts</code> accordingly.</li>
+<li>The watcher settles a deposit invoice once per history scan (after all new transfers of that address are
+recorded), not once per transfer. The outcome is the same; it saves repeated status transitions.</li>
+<li><code>/health</code> reports <code>sweeper { enabled, ok, queued, in_flight, failed, held }</code> but not the sweeper&#39;s last error
+(it may name addresses and node errors; admins see it in the dashboard). The HTTP status still depends on the
+watcher only.</li>
+<li>A member&#39;s <code>PATCH /settings</code> with <code>deposit_mode</code> answers 400, not 403: the member settings schema is strict and
+rejects the unknown key first, the same as for <code>merchant_address</code> today.</li>
+<li><code>sweep_status = &#39;skipped&#39;</code> is shown as <strong>held</strong> in the dashboard, with &quot;N USDT held at the deposit address&quot; as the
+tooltip; <em>Sweep now</em> (with an admin&#39;s force below <code>SWEEP_MIN_AMOUNT</code>) moves it.</li>
+<li>CLI: the <code>forwarders</code> CSV adds <code>sweep_status</code> and <code>network</code> columns. <code>recover-forwarder</code> prints a balance only for
+tokens (the lens reads TRC-20 balances), verifies the factory on-chain before deriving anything, and only lets the
+signer flush through that one factory. <code>fee-wallet new</code> needs no configuration or database.</li>
+</ul>
+<h2 id="deviations-review-fixes"><a class="anchor" href="#deviations-review-fixes" aria-hidden="true" tabindex="-1">#</a>Deviations (review fixes)</h2>
+<ul>
+<li><strong>Factory verification (5.4)</strong> gained steps 6 and 7. A factory whose <code>deploy()</code> copy of <code>implementation</code> was patched
+passed every getter and probe, and no clone could ever be deployed at its addresses. The artifact gained
+<code>immutables</code> (references grouped per variable) for this. <code>test/verify-factory.test.ts</code> runs the real contracts on
+<code>@ethereumjs/evm</code> with CREATE2 switched to the <code>0x41</code> preimage.</li>
+<li><strong><code>B == 0</code> in the sweeper (7.3)</strong> needs a head-state reading of 0 while the newest confirmed transfer may be
+unsolidified (10 minutes). A lagging solidity node otherwise got a fresh payment recorded as &quot;flushed by someone
+else&quot;. As a safety net, the sweeper reopens an invoice marked swept with <code>sweep_tx_id = NULL</code> when the lens still
+sees more at the address than the books leave there 15 minutes later (<code>amount_swept = received − balance</code>, then
+<code>reconcile</code>).</li>
+<li><strong>Receipts are applied once.</strong> <code>onSuccess</code>, <code>onFailed</code> and <code>onDropped</code> claim the <code>sweep_txs</code> row with a status
+guard and re-read the invoice inside the transaction (the server tick and the CLI&#39;s <code>sweepAndWait</code> can hold the same
+stale row). A <code>dropped</code> transaction that landed after all credits at most what the books do not yet explain, since
+the attempts after it already booked the emptied address.</li>
+<li><strong>Requirements checklist</strong> is cached per (project, network, wallet, factory) for 60 s with in-flight
+de-duplication; enabling the mode (admin) skips the cache. The invoice list polls <code>?requirements=0</code>, which makes no
+chain call.</li>
+<li><strong>Fee key per network.</strong> TRON transactions have no chain id. <code>sharedFeeKeyWarning</code> logs a warning at startup when
+one fee key is set up with factories for mainnet and a testnet; <code>SECURITY.md</code> and the deploy skill require a
+separate testnet key. Per-network key variables were not added: the single fee payer address runs through the
+config, health and dashboard, and separate instances per network are the recommended setup anyway.</li>
+<li><strong>Checkout</strong> shows every significant decimal of a forwarder amount (<code>10.555</code>, not <code>10.55</code>).</li>
+</ul>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/troubleshooting"><span>Previous</span>Troubleshooting</a>
+      <span></span>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/design/forwarders.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#0-what-we-are-building-in-one-page">0. What we are building, in one page</a></li><li><a href="#1-contracts">1. Contracts</a></li><li><a href="#2-off-chain-address-derivation">2. Off-chain address derivation</a></li><li><a href="#3-tron-transaction-signer-and-broadcaster">3. TRON transaction signer and broadcaster</a></li><li><a href="#4-database-migration-v5">4. Database: migration v5</a></li><li><a href="#5-configuration-factories-and-the-cli">5. Configuration, factories and the CLI</a></li><li><a href="#6-invoices-matching-and-the-watcher">6. Invoices, matching and the watcher</a></li><li><a href="#7-sweeper-srcsweeperts">7. Sweeper (src/sweeper.ts)</a></li><li><a href="#8-api-webhooks-dashboard-checkout">8. API, webhooks, dashboard, checkout</a></li><li><a href="#9-test-plan">9. Test plan</a></li><li><a href="#10-docs-threat-model-rollout">10. Docs, threat model, rollout</a></li><li><a href="#appendix-a-file-change-list">Appendix A. File change list</a></li><li><a href="#appendix-b-facts-checked-for-this-design">Appendix B. Facts checked for this design</a></li><li><a href="#review-notes">Review notes</a></li><li><a href="#deviations-signer--rpc-stage">Deviations (signer / RPC stage)</a></li><li><a href="#deviations-integration-stage">Deviations (integration stage)</a></li><li><a href="#deviations-review-fixes">Deviations (review fixes)</a></li></ul></aside>
+</div>
+</body>
+</html>

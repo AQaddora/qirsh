@@ -14,4 +14,5 @@ Forwarder mode is optional. Enabling it puts one key on the server, the fee-paye
 - Keep runtime dependencies minimal. Each new one needs a reason.
 - The server never holds a merchant wallet's keys. The only key it may hold is the optional fee-payer key (`FEE_PAYER_PRIVATE_KEY`). It pays TRX for sweeps and cannot move customer funds anywhere except to a project's own wallet. The signer signs only transactions that passed `src/tron/tx.ts` verification; never add another signing path.
 - Contracts live in `contracts/`. After editing them run `npm run contracts:build` and commit `contracts/artifacts/forwarders.json`.
+- Docs live in `docs/*.md` and the legal templates in `legal/*.md`. After editing either, run `npm run docs:build` and commit the regenerated `public/docs/` and `public/legal/`; a test fails if they drift. Every variable in `src/config.ts` must appear in `docs/configuration.md`. Write prose in plain English: short sentences, no hype words, no em dashes.
 - Forwarder-mode behaviour is tested in `test/forwarders.test.ts` with `FakeChain`; contracts in `test/contracts.test.ts`.

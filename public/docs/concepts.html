@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concepts · TronGate docs</title>
+<meta name="description" content="This page explains the words the rest of the docs use. Read it once before you run a gateway or integrate a store.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts" aria-current="page">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts" aria-current="page">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="concepts">Concepts</h1>
+<p>This page explains the words the rest of the docs use. Read it once before you run a gateway or integrate a store.</p>
+<h2 id="gateway-and-operator"><a class="anchor" href="#gateway-and-operator" aria-hidden="true" tabindex="-1">#</a>Gateway and operator</h2>
+<p>The gateway is one TronGate server: a Node.js process with a SQLite database. It watches the TRON network through TronGrid, serves the hosted checkout at <code>/pay/&lt;invoice id&gt;</code>, the dashboard at <code>/admin</code>, and the API at <code>/api/v1</code>.</p>
+<p>The operator is whoever runs that server. On a hosted instance the operator is a business that offers the gateway to merchants. On a self-hosted one the operator and the merchant are usually the same person.</p>
+<h2 id="projects"><a class="anchor" href="#projects" aria-hidden="true" tabindex="-1">#</a>Projects</h2>
+<p>A project is one store or app. Each project has:</p>
+<ul>
+<li>a name and a brand colour, shown on its checkout pages;</li>
+<li>a network (<code>mainnet</code>, <code>nile</code> or <code>shasta</code>);</li>
+<li>a wallet: the TRON address that receives the money (<code>merchant_address</code> in the API);</li>
+<li>API keys, used by the store&#39;s backend;</li>
+<li>a webhook URL and a webhook signing secret;</li>
+<li>an invoice lifetime (defaults to <code>INVOICE_TTL_MINUTES</code>);</li>
+<li>a deposit mode: unique amount or forwarder (see below);</li>
+<li>a status, <code>active</code> or <code>disabled</code>. A disabled project cannot create invoices (<code>403 project_disabled</code>).</li>
+</ul>
+<p>Only one active project may use a given wallet on a given network. Admins can move a project to another wallet or network. Project members cannot.</p>
+<h3 id="the-single-store-project-from-env"><a class="anchor" href="#the-single-store-project-from-env" aria-hidden="true" tabindex="-1">#</a>The single-store project from <code>.env</code></h3>
+<p>If you set <code>MERCHANT_ADDRESS</code> (and usually <code>API_SECRET_KEY</code>, <code>WEBHOOK_URL</code> and <code>WEBHOOK_SECRET</code>), TronGate creates a project called <em>Default</em> from those variables and keeps it in sync with them on every start. Its wallet, network, simulation flag, webhook URL and deposit mode can only be changed in the environment. Its API key is <code>API_SECRET_KEY</code>. This is the simplest way to run one store, and it can live next to projects created in the dashboard.</p>
+<h2 id="users"><a class="anchor" href="#users" aria-hidden="true" tabindex="-1">#</a>Users</h2>
+<p>People sign in to the dashboard at <code>/admin</code> with an email and a password.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Sees</th>
+<th>Can change</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Admin</td>
+<td>Every project, the admin console, the fee wallet</td>
+<td>Everything, including wallets, networks, deposit modes, users</td>
+</tr>
+<tr>
+<td>Member</td>
+<td>Only the projects they were added to</td>
+<td>Name, brand colour, invoice lifetime, webhook URL and secret, API keys of those projects</td>
+</tr>
+</tbody></table>
+</div>
+<p>The first admin comes from <code>ADMIN_EMAIL</code> and <code>ADMIN_PASSWORD</code>, or from <code>npm run admin -- create-admin you@example.com</code>. Passwords are at least 12 characters and stored with scrypt.</p>
+<h2 id="api-keys-and-the-webhook-secret"><a class="anchor" href="#api-keys-and-the-webhook-secret" aria-hidden="true" tabindex="-1">#</a>API keys and the webhook secret</h2>
+<p>An API key belongs to exactly one project and only ever sees that project&#39;s data. The store&#39;s backend sends it as <code>Authorization: Bearer &lt;key&gt;</code>. Keys are stored as SHA-256 hashes, so the dashboard shows a key once, when it is created. A project can have several keys, which makes rotation possible without downtime.</p>
+<p>The webhook secret signs every webhook the project receives. The store uses it to check that a webhook really came from the gateway. Admins and members can reveal, copy and rotate it in the project&#39;s settings.</p>
+<h2 id="invoices"><a class="anchor" href="#invoices" aria-hidden="true" tabindex="-1">#</a>Invoices</h2>
+<p>An invoice is a request for one payment. The store creates it through the API with an amount and, usually, its own <code>order_id</code>. Creating the same <code>order_id</code> again returns the same open invoice, so retries are safe. The response contains a <code>checkout_url</code> for the customer.</p>
+<h3 id="statuses"><a class="anchor" href="#statuses" aria-hidden="true" tabindex="-1">#</a>Statuses</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Meaning</th>
+<th>What the store does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>pending</code></td>
+<td>Waiting for payment</td>
+<td>Nothing yet</td>
+</tr>
+<tr>
+<td><code>confirming</code></td>
+<td>A matching transfer is on-chain but not yet final</td>
+<td>Show &quot;confirming&quot;. Do not ship</td>
+</tr>
+<tr>
+<td><code>paid</code></td>
+<td>The transfer is solidified (final)</td>
+<td>Fulfil the order, once</td>
+</tr>
+<tr>
+<td><code>expired</code></td>
+<td>The deadline passed without a valid payment</td>
+<td>Release stock, cancel the order</td>
+</tr>
+</tbody></table>
+</div>
+<p>The usual paths are <code>pending</code> → <code>confirming</code> → <code>paid</code> and <code>pending</code> → <code>expired</code>. There is one more: a transfer sent before the deadline but detected after it still settles the invoice, so an invoice can go from <code>expired</code> to <code>paid</code>. Stores must accept that.</p>
+<h3 id="unconfirmed-and-solidified"><a class="anchor" href="#unconfirmed-and-solidified" aria-hidden="true" tabindex="-1">#</a>Unconfirmed and solidified</h3>
+<p>TRON blocks become irreversible (&quot;solidified&quot;) after about a minute. TronGate shows a transfer as <code>confirming</code> as soon as it sees it, and marks the invoice <code>paid</code> only once the transfer is solidified.</p>
+<h3 id="unique-amount"><a class="anchor" href="#unique-amount" aria-hidden="true" tabindex="-1">#</a>Unique amount</h3>
+<p>In the default mode every open invoice on a wallet asks for a slightly different amount. TronGate adds up to 0.009999 USDT to the price, so a 49.90 order may ask for <code>49.907423</code>. That fingerprint is how an anonymous transfer is matched to the right invoice. <code>amount</code> is the price you asked for, <code>amount_due</code> is what the customer must send.</p>
+<h3 id="unmatched-transfers-and-manual-settlement"><a class="anchor" href="#unmatched-transfers-and-manual-settlement" aria-hidden="true" tabindex="-1">#</a>Unmatched transfers and manual settlement</h3>
+<p>A transfer to a project wallet that fits no invoice (wrong amount, too late, a second payment for a paid invoice) is recorded as unmatched. The dashboard lists it under <em>Transfers</em>, and someone can <strong>assign</strong> it to its invoice. That marks the invoice paid with <code>settled_manually: true</code> and records what actually arrived in <code>amount_paid</code>. Underpaid or out-of-window transfers need an extra confirmation (<code>force</code>).</p>
+<p>In forwarder mode the equivalent is <strong>accept</strong>: the invoice is settled with what its deposit address received. Partial, late and duplicate payments need the same extra confirmation.</p>
+<p>Stores should always compare <code>amount_paid</code> (or <code>amount</code>) with the order total before fulfilling, because a manually settled invoice can carry less than was asked for.</p>
+<h2 id="deposit-modes"><a class="anchor" href="#deposit-modes" aria-hidden="true" tabindex="-1">#</a>Deposit modes</h2>
+<p>Each project uses one of two ways to match payments.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>Unique amount (default)</th>
+<th>Forwarder (address per invoice)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Customer sends</td>
+<td><code>49.907423</code>, exactly</td>
+<td><code>49.90</code></td>
+</tr>
+<tr>
+<td>Customer pays to</td>
+<td>The project wallet</td>
+<td>A deposit address made for this invoice</td>
+</tr>
+<tr>
+<td>Keys on the server</td>
+<td>None</td>
+<td>One fee-payer key, which pays TRX for sweeps</td>
+</tr>
+<tr>
+<td>Cost per payment</td>
+<td>Nothing</td>
+<td>One sweep, an estimated 11 to 13 TRX</td>
+</tr>
+<tr>
+<td>Wrong amount</td>
+<td>Unmatched, assigned by hand</td>
+<td>Still belongs to the invoice; partial payments can be topped up</td>
+</tr>
+<tr>
+<td>Setup</td>
+<td>A wallet address</td>
+<td>A wallet, a funded fee wallet and a verified factory contract</td>
+</tr>
+</tbody></table>
+</div>
+<h3 id="unique-amount-flow"><a class="anchor" href="#unique-amount-flow" aria-hidden="true" tabindex="-1">#</a>Unique amount flow</h3>
+<div class="code" data-lang="text"><pre><code class="language-text"> Store backend                 TronGate                        TRON
+ POST /api/v1/invoices  ----&gt;  invoice, amount_due 49.907423
+ redirect customer      ----&gt;  /pay/inv_... (QR, TronLink)
+                                                          &lt;--- customer sends 49.907423
+                               polls TronGrid                  to the project wallet
+                               seen        -&gt; confirming
+                               solidified  -&gt; paid
+ webhook invoice.paid   &lt;----
+ fulfil the order              customer goes to success_url</code></pre></div>
+<h3 id="forwarder-flow"><a class="anchor" href="#forwarder-flow" aria-hidden="true" tabindex="-1">#</a>Forwarder flow</h3>
+<div class="code" data-lang="text"><pre><code class="language-text"> Customer               Deposit address (one per invoice)        Project wallet
+ sends 49.90 USDT ---&gt;  T... (no contract there yet)
+                        TronGate sees it, waits until it is
+                        solidified -&gt; invoice.paid
+                                 |
+ TronGate fee wallet -&gt; factory.flush(wallet, salt, USDT)
+ (pays TRX only)        deploys the forwarder if needed and
+                        sends the whole balance -------------&gt;   49.90 USDT
+                        -&gt; invoice.swept</code></pre></div>
+<h2 id="deposit-addresses-the-factory-and-sweeps"><a class="anchor" href="#deposit-addresses-the-factory-and-sweeps" aria-hidden="true" tabindex="-1">#</a>Deposit addresses, the factory and sweeps</h2>
+<p>A deposit address is the CREATE2 address of a small forwarder contract (an EIP-1167 clone). It can be computed before anything is deployed (&quot;counterfactual&quot;), so creating an invoice costs nothing on-chain. The project wallet is part of the salt that produces the address. A different wallet gives a different address, so whatever lands at a deposit address can only ever be sent to the wallet it was made for.</p>
+<p>The factory is the contract that deploys forwarders and moves their balance. It has no owner and no admin functions. Anyone may call <code>flush</code>, and it always pays the bound wallet. TronGate only uses a factory whose on-chain code matches the committed build in <code>contracts/artifacts/forwarders.json</code>. Details are in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md" rel="noopener noreferrer">the contracts README</a> and <a href="/docs/design-forwarders">the design document</a>.</p>
+<p>A sweep is the transaction that moves the funds from a deposit address to the project wallet. Its status appears as <code>sweep.status</code> on the invoice:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>sweep.status</code></th>
+<th>Dashboard label</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>queued</code></td>
+<td>queued</td>
+<td>Waiting to be sent</td>
+</tr>
+<tr>
+<td><code>broadcast</code></td>
+<td>sweeping</td>
+<td>Sent, waiting for the result</td>
+</tr>
+<tr>
+<td><code>swept</code></td>
+<td>swept</td>
+<td>The funds reached the project wallet</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td>failed</td>
+<td>The last attempt failed; it is retried, or someone presses <em>Sweep now</em></td>
+</tr>
+<tr>
+<td><code>skipped</code></td>
+<td>held</td>
+<td>The balance is below the automatic minimum and stays at the address until someone presses <em>Sweep now</em></td>
+</tr>
+</tbody></table>
+</div>
+<p><code>sweep</code> is <code>null</code> before anything was queued. Stores fulfil on <code>invoice.paid</code>, never on the sweep: at <code>paid</code> the funds are final and can only go to the project wallet.</p>
+<h2 id="the-fee-wallet"><a class="anchor" href="#the-fee-wallet" aria-hidden="true" tabindex="-1">#</a>The fee wallet</h2>
+<p>The fee wallet is an ordinary TRON account whose private key the server holds (<code>FEE_PAYER_PRIVATE_KEY</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE</code>). It pays the TRX for energy and bandwidth when deposit addresses are swept. It has no role in any contract. Keep a small TRX float in it and nothing else. See <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> for what a stolen fee key can and cannot do.</p>
+<h2 id="webhooks"><a class="anchor" href="#webhooks" aria-hidden="true" tabindex="-1">#</a>Webhooks</h2>
+<p>The gateway POSTs JSON events to the project&#39;s webhook URL, signed with the project&#39;s webhook secret in the <code>TronGate-Signature</code> header.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Event</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>invoice.confirming</code></td>
+<td>A matching transfer appeared on-chain</td>
+</tr>
+<tr>
+<td><code>invoice.paid</code></td>
+<td>The payment is final. The only event that should trigger fulfilment</td>
+</tr>
+<tr>
+<td><code>invoice.expired</code></td>
+<td>The invoice expired unpaid</td>
+</tr>
+<tr>
+<td><code>invoice.swept</code></td>
+<td>Forwarder mode: the funds reached the project wallet. For accounting only</td>
+</tr>
+<tr>
+<td><code>ping</code></td>
+<td>Sent by <em>Send test event</em> in the dashboard or <code>POST /api/v1/webhooks/test</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>Failed deliveries are retried after 10 s, 30 s, 2 m, 10 m, 30 m, 1 h, 3 h, 6 h, 12 h and 24 h. The <a href="/docs/webhooks">webhooks reference</a> has the payload and verification code.</p>
+<h2 id="networks"><a class="anchor" href="#networks" aria-hidden="true" tabindex="-1">#</a>Networks</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Network</th>
+<th>What it is</th>
+<th>Token contract (USDT)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>mainnet</code></td>
+<td>Real money</td>
+<td><code>TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t</code></td>
+</tr>
+<tr>
+<td><code>nile</code></td>
+<td>TRON testnet with a public faucet. Use it first</td>
+<td><code>TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf</code></td>
+</tr>
+<tr>
+<td><code>shasta</code></td>
+<td>Older TRON testnet</td>
+<td><code>TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs</code></td>
+</tr>
+</tbody></table>
+</div>
+<p><code>NETWORK</code> sets the default for new projects. Each project picks its own. Simulated payments are only possible on testnet projects that enable them, and are refused on mainnet.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs"><span>Previous</span>Overview</a>
+      <a class="pager-next" href="/docs/quick-start"><span>Next</span>Quick start</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/concepts.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#gateway-and-operator">Gateway and operator</a></li><li><a href="#projects">Projects</a></li><li><a href="#users">Users</a></li><li><a href="#api-keys-and-the-webhook-secret">API keys and the webhook secret</a></li><li><a href="#invoices">Invoices</a></li><li><a href="#deposit-modes">Deposit modes</a></li><li><a href="#deposit-addresses-the-factory-and-sweeps">Deposit addresses, the factory and sweeps</a></li><li><a href="#the-fee-wallet">The fee wallet</a></li><li><a href="#webhooks">Webhooks</a></li><li><a href="#networks">Networks</a></li></ul></aside>
+</div>
+</body>
+</html>

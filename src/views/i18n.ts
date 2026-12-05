@@ -37,6 +37,8 @@ const en = {
   notFoundTitle: "Invoice not found",
   notFoundBody: "Check the link you were given or start checkout again from the store.",
   pageTitle: "Pay {amount} {symbol}",
+  terms: "Terms",
+  privacy: "Privacy",
   // client-side strings (sent to checkout.js)
   copied: "Copied to clipboard",
   timeLeft: "{time} left",
@@ -79,6 +81,8 @@ const ar: Messages = {
   notFoundTitle: "الفاتورة غير موجودة",
   notFoundBody: "تحقق من الرابط الذي وصلك أو ابدأ الدفع من جديد من المتجر.",
   pageTitle: "ادفع {amount} {symbol}",
+  terms: "الشروط",
+  privacy: "الخصوصية",
   copied: "تم النسخ",
   timeLeft: "متبقٍ {time}",
   expired: "منتهية",

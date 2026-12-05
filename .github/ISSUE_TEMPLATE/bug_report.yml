@@ -1,0 +1,56 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems (anything that could mark an invoice paid without payment, forge webhooks, leak keys or move funds) must not be reported here. Follow SECURITY.md and use private vulnerability reporting.
+        Never paste API keys, webhook secrets, fee-payer keys or passwords into an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create an invoice with ...
+        2. Pay ...
+        3. See ...
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Deposit mode
+      options: [Unique amount (default), Forwarder (address per invoice), Not sure]
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network
+      options: [Nile, Shasta, Mainnet]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: e.g. 0.1.0 or a commit sha
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it
+      options: [Docker compose, Node (npm start), Other]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and responses
+      description: Relevant log lines, API responses or /health output, with secrets removed. Transaction ids from testnets are helpful.
+      render: text

@@ -18,4 +18,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Contract artifact matches the Solidity sources
+        run: node scripts/compile-contracts.mjs --check
+      - name: Docs and legal HTML match the Markdown
+        run: npm run docs:check
       - run: npm run build && npm run build --prefix sdk

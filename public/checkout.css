@@ -153,3 +153,5 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .check circle, .check path { stroke-dashoffset: 0; } }
 @media (max-width: 380px) { .amount .num { font-size: 31px; } .card { padding: 24px 16px 20px; } }
+.foot-legal { display: block; margin-top: 6px; }
+.foot-legal a { color: var(--muted); }

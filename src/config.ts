@@ -33,6 +33,18 @@ const bool = z
   .default("false")
   .transform((v) => v === "true" || v === "1");
 
+/** Like `bool`, but on unless set to "false" or "0". */
+const boolOn = z
+  .enum(["true", "false", "1", "0", ""])
+  .default("true")
+  .transform((v) => v !== "false" && v !== "0");
+const shortText = z
+  .string()
+  .trim()
+  .max(200, "must be 200 characters or fewer")
+  .optional()
+  .transform((v) => (v ? v : undefined));
+
 const optionalUrl = z.url().optional().or(z.literal("").transform(() => undefined));
 const optionalStr = z
   .string()
@@ -41,8 +53,7 @@ const optionalStr = z
 const optionalAddress = tronAddress.optional().or(z.literal("").transform(() => undefined));
 const decimal = (name: string) => z.string().trim().regex(/^(0|[1-9]\d*)(\.\d+)?$/, `${name} must be a decimal like "10" or "0.5"`);
 
-const EnvSchema = z
-  .object({
+const EnvShape = z.object({
     /** Default network for new projects (and for the env-configured legacy project). */
     NETWORK: z.enum(["mainnet", "nile", "shasta"]).default("nile"),
     // --- Single-project mode (optional). When set, a "Default" project is created/kept in sync from these.
@@ -96,43 +107,55 @@ const EnvSchema = z
     FORWARDER_MAX_OPEN_INVOICES: z.coerce.number().int().min(1).max(1_000_000).default(2000),
     FEE_WALLET_MIN_TRX: decimal("FEE_WALLET_MIN_TRX").default("100"),
     DEPOSIT_MODE: z.enum(["amount", "forwarder"]).default("amount"),
-  })
-  .superRefine((env, ctx) => {
-    if (env.WEBHOOK_URL && (!env.WEBHOOK_SECRET || env.WEBHOOK_SECRET.length < 24)) {
-      ctx.addIssue({ code: "custom", path: ["WEBHOOK_SECRET"], message: "required (24+ chars) when WEBHOOK_URL is set" });
-    }
-    if (env.ALLOW_SIMULATION && env.NETWORK === "mainnet") {
-      ctx.addIssue({ code: "custom", path: ["ALLOW_SIMULATION"], message: "cannot be enabled on mainnet" });
-    }
-    if (env.API_SECRET_KEY && !env.MERCHANT_ADDRESS) {
-      ctx.addIssue({ code: "custom", path: ["MERCHANT_ADDRESS"], message: "required when API_SECRET_KEY is set" });
-    }
-    if (Boolean(env.ADMIN_EMAIL) !== Boolean(env.ADMIN_PASSWORD)) {
-      ctx.addIssue({ code: "custom", path: ["ADMIN_PASSWORD"], message: "set ADMIN_EMAIL and ADMIN_PASSWORD together" });
-    }
-    if (env.FEE_PAYER_PRIVATE_KEY && env.FEE_PAYER_PRIVATE_KEY_FILE) {
-      ctx.addIssue({ code: "custom", path: ["FEE_PAYER_PRIVATE_KEY_FILE"], message: "set FEE_PAYER_PRIVATE_KEY or FEE_PAYER_PRIVATE_KEY_FILE, not both" });
-    }
-    const feeLimit = safeParse(env.SWEEP_FEE_LIMIT_TRX, 6);
-    if (feeLimit === undefined || feeLimit < 1_000_000 || feeLimit > 1_000_000_000) {
-      ctx.addIssue({ code: "custom", path: ["SWEEP_FEE_LIMIT_TRX"], message: "must be between 1 and 1000 TRX" });
-    }
-    for (const key of ["SWEEP_PROJECT_DAILY_BUDGET_TRX", "FEE_WALLET_MIN_TRX"] as const) {
-      if (safeParse(env[key], 6) === undefined) ctx.addIssue({ code: "custom", path: [key], message: "must be a TRX amount with at most 6 decimals" });
-    }
-    if (compareDecimals(env.SWEEP_STRAY_MIN_AMOUNT, env.SWEEP_MIN_AMOUNT) < 0) {
-      ctx.addIssue({ code: "custom", path: ["SWEEP_STRAY_MIN_AMOUNT"], message: "must be at least SWEEP_MIN_AMOUNT" });
-    }
-    if (env.DEPOSIT_MODE === "forwarder") {
-      if (!env.FEE_PAYER_PRIVATE_KEY && !env.FEE_PAYER_PRIVATE_KEY_FILE) {
-        ctx.addIssue({ code: "custom", path: ["DEPOSIT_MODE"], message: "forwarder mode needs FEE_PAYER_PRIVATE_KEY (or _FILE)" });
-      }
-      const factoryKey = `FORWARDER_FACTORY_${env.NETWORK.toUpperCase()}` as "FORWARDER_FACTORY_NILE";
-      if (!env[factoryKey] && !NETWORKS[env.NETWORK].forwarderFactory) {
-        ctx.addIssue({ code: "custom", path: ["DEPOSIT_MODE"], message: `forwarder mode needs ${factoryKey}` });
-      }
-    }
+    // --- Public site: landing page, docs and legal pages.
+    LANDING_PAGE: boolOn,
+    LEGAL_PAGES: boolOn,
+    /** Who runs this instance, as named in the legal pages. Defaults to BRAND_NAME. */
+    OPERATOR_NAME: shortText,
+    OPERATOR_CONTACT: shortText,
+    OPERATOR_JURISDICTION: shortText,
+    LEGAL_EFFECTIVE_DATE: shortText,
   });
+
+/** Every environment variable the server reads (docs/configuration.md must document each one). */
+export const ENV_VARIABLES = Object.keys(EnvShape.shape);
+
+const EnvSchema = EnvShape.superRefine((env, ctx) => {
+  if (env.WEBHOOK_URL && (!env.WEBHOOK_SECRET || env.WEBHOOK_SECRET.length < 24)) {
+    ctx.addIssue({ code: "custom", path: ["WEBHOOK_SECRET"], message: "required (24+ chars) when WEBHOOK_URL is set" });
+  }
+  if (env.ALLOW_SIMULATION && env.NETWORK === "mainnet") {
+    ctx.addIssue({ code: "custom", path: ["ALLOW_SIMULATION"], message: "cannot be enabled on mainnet" });
+  }
+  if (env.API_SECRET_KEY && !env.MERCHANT_ADDRESS) {
+    ctx.addIssue({ code: "custom", path: ["MERCHANT_ADDRESS"], message: "required when API_SECRET_KEY is set" });
+  }
+  if (Boolean(env.ADMIN_EMAIL) !== Boolean(env.ADMIN_PASSWORD)) {
+    ctx.addIssue({ code: "custom", path: ["ADMIN_PASSWORD"], message: "set ADMIN_EMAIL and ADMIN_PASSWORD together" });
+  }
+  if (env.FEE_PAYER_PRIVATE_KEY && env.FEE_PAYER_PRIVATE_KEY_FILE) {
+    ctx.addIssue({ code: "custom", path: ["FEE_PAYER_PRIVATE_KEY_FILE"], message: "set FEE_PAYER_PRIVATE_KEY or FEE_PAYER_PRIVATE_KEY_FILE, not both" });
+  }
+  const feeLimit = safeParse(env.SWEEP_FEE_LIMIT_TRX, 6);
+  if (feeLimit === undefined || feeLimit < 1_000_000 || feeLimit > 1_000_000_000) {
+    ctx.addIssue({ code: "custom", path: ["SWEEP_FEE_LIMIT_TRX"], message: "must be between 1 and 1000 TRX" });
+  }
+  for (const key of ["SWEEP_PROJECT_DAILY_BUDGET_TRX", "FEE_WALLET_MIN_TRX"] as const) {
+    if (safeParse(env[key], 6) === undefined) ctx.addIssue({ code: "custom", path: [key], message: "must be a TRX amount with at most 6 decimals" });
+  }
+  if (compareDecimals(env.SWEEP_STRAY_MIN_AMOUNT, env.SWEEP_MIN_AMOUNT) < 0) {
+    ctx.addIssue({ code: "custom", path: ["SWEEP_STRAY_MIN_AMOUNT"], message: "must be at least SWEEP_MIN_AMOUNT" });
+  }
+  if (env.DEPOSIT_MODE === "forwarder") {
+    if (!env.FEE_PAYER_PRIVATE_KEY && !env.FEE_PAYER_PRIVATE_KEY_FILE) {
+      ctx.addIssue({ code: "custom", path: ["DEPOSIT_MODE"], message: "forwarder mode needs FEE_PAYER_PRIVATE_KEY (or _FILE)" });
+    }
+    const factoryKey = `FORWARDER_FACTORY_${env.NETWORK.toUpperCase()}` as "FORWARDER_FACTORY_NILE";
+    if (!env[factoryKey] && !NETWORKS[env.NETWORK].forwarderFactory) {
+      ctx.addIssue({ code: "custom", path: ["DEPOSIT_MODE"], message: `forwarder mode needs ${factoryKey}` });
+    }
+  }
+});
 
 function safeParse(value: string, decimals: number): number | undefined {
   try {
@@ -207,6 +230,15 @@ export interface Config {
   allowPrivateWebhooks: boolean;
   logLevel: string;
   forwarder: ForwarderConfig;
+  site: SiteConfig;
+}
+
+/** The public pages around the gateway: landing page and legal pages. */
+export interface SiteConfig {
+  landingPage: boolean;
+  legalPages: boolean;
+  /** Filled into the legal templates. Missing values show a "not completed" note on those pages. */
+  operator: { name: string; contact?: string; jurisdiction?: string; effectiveDate?: string };
 }
 
 export function loadConfig(
@@ -293,6 +325,16 @@ export function loadConfig(
       projectDailyBudgetSun: parseAmount(env.SWEEP_PROJECT_DAILY_BUDGET_TRX, 6),
       maxOpenInvoices: env.FORWARDER_MAX_OPEN_INVOICES,
       feeWalletMinSun: parseAmount(env.FEE_WALLET_MIN_TRX, 6),
+    },
+    site: {
+      landingPage: env.LANDING_PAGE,
+      legalPages: env.LEGAL_PAGES,
+      operator: {
+        name: env.OPERATOR_NAME ?? env.BRAND_NAME,
+        contact: env.OPERATOR_CONTACT,
+        jurisdiction: env.OPERATOR_JURISDICTION,
+        effectiveDate: env.LEGAL_EFFECTIVE_DATE,
+      },
     },
   };
 }
