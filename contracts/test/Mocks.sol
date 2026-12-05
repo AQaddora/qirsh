@@ -4,7 +4,9 @@ pragma solidity 0.8.19;
 // Test-only contracts. Never deployed, never part of contracts/artifacts/forwarders.json.
 
 interface IFactory {
-    function flush(address destination, bytes32 salt, address token) external returns (uint256);
+    function flush(address destination, address collector, address feeToken, uint256 fee, bytes32 salt, address token)
+        external
+        returns (uint256, uint256);
 }
 
 /// @notice A plain ERC-20: transfer() returns true. Can freeze holders and break balanceOf.
@@ -67,13 +69,18 @@ contract LyingToken is MockERC20 {
 contract ReentrantToken is MockERC20 {
     address public factory;
     address public attackDestination;
+    address public attackCollector;
+    uint256 public attackFee;
     bytes32 public attackSalt;
     bool private entered;
     uint256 public reentryAttempts;
 
-    function setAttack(address factory_, address destination, bytes32 salt) external {
+    /// @dev With a fee, the fee token of the attacked address is this token.
+    function setAttack(address factory_, address destination, address collector, uint256 fee, bytes32 salt) external {
         factory = factory_;
         attackDestination = destination;
+        attackCollector = collector;
+        attackFee = fee;
         attackSalt = salt;
     }
 
@@ -81,7 +88,8 @@ contract ReentrantToken is MockERC20 {
         if (!entered && factory != address(0)) {
             entered = true;
             reentryAttempts++;
-            try IFactory(factory).flush(attackDestination, attackSalt, address(this)) {} catch {}
+            address feeToken = attackFee == 0 ? address(0) : address(this);
+            try IFactory(factory).flush(attackDestination, attackCollector, feeToken, attackFee, attackSalt, address(this)) {} catch {}
             entered = false;
         }
         if (balances[msg.sender] < amount) return false;

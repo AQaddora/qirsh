@@ -52,6 +52,7 @@ ${BG}
         <span class="chip chip-net"><i class="dot"></i>TRON · TRC-20</span>
         <span class="chip" id="timer" aria-live="polite">--:--</span>
       </div>
+      ${inv.network_fee ? `<p class="fee-line">${esc(t("networkFee", { amount: inv.network_fee.amount, symbol }))}</p>` : ""}
       <p class="partial" id="partial" role="status"${partial ? "" : " hidden"}>${
         partial ? esc(t("partialReceived", { received: inv.amount_detected, amount: roundAmount, symbol, remaining: inv.amount_remaining })) : ""
       }</p>

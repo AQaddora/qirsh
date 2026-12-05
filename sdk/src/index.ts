@@ -12,8 +12,19 @@ export interface Invoice {
   order_id: string | null;
   /** The price you asked for, e.g. "25". */
   amount: string;
-  /** The exact amount the customer must send (price + tiny unique offset), e.g. "25.004213". */
+  /**
+   * The exact amount the customer must send. Unique-amount mode: price + tiny unique offset, e.g. "25.004213".
+   * Forwarder mode: the round price, plus the network fee when the customer pays it.
+   */
   amount_due: string;
+  /**
+   * Forwarder mode with sweep fees: the fee bound into this invoice's deposit address, who bears it and the
+   * operator wallet that receives it. `payer: "customer"` means it is included in amount_due; `payer: "merchant"`
+   * means it comes out of what your wallet receives. null in unique-amount mode and when fees are off.
+   */
+  network_fee: { amount: string; payer: "merchant" | "customer"; collector: string } | null;
+  /** What your wallet receives for this invoice: amount_paid (amount_due until it is paid) minus the network fee. */
+  amount_net: string;
   currency: string;
   network: string;
   token_contract: string;
@@ -43,13 +54,29 @@ export interface Invoice {
     status: "queued" | "broadcast" | "swept" | "failed" | "skipped";
     tx_id: string | null;
     tx_url: string | null;
+    /** What reached your wallet. */
     amount_swept: string;
+    /** What reached the operator's fee collector (at most network_fee.amount, once per invoice). */
+    fee_paid: string;
     swept_at: string | null;
     attempts: number;
     error: string | null;
   } | null;
-  /** Forwarder mode: with these and your own wallet you can recompute pay_address. */
-  forwarder: { factory: string | null; destination: string | null; salt: string | null } | null;
+  /**
+   * Forwarder mode: everything pay_address is derived from. With these, anyone can flush the address through the
+   * factory by hand; the funds can only reach `destination`, and at most `fee_units` of `fee_token` the `collector`.
+   */
+  forwarder: {
+    factory: string | null;
+    destination: string | null;
+    salt: string | null;
+    /** Contract generation: 2 is current. 1 = an address from before sweep fees. */
+    version: number;
+    collector: string | null;
+    fee_token: string | null;
+    /** The bound fee in base units, as the factory takes it. "0" when there is no fee. */
+    fee_units: string;
+  } | null;
 }
 
 export interface CreateInvoiceParams {

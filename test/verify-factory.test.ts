@@ -96,7 +96,7 @@ describe("verifyFactory (TVM-prefixed EVM)", () => {
   it("rejects a factory where any single reference of an immutable is patched (getters unchanged)", async () => {
     const { immutables } = forwardersArtifact().contracts.TronGateForwarderFactory;
     const refs = Object.entries(immutables).flatMap(([name, list]) => list.map((r) => ({ name, ...r })));
-    expect(refs.length).toBe(6);
+    expect(refs.length).toBe(8);
     const evil = new Uint8Array(32);
     evil.set(fromHex("66".repeat(20)), 12);
     try {

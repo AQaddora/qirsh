@@ -1,6 +1,12 @@
 import { keccak_256 } from "@noble/hashes/sha3";
 import { evmToTron, tronToEvm } from "./address.js";
 
+/**
+ * Contract generation this build derives addresses for and flushes through. v1 (no fee terms, salt =
+ * keccak256(abi.encode(destination, salt))) is not supported any more: v1 factories are never used for new invoices.
+ */
+export const FORWARDER_VERSION = 2;
+
 /** TRON derives CREATE2 addresses with 0x41 where Ethereum uses 0xff. */
 export const TVM_CREATE2_PREFIX = 0x41;
 /** Ethereum's EIP-1014 prefix. Only used to cross-check the contracts on an EVM in tests. */
@@ -69,31 +75,79 @@ export function cloneCodeHash(implementation20: Uint8Array): Uint8Array {
   return keccak_256(cloneInitCode(implementation20));
 }
 
-/** keccak256(abi.encode(destination, salt)): 12 zero bytes ++ destination20 ++ salt32 */
-export function forwarderCreate2Salt(destination20: Uint8Array, salt32: Uint8Array): Uint8Array {
-  requireBytes(destination20, 20, "destination");
-  requireBytes(salt32, 32, "salt");
-  return keccak_256(concat(new Uint8Array(12), destination20, salt32));
+const ZERO20 = new Uint8Array(20);
+const MAX_UINT256 = (1n << 256n) - 1n;
+
+function uint256Word(value: bigint, name: string): Uint8Array {
+  if (typeof value !== "bigint" || value < 0n || value > MAX_UINT256) throw new Error(`${name} must be a uint256 bigint`);
+  return hexToBytes(value.toString(16).padStart(64, "0"));
 }
 
-export interface ForwarderParams {
+/**
+ * keccak256(abi.encode(destination, collector, feeToken, fee, salt)): five 32-byte words, addresses left-padded.
+ * A fee-less address uses 20 zero bytes for collector and feeToken and fee 0.
+ */
+export function forwarderCreate2Salt(
+  destination20: Uint8Array,
+  collector20: Uint8Array,
+  feeToken20: Uint8Array,
+  fee: bigint,
+  salt32: Uint8Array,
+): Uint8Array {
+  requireBytes(destination20, 20, "destination");
+  requireBytes(collector20, 20, "collector");
+  requireBytes(feeToken20, 20, "feeToken");
+  requireBytes(salt32, 32, "salt");
+  const pad = new Uint8Array(12);
+  return keccak_256(concat(pad, destination20, pad, collector20, pad, feeToken20, uint256Word(fee, "fee"), salt32));
+}
+
+/**
+ * What is bound into a deposit address besides the factory. Funds can only go to `destination`, except for at most
+ * `fee` base units of `feeToken` in total, which can only go to `collector`.
+ */
+export interface ForwarderTerms {
+  /** Destination wallet, T... */
+  destination: string;
+  /** Fee collector, T..., or null when the address pays no fee. */
+  collector: string | null;
+  /** Token the fee is paid in, T..., or null when the address pays no fee. */
+  feeToken: string | null;
+  /** Total fee the address may ever pay, base units. 0n when it pays no fee. */
+  fee: bigint;
+  /** 0x + 64 hex */
+  salt: string;
+}
+
+export interface ForwarderParams extends ForwarderTerms {
   /** Factory address, T... */
   factory: string;
   /** 0x + 64 hex, from forwarder_factories */
   cloneCodeHash: string;
-  /** Destination wallet, T... */
-  destination: string;
-  /** 0x + 64 hex */
-  salt: string;
+}
+
+/**
+ * Throws unless the fee terms are in the one form the factory accepts: either no fee (collector and feeToken null,
+ * fee 0n) or a fee with both addresses. The factory's deploy() has the same rule.
+ */
+export function assertCanonicalTerms(t: Pick<ForwarderTerms, "collector" | "feeToken" | "fee">): void {
+  if (typeof t.fee !== "bigint" || t.fee < 0n || t.fee > MAX_UINT256) throw new Error("fee must be a uint256 bigint");
+  const none = t.fee === 0n;
+  if (none !== (t.collector === null) || none !== (t.feeToken === null)) {
+    throw new Error("fee terms must be all set (collector, feeToken, fee > 0) or all empty");
+  }
 }
 
 /** The deposit address (T...) for an invoice. Pure, no network. */
 export function forwarderAddress(p: ForwarderParams, prefix: number = TVM_CREATE2_PREFIX): string {
   const factory = tronToEvm(p.factory);
   const destination = tronToEvm(p.destination);
+  assertCanonicalTerms(p);
+  const collector = p.collector === null ? ZERO20 : tronToEvm(p.collector);
+  const feeToken = p.feeToken === null ? ZERO20 : tronToEvm(p.feeToken);
   const codeHash = hex32(p.cloneCodeHash, "cloneCodeHash");
   const salt = hex32(p.salt, "salt");
-  return evmToTron(create2Address(factory, forwarderCreate2Salt(destination, salt), codeHash, prefix));
+  return evmToTron(create2Address(factory, forwarderCreate2Salt(destination, collector, feeToken, p.fee, salt), codeHash, prefix));
 }
 
 /**

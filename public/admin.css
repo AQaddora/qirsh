@@ -222,3 +222,6 @@ label.radio input { margin-top: 4px; flex: none; }
 .note { padding: 8px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); }
 .net-block { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
 .net-block h4 { margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+.net-block h4.sub { margin: 14px 0 8px; font-size: 13px; color: var(--muted); }
+.fee-settings { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+.fee-settings h4 { margin: 0 0 6px; }

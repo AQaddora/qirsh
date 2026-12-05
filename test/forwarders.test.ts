@@ -2,12 +2,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig, sharedFeeKeyWarning } from "../src/config.js";
+import { feePayerFor, loadConfig, sharedFeeKeyWarning, sweepFeeDefault } from "../src/config.js";
 import { openDatabase, SCHEMA_VERSION } from "../src/db.js";
 import { buildApp } from "../src/server.js";
 import { forwarderAddress, forwarderSaltForInvoice } from "../src/tron/create2.js";
 import { TronRpcError } from "../src/tron/rpc.js";
-import { CLONE_CODE_HASH, FACTORY, FakeChain, FEE_PAYER, FEE_PAYER_KEY, MERCHANT, setup } from "./helpers.js";
+import { CLONE_CODE_HASH, COLLECTOR, FACTORY, FakeChain, FEE_PAYER, FEE_PAYER_KEY, MERCHANT, USDT_NILE, setup } from "./helpers.js";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const OTHER_WALLET = "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs";
@@ -75,14 +75,33 @@ describe("forwarder mode: invoices", () => {
     expect(status).toBe(201);
     expect(inv).toMatchObject({ amount: "49.9", amount_due: "49.9", deposit_mode: "forwarder", amount_received: "0", sweep: null });
     expect(inv.pay_address).not.toBe(MERCHANT);
-    expect(inv.forwarder).toEqual({ factory: FACTORY, destination: MERCHANT, salt: forwarderSaltForInvoice(inv.id) });
-    // Recomputable from the invoice id, the wallet and the factory alone.
-    expect(forwarderAddress({ factory: FACTORY, cloneCodeHash: CLONE_CODE_HASH, destination: MERCHANT, salt: forwarderSaltForInvoice(inv.id) })).toBe(
-      inv.pay_address,
-    );
+    // No fee collector is configured: the address binds only the destination, and the invoice says so.
+    expect(inv).toMatchObject({ network_fee: null, amount_net: "49.9" });
+    expect(inv.forwarder).toEqual({
+      factory: FACTORY,
+      destination: MERCHANT,
+      salt: forwarderSaltForInvoice(inv.id),
+      version: 2,
+      collector: null,
+      fee_token: null,
+      fee_units: "0",
+    });
+    // Recomputable from the invoice id, the wallet, the factory and the (empty) fee terms alone.
+    expect(
+      forwarderAddress({
+        factory: FACTORY,
+        cloneCodeHash: CLONE_CODE_HASH,
+        destination: MERCHANT,
+        collector: null,
+        feeToken: null,
+        fee: 0n,
+        salt: forwarderSaltForInvoice(inv.id),
+      }),
+    ).toBe(inv.pay_address);
 
     const pub = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` })).json();
     expect(pub).toMatchObject({ deposit_mode: "forwarder", pay_address: inv.pay_address, amount_due: "49.9", amount_remaining: "49.9" });
+    expect(pub.network_fee).toBeNull();
     expect(pub.forwarder).toBeUndefined();
     expect(pub.sweep).toBeUndefined();
 
@@ -965,6 +984,541 @@ describe("forwarder mode: projects and dashboard", () => {
   });
 });
 
+describe("forwarder mode: sweep fees", () => {
+  const FEES = { FEE_COLLECTOR_ADDRESS: COLLECTOR, SWEEP_FEE_DEFAULT: "1.5" };
+  const feeTerms = { collector: COLLECTOR, feeToken: USDT_NILE, fee: 1_500_000n };
+  const noFeeTerms = { collector: null, feeToken: null, fee: 0n };
+  const addressOf = (inv: { id: string }, terms: typeof feeTerms | typeof noFeeTerms, destination = MERCHANT) =>
+    forwarderAddress({ factory: FACTORY, cloneCodeHash: CLONE_CODE_HASH, destination, ...terms, salt: forwarderSaltForInvoice(inv.id) });
+
+  async function payAndSweep(t: T, inv: { pay_address: string }, amount: string) {
+    t.chain.pay(inv, amount, { at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await cycle(t);
+  }
+
+  it("merchant pays (default): the customer pays the round amount, the wallet receives it minus the fee", async () => {
+    const t = await forwarder(FEES);
+    const { status, body: inv } = await t.createInvoice({ amount: "50", order_id: "FEE-1" });
+    expect(status).toBe(201);
+    expect(inv).toMatchObject({
+      amount: "50",
+      amount_due: "50",
+      network_fee: { amount: "1.5", payer: "merchant", collector: COLLECTOR },
+      amount_net: "48.5",
+    });
+    expect(inv.forwarder).toEqual({
+      factory: FACTORY,
+      destination: MERCHANT,
+      salt: forwarderSaltForInvoice(inv.id),
+      version: 2,
+      collector: COLLECTOR,
+      fee_token: USDT_NILE,
+      fee_units: "1500000",
+    });
+    // The fee and its collector are part of the address: the same invoice without them is another address.
+    expect(inv.pay_address).toBe(addressOf(inv, feeTerms));
+    expect(inv.pay_address).not.toBe(addressOf(inv, noFeeTerms));
+    expect(inv.pay_address).not.toBe(addressOf(inv, { ...feeTerms, fee: 1_500_001n }));
+    expect(inv.pay_address).not.toBe(addressOf(inv, { ...feeTerms, collector: OTHER_WALLET }));
+
+    // The customer is not shown a fee they do not pay.
+    const pub = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` })).json();
+    expect(pub).toMatchObject({ amount_due: "50", network_fee: null });
+    expect(JSON.stringify(pub)).not.toContain(COLLECTOR);
+    const page = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}` })).body;
+    expect(page).not.toContain("Network fee");
+    expect(page).not.toContain("fee-line");
+
+    await payAndSweep(t, inv, "50");
+    const row = t.invoices.get(inv.id)!;
+    expect(row).toMatchObject({ status: "paid", amount_paid: 50_000_000, sweep_status: "swept", amount_swept: 50_000_000, fee_paid: 1_500_000, fee_amount: 1_500_000 });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(48_500_000n);
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(1_500_000n);
+    expect(t.chain.balanceOf(inv.pay_address, true)).toBe(0n);
+    // The flush was requested with exactly the snapshot terms.
+    expect(t.chain.estimates.at(-1)).toMatchObject({ destination: MERCHANT, collector: COLLECTOR, feeToken: USDT_NILE, fee: 1_500_000n });
+
+    const all = await events(t);
+    expect(all.map((e) => e.type)).toEqual(["invoice.paid", "invoice.swept"]);
+    const paid = all[0]!.data.invoice;
+    expect(paid).toMatchObject({ amount_paid: "50", network_fee: { amount: "1.5", payer: "merchant", collector: COLLECTOR }, amount_net: "48.5" });
+    const swept = all[1]!.data.invoice;
+    expect(swept.sweep).toMatchObject({ status: "swept", amount_swept: "48.5", fee_paid: "1.5" });
+
+    const api = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${inv.id}/sweeps`, headers: t.auth })).json();
+    expect(api.data).toMatchObject([{ status: "success", reason: "paid", amount_moved: "50000000", fee_taken: "1500000" }]);
+
+    // Neither leg of the flush is an unmatched payment.
+    t.clock.now += 10_000;
+    await t.watcher.tick();
+    const unmatched = (await t.app.inject({ method: "GET", url: "/api/v1/transfers?unmatched=true", headers: t.auth })).json();
+    expect(unmatched.data).toEqual([]);
+
+    const csv = (await t.app.inject({ method: "GET", url: "/api/v1/exports/invoices.csv", headers: t.auth })).body;
+    expect(csv.split("\n")[0]).toContain("network_fee,network_fee_payer,amount_net");
+    expect(csv).toContain("1.5,merchant,48.5");
+  });
+
+  it("customer pays: the fee is added to the amount due and shown on the checkout (English and Arabic)", async () => {
+    const t = await withAdmin(FEES);
+    const pid = t.projects.list()[0]!.id;
+    const set = await t.dash(t.admin).patch(`/projects/${pid}/settings`, { sweep_fee_payer: "customer" });
+    expect(set.statusCode).toBe(200);
+    expect(set.json()).toMatchObject({ sweep_fee: "1.5", sweep_fee_is_default: true, sweep_fee_payer: "customer", fee_collector: COLLECTOR });
+
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    expect(inv).toMatchObject({
+      amount: "50",
+      amount_due: "51.5",
+      network_fee: { amount: "1.5", payer: "customer", collector: COLLECTOR },
+      amount_net: "50",
+    });
+    expect(inv.pay_address).toBe(addressOf(inv, feeTerms));
+
+    const pub = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` })).json();
+    expect(pub).toMatchObject({ amount_due: "51.5", amount_remaining: "51.5", network_fee: { amount: "1.5" } });
+    expect(JSON.stringify(pub)).not.toContain(COLLECTOR);
+    const page = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}` })).body;
+    expect(page).toContain('<p class="fee-line">Network fee 1.5 USDT (included)</p>');
+    expect(page).toContain('<span class="num">51.<span>50</span></span>');
+    const { body: ar } = await t.createInvoice({ amount: "50", locale: "ar" });
+    const arPage = (await t.app.inject({ method: "GET", url: `/pay/${ar.id}` })).body;
+    expect(arPage).toContain('<p class="fee-line">رسوم الشبكة 1.5 USDT (مشمولة في المبلغ)</p>');
+
+    // Paying the round amount without the fee is a partial payment.
+    t.chain.pay(inv, "50", { at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)).toMatchObject({ status: "pending", amount_received: 50_000_000 });
+    expect((await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` })).json().amount_remaining).toBe("1.5");
+
+    await payAndSweep(t, inv, "1.5");
+    expect(t.invoices.get(inv.id)).toMatchObject({ status: "paid", amount_paid: 51_500_000, sweep_status: "swept", amount_swept: 51_500_000, fee_paid: 1_500_000 });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(50_000_000n);
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(1_500_000n);
+    const paid = (await events(t)).find((e) => e.type === "invoice.paid")!.data.invoice;
+    expect(paid).toMatchObject({ amount: "50", amount_due: "51.5", amount_paid: "51.5", amount_net: "50", network_fee: { payer: "customer" } });
+  });
+
+  it("charges the fee once per deposit address: partial at expiry, a top-up and an overpayment", async () => {
+    const t = await forwarder(FEES);
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    t.chain.pay(inv, "20", { at: t.clock.now + 1000 });
+    t.clock.now += 31 * MIN;
+    await cycle(t); // expired with 20 on it: swept as stray, and the fee is taken here
+    expect(t.invoices.get(inv.id)).toMatchObject({ status: "expired", sweep_status: "swept", amount_swept: 20_000_000, fee_paid: 1_500_000 });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(18_500_000n);
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(1_500_000n);
+
+    // The rest arrives late, then an extra transfer: neither pays the fee again.
+    for (const [amount, wallet] of [["30", 48_500_000n], ["10", 58_500_000n], ["12.7", 71_200_000n]] as const) {
+      await payAndSweep(t, inv, amount);
+      expect(t.chain.balanceOf(MERCHANT, true)).toBe(wallet);
+      expect(t.chain.balanceOf(COLLECTOR, true)).toBe(1_500_000n);
+      expect(t.invoices.get(inv.id)!.fee_paid).toBe(1_500_000);
+    }
+    expect(t.invoices.get(inv.id)).toMatchObject({ amount_received: 72_700_000, amount_swept: 72_700_000, fee_paid: 1_500_000 });
+    const txs = t.db.prepare("SELECT fee_taken FROM sweep_txs WHERE invoice_id = ? AND status = 'success' ORDER BY created_at").all(inv.id) as { fee_taken: string }[];
+    expect(txs.map((x) => x.fee_taken)).toEqual(["1500000", "0", "0", "0"]);
+    const json = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${inv.id}`, headers: t.auth })).json();
+    expect(json.sweep).toMatchObject({ amount_swept: "71.2", fee_paid: "1.5" });
+  });
+
+  it("dust rule: a balance that does not exceed the fee is held; an admin can force it and the fee stays owed", async () => {
+    const t = await withAdmin({ ...FEES, SWEEP_STRAY_MIN_AMOUNT: "1" });
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    t.clock.now += 31 * MIN;
+    await t.watcher.tick();
+    for (const dust of ["1.2", "0.3"]) {
+      // 1.2, then 1.5 in total: equal to the fee is still not larger than it.
+      t.chain.pay(inv, dust, { at: t.clock.now });
+      t.clock.now += 5000;
+      await cycle(t);
+      const row = t.invoices.get(inv.id)!;
+      expect(row.sweep_status).toBe("skipped");
+      expect(row.sweep_error).toMatch(/does not exceed the network fee/);
+      expect(t.chain.broadcasts).toHaveLength(0);
+    }
+    expect(t.chain.balanceOf(inv.pay_address, true)).toBe(1_500_000n);
+    expect(t.sweeper.health().held).toBe(1);
+
+    const plain = await t.app.inject({ method: "POST", url: `/api/v1/invoices/${inv.id}/sweep`, headers: t.auth, payload: {} });
+    expect(plain.statusCode).toBe(409);
+    expect(plain.json().error.code).toBe("below_minimum");
+    const pid = t.invoices.get(inv.id)!.project_id;
+    const forced = await t.dash(t.admin).post(`/projects/${pid}/invoices/${inv.id}/sweep`, { force: true });
+    expect(forced.statusCode).toBe(200);
+    await t.sweeper.tick();
+    t.chain.mineSweeps();
+    await t.sweeper.tick();
+    // The whole balance went to the wallet; the collector got nothing and the address still owes the fee.
+    expect(t.invoices.get(inv.id)).toMatchObject({ sweep_status: "swept", amount_swept: 1_500_000, fee_paid: 0 });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(1_500_000n);
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(0n);
+
+    // A later balance larger than the fee pays it, once.
+    await payAndSweep(t, inv, "10");
+    expect(t.invoices.get(inv.id)).toMatchObject({ amount_swept: 11_500_000, fee_paid: 1_500_000 });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(10_000_000n);
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(1_500_000n);
+  });
+
+  it("merchant pays: an invoice that would not be worth sweeping after the fee is refused", async () => {
+    const t = await forwarder(FEES); // SWEEP_MIN_AMOUNT defaults to 1
+    const small = await t.createInvoice({ amount: "2.4" });
+    expect(small.status).toBe(400);
+    expect(small.body.error.code).toBe("amount_too_small");
+    expect(small.body.error.message).toContain("2.5");
+    expect((await t.createInvoice({ amount: "1.5" })).status).toBe(400);
+    const ok = await t.createInvoice({ amount: "2.5" });
+    expect(ok.status).toBe(201);
+    expect(ok.body).toMatchObject({ amount_due: "2.5", amount_net: "1" });
+  });
+
+  it("a stranger's flush pays the same bound fee, and the books pick it up from the address", async () => {
+    const t = await forwarder(FEES);
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    t.chain.pay(inv, "50", { at: t.clock.now + 1000 });
+    t.chain.thirdPartyFlush(inv.pay_address, MERCHANT, t.clock.now + 2000, { collector: COLLECTOR, amount: 1_500_000n });
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("paid");
+    await t.sweeper.tick();
+    t.clock.now += 20_000;
+    await t.watcher.tick();
+    await t.sweeper.tick();
+    expect(t.invoices.get(inv.id)).toMatchObject({ sweep_status: "swept", amount_swept: 50_000_000, fee_paid: 1_500_000, sweep_tx_id: null });
+    expect(t.chain.broadcasts).toHaveLength(0);
+    expect(t.chain.feeLensCalls).toBeGreaterThan(0);
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(48_500_000n);
+    const json = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${inv.id}`, headers: t.auth })).json();
+    expect(json.sweep).toMatchObject({ amount_swept: "48.5", fee_paid: "1.5" });
+
+    // A top-up after that: our own sweep takes no second fee.
+    await payAndSweep(t, inv, "12");
+    expect(t.invoices.get(inv.id)).toMatchObject({ amount_swept: 62_000_000, fee_paid: 1_500_000 });
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(1_500_000n);
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(60_500_000n);
+  });
+
+  it("a failing fee lens never blocks or miscounts: the sweep is still recorded", async () => {
+    const t = await forwarder(FEES);
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    t.chain.pay(inv, "50", { at: t.clock.now + 1000 });
+    t.chain.thirdPartyFlush(inv.pay_address, MERCHANT, t.clock.now + 2000, { collector: COLLECTOR, amount: 1_500_000n });
+    t.chain.feeLensFails = true;
+    t.clock.now += 5000;
+    await t.watcher.tick();
+    await t.sweeper.tick();
+    t.clock.now += 20_000;
+    await t.watcher.tick();
+    await t.sweeper.tick();
+    expect(t.invoices.get(inv.id)).toMatchObject({ status: "paid", sweep_status: "swept", amount_swept: 50_000_000, fee_paid: 0 });
+  });
+
+  it("a collector that cannot receive never holds back the merchant's funds", async () => {
+    const t = await forwarder(FEES);
+    t.chain.collectorBlocked = true;
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    await payAndSweep(t, inv, "50");
+    expect(t.invoices.get(inv.id)).toMatchObject({ sweep_status: "swept", amount_swept: 50_000_000, fee_paid: 0 });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(50_000_000n);
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(0n);
+    const json = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${inv.id}`, headers: t.auth })).json();
+    expect(json.sweep).toMatchObject({ amount_swept: "50", fee_paid: "0" });
+  });
+
+  it("without FEE_COLLECTOR_ADDRESS fees are off, whatever the fee settings say", async () => {
+    const t = await withAdmin({ SWEEP_FEE_DEFAULT: "1.5" });
+    const pid = t.projects.list()[0]!.id;
+    const set = await t.dash(t.admin).patch(`/projects/${pid}/settings`, { sweep_fee: "3", sweep_fee_payer: "customer" });
+    expect(set.json()).toMatchObject({ sweep_fee: "3", sweep_fee_payer: "customer", fee_collector: null });
+    expect((await t.dash(t.admin).get(`/projects/${pid}/forwarder`)).json()).toMatchObject({ sweep_fee: "0", fee_collector: null });
+
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    expect(inv).toMatchObject({ amount_due: "50", network_fee: null, amount_net: "50" });
+    expect(inv.forwarder).toEqual({ factory: FACTORY, destination: MERCHANT, salt: forwarderSaltForInvoice(inv.id), version: 2, collector: null, fee_token: null, fee_units: "0" });
+    expect(inv.pay_address).toBe(addressOf(inv, noFeeTerms));
+    expect((await t.app.inject({ method: "GET", url: `/pay/${inv.id}` })).body).not.toContain("fee-line");
+
+    await payAndSweep(t, inv, "50");
+    expect(t.invoices.get(inv.id)).toMatchObject({ sweep_status: "swept", amount_swept: 50_000_000, fee_paid: 0, fee_amount: 0, fee_collector: null });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(50_000_000n);
+    expect(t.chain.estimates.at(-1)).toMatchObject({ collector: null, feeToken: null, fee: 0n });
+    const swept = (await events(t)).find((e) => e.type === "invoice.swept")!.data.invoice;
+    expect(swept).toMatchObject({ network_fee: null, amount_net: "50", sweep: { amount_swept: "50", fee_paid: "0" } });
+  });
+
+  it("unique-amount mode is unaffected by fee settings", async () => {
+    const t = await setup({ ...FEES });
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    expect(inv.deposit_mode).toBe("amount");
+    expect(inv).toMatchObject({ network_fee: null, forwarder: null, sweep: null, pay_address: MERCHANT });
+    expect(inv.amount_net).toBe(inv.amount_due);
+    const pub = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` })).json();
+    expect(pub.network_fee).toBeNull();
+    expect((await t.app.inject({ method: "GET", url: `/pay/${inv.id}` })).body).not.toContain("fee-line");
+  });
+
+  it("only admins change the sweep fee and who pays it; members read them; open invoices keep their terms", async () => {
+    const t = await withAdmin(FEES);
+    const b = await t.createProject();
+    await t.dash(t.admin).patch(`/projects/${b.project.id}/settings`, { deposit_mode: "forwarder" });
+    const bAuth = { authorization: `Bearer ${b.api_key}` };
+    const create = async (amount: string) =>
+      (await t.app.inject({ method: "POST", url: "/api/v1/invoices", headers: bAuth, payload: { amount } })).json();
+    const member = await t.login(b.owner.user.email, b.owner.password);
+
+    for (const body of [{ sweep_fee: "0" }, { sweep_fee_payer: "customer" }, { sweep_fee: "0.01", name: "x" }]) {
+      const denied = await t.dash(member).patch(`/projects/${b.project.id}/settings`, body);
+      expect([400, 403]).toContain(denied.statusCode);
+    }
+    expect(t.projects.get(b.project.id)).toMatchObject({ sweep_fee: null, sweep_fee_payer: "merchant" });
+    const seen = (await t.dash(member).get(`/projects/${b.project.id}/settings`)).json().project;
+    expect(seen).toMatchObject({ sweep_fee: "1.5", sweep_fee_is_default: true, sweep_fee_payer: "merchant", fee_collector: COLLECTOR });
+    const card = (await t.dash(member).get(`/projects/${b.project.id}/forwarder`)).json();
+    expect(card).toMatchObject({ sweep_fee: "1.5", sweep_fee_payer: "merchant", fee_collector: COLLECTOR });
+    expect(card.requirements.checks.find((c: { id: string }) => c.id === "fee_collector")).toMatchObject({ ok: true });
+
+    const before = await create("20");
+    expect(before.network_fee).toEqual({ amount: "1.5", payer: "merchant", collector: COLLECTOR });
+
+    for (const bad of [{ sweep_fee: "1.2345678" }, { sweep_fee: "-1" }, { sweep_fee: "abc" }, { sweep_fee: 1.5 }, { sweep_fee_payer: "operator" }]) {
+      expect((await t.dash(t.admin).patch(`/projects/${b.project.id}/settings`, bad)).statusCode).toBe(400);
+    }
+    const set = await t.dash(t.admin).patch(`/projects/${b.project.id}/settings`, { sweep_fee: "2", sweep_fee_payer: "customer" });
+    expect(set.statusCode).toBe(200);
+    expect(set.json()).toMatchObject({ sweep_fee: "2", sweep_fee_is_default: false, sweep_fee_payer: "customer" });
+    expect(t.projects.get(b.project.id)).toMatchObject({ sweep_fee: 2_000_000, sweep_fee_payer: "customer" });
+
+    const after = await create("20");
+    expect(after).toMatchObject({ amount_due: "22", network_fee: { amount: "2", payer: "customer", collector: COLLECTOR }, amount_net: "20" });
+    // The invoice created before the change keeps the terms its address was derived from.
+    const kept = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${before.id}`, headers: bAuth })).json();
+    expect(kept).toMatchObject({ amount_due: "20", network_fee: { amount: "1.5", payer: "merchant" }, pay_address: before.pay_address });
+    t.chain.pay(before, "20", { at: t.clock.now + 1000 });
+    t.chain.pay(after, "22", { at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await cycle(t);
+    expect(t.chain.balanceOf(OTHER_WALLET, true)).toBe(18_500_000n + 20_000_000n);
+    expect(t.chain.balanceOf(COLLECTOR, true)).toBe(1_500_000n + 2_000_000n);
+
+    // 0 turns the fee off for the project; null goes back to SWEEP_FEE_DEFAULT.
+    const off = await t.dash(t.admin).patch(`/projects/${b.project.id}/settings`, { sweep_fee: "0" });
+    expect(off.json()).toMatchObject({ sweep_fee: "0", sweep_fee_is_default: false });
+    expect(await create("20")).toMatchObject({ amount_due: "20", network_fee: null, amount_net: "20" });
+    const reset = await t.dash(t.admin).patch(`/projects/${b.project.id}/settings`, { sweep_fee: null });
+    expect(reset.json()).toMatchObject({ sweep_fee: "1.5", sweep_fee_is_default: true });
+    expect((await create("20")).network_fee).toEqual({ amount: "1.5", payer: "customer", collector: COLLECTOR });
+  });
+
+  it("a project wallet can never be the fee collector", async () => {
+    const t = await withAdmin(FEES);
+    const res = await t.dash(t.admin).post("/admin/projects", { name: "Shop X", network: "nile", merchant_address: COLLECTOR });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("wallet_is_fee_collector");
+    const b = await t.createProject();
+    const moved = await t.dash(t.admin).patch(`/projects/${b.project.id}/settings`, { merchant_address: COLLECTOR });
+    expect(moved.statusCode).toBe(409);
+    expect(t.projects.get(b.project.id)!.merchant_address).toBe(OTHER_WALLET);
+    // A collector that is already some project's wallet stops the server from starting: the env project's wallet
+    // at config time, and any project in the database when the app is built.
+    await expect(setup({ FEE_COLLECTOR_ADDRESS_NILE: MERCHANT }, { forwarder: true })).rejects.toThrow(/project wallet/);
+    const config = loadConfig({ NETWORK: "nile", DATABASE_PATH: ":memory:", FEE_PAYER_PRIVATE_KEY: FEE_PAYER_KEY, FORWARDER_FACTORY_NILE: FACTORY, FEE_COLLECTOR_ADDRESS_NILE: OTHER_WALLET });
+    await expect(buildApp({ config, db: t.db, transferSource: t.chain, forwarderChain: t.chain, now: () => t.clock.now, logger: false })).rejects.toThrow(/fee collector/i);
+  });
+
+  it("the admin fee wallet view reports fees collected and TRX spent per project, and recommends a fee", async () => {
+    const t = await withAdmin(FEES);
+    const pid = t.projects.list()[0]!.id;
+    const view = async () => (await t.dash(t.admin).get("/admin/forwarder")).json();
+    let v = await view();
+    expect(v).toMatchObject({ trx_usdt_rate: null, trx_usdt_rate_source: null });
+    expect(v.networks.nile).toMatchObject({
+      fee_collector: COLLECTOR,
+      fee_payer: FEE_PAYER,
+      sweep_fee_default: "1.5",
+      avg_fee_trx: null,
+      avg_fee_sample: 0,
+      recommended_sweep_fee: null,
+    });
+    expect(v.networks.nile.projects).toMatchObject([{ id: pid, sweep_fee: "1.5", sweep_fee_payer: "merchant", sweeps: 0, fees_collected: "0", trx_spent: "0", trx_spent_value: null, covered: null }]);
+
+    for (const amount of ["50", "30"]) {
+      const { body: inv } = await t.createInvoice({ amount });
+      await payAndSweep(t, inv, amount);
+    }
+    v = await view();
+    // Two sweeps at 12 TRX each (the fake chain's price), 1.5 USDT collected on each.
+    expect(v.networks.nile).toMatchObject({ avg_fee_trx: "12", avg_fee_sample: 2, recommended_sweep_fee: null });
+    expect(v.networks.nile.projects).toMatchObject([{ id: pid, sweeps: 2, fees_collected: "3", trx_spent: "24", trx_spent_value: null, covered: null }]);
+
+    // The operator enters a TRX price: no oracle, integer arithmetic, rounded up.
+    const member = await t.createProject();
+    const login = await t.login(member.owner.user.email, member.owner.password);
+    const denied = await t.app.inject({ method: "PUT", url: "/dashboard/api/admin/settings", headers: login, payload: { trx_usdt_rate: "0.3" } });
+    expect(denied.statusCode).toBe(403);
+    const put = (payload: object) => t.app.inject({ method: "PUT", url: "/dashboard/api/admin/settings", headers: t.admin, payload });
+    for (const bad of ["0", "-1", "abc", "1e3", ""]) {
+      const res = await put({ trx_usdt_rate: bad });
+      if (bad === "") expect(res.statusCode).toBe(200); // empty clears it
+      else expect(res.statusCode).toBe(400);
+    }
+    const saved = await put({ trx_usdt_rate: "0.2871" });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ trx_usdt_rate: "0.2871", trx_usdt_rate_source: "admin" });
+    v = await view();
+    expect(v).toMatchObject({ trx_usdt_rate: "0.2871", trx_usdt_rate_source: "admin" });
+    // 12 TRX x 0.2871 = 3.4452 USDT per sweep; 24 TRX = 6.8904 USDT against 3 USDT collected.
+    expect(v.networks.nile.recommended_sweep_fee).toBe("3.4452");
+    expect(v.networks.nile.projects[0]).toMatchObject({ trx_spent_value: "6.8904", covered: false });
+
+    await put({ trx_usdt_rate: "0.1" });
+    v = await view();
+    expect(v.networks.nile.recommended_sweep_fee).toBe("1.2");
+    expect(v.networks.nile.projects[0]).toMatchObject({ trx_spent_value: "2.4", covered: true });
+
+    expect((await put({ trx_usdt_rate: null })).json()).toEqual({ trx_usdt_rate: null, trx_usdt_rate_source: null });
+    expect((await view()).networks.nile.recommended_sweep_fee).toBeNull();
+  });
+
+  it("TRX_USDT_RATE seeds the recommendation and the dashboard value overrides it", async () => {
+    const t = await withAdmin({ ...FEES, TRX_USDT_RATE: "0.25" });
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    await payAndSweep(t, inv, "50");
+    let v = (await t.dash(t.admin).get("/admin/forwarder")).json();
+    expect(v).toMatchObject({ trx_usdt_rate: "0.25", trx_usdt_rate_source: "env" });
+    expect(v.networks.nile.recommended_sweep_fee).toBe("3");
+    await t.app.inject({ method: "PUT", url: "/dashboard/api/admin/settings", headers: t.admin, payload: { trx_usdt_rate: "0.333333333" } });
+    v = (await t.dash(t.admin).get("/admin/forwarder")).json();
+    expect(v.trx_usdt_rate_source).toBe("admin");
+    expect(v.networks.nile.recommended_sweep_fee).toBe("4"); // 3.999999996 rounded up to the token's 6 decimals
+  });
+});
+
+describe("forwarder mode: deposit addresses of the previous contract version", () => {
+  it("a v1 invoice is still detected and settled, is never flushed by this build, and says why", async () => {
+    const t = await withAdmin({ FEE_COLLECTOR_ADDRESS: COLLECTOR, SWEEP_FEE_DEFAULT: "1.5" });
+    const { body: inv } = await t.createInvoice({ amount: "50" });
+    // What migration 6 leaves behind for an invoice created by the previous build.
+    t.db.prepare("UPDATE invoices SET forwarder_version = 1, fee_amount = 0, fee_payer = NULL, fee_collector = NULL WHERE id = ?").run(inv.id);
+    t.chain.pay(inv, "50", { at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await cycle(t);
+    await cycle(t);
+    const row = t.invoices.get(inv.id)!;
+    expect(row).toMatchObject({ status: "paid", sweep_status: "skipped", amount_swept: 0 });
+    expect(row.sweep_error).toMatch(/previous contract version/);
+    expect(t.chain.estimates).toHaveLength(0);
+    expect(t.chain.broadcasts).toHaveLength(0);
+    expect(t.chain.balanceOf(inv.pay_address, true)).toBe(50_000_000n);
+
+    const json = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${inv.id}`, headers: t.auth })).json();
+    expect(json).toMatchObject({ status: "paid", network_fee: null, amount_net: "50", forwarder: { version: 1, collector: null, fee_units: "0" } });
+    expect((await events(t)).map((e) => e.type)).toEqual(["invoice.paid"]);
+
+    const manual = await t.app.inject({ method: "POST", url: `/api/v1/invoices/${inv.id}/sweep`, headers: t.auth, payload: {} });
+    expect(manual.statusCode).toBe(409);
+    expect(manual.json().error.code).toBe("legacy_forwarder");
+    const forced = await t.dash(t.admin).post(`/projects/${row.project_id}/invoices/${inv.id}/sweep`, { force: true });
+    expect(forced.statusCode).toBe(409);
+    const recover = await t.dash(t.admin).post(`/admin/invoices/${inv.id}/recover`, { asset: "trx" });
+    expect(recover.statusCode).toBe(409);
+    expect(recover.json().error.code).toBe("legacy_forwarder");
+    expect(t.chain.broadcasts).toHaveLength(0);
+
+    // New invoices of the same project are v2 and sweep normally.
+    const { body: fresh } = await t.createInvoice({ amount: "50" });
+    expect(fresh.forwarder.version).toBe(2);
+    t.chain.pay(fresh, "50", { at: t.clock.now + 1000 });
+    t.clock.now += 5000;
+    await cycle(t);
+    expect(t.invoices.get(fresh.id)).toMatchObject({ sweep_status: "swept", fee_paid: 1_500_000 });
+  });
+
+  it("migrates a v5 database: forwarder invoices and factories become version 1, and nothing crashes", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "trongate-")), "v5.db");
+    const v5 = openDatabase(path, { targetVersion: 5 });
+    expect(v5.pragma("user_version", { simple: true })).toBe(5);
+    const now = Date.parse("2026-01-01T00:00:00Z");
+    const V1_FACTORY = OTHER_WALLET;
+    v5.prepare(
+      `INSERT INTO projects (id, name, network, merchant_address, webhook_secret, status, env_managed, created_at, updated_at, deposit_mode, forwarder_factory)
+       VALUES ('prj_old', 'Old', 'nile', ?, 'whsec_x', 'active', 0, ?, ?, 'forwarder', ?)`,
+    ).run(MERCHANT, now, now, V1_FACTORY);
+    v5.prepare(
+      `INSERT INTO forwarder_factories (network, address, implementation, clone_code_hash, verified_at) VALUES ('nile', ?, ?, ?, ?)`,
+    ).run(V1_FACTORY, MERCHANT, CLONE_CODE_HASH, now);
+    const insert = v5.prepare(
+      `INSERT INTO invoices (id, project_id, network, status, amount_base, amount_due, token_contract, pay_address, created_at, expires_at, updated_at,
+         deposit_mode, forwarder_factory, forwarder_salt, forwarder_destination)
+       VALUES (?, 'prj_old', 'nile', 'pending', 10000000, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const v1Address = "TA1V1sjtcBtQKX8GP2R7V12HppVkMTnK6K";
+    insert.run("inv_fwd", 10000000, USDT_NILE, v1Address, now, now + 30 * MIN, now, "forwarder", V1_FACTORY, forwarderSaltForInvoice("inv_fwd"), MERCHANT);
+    insert.run("inv_amt", 10001234, USDT_NILE, MERCHANT, now, now + 30 * MIN, now, "amount", null, null, null);
+    v5.close();
+
+    const db = openDatabase(path);
+    expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+    expect(SCHEMA_VERSION).toBe(6);
+    expect(db.prepare("SELECT forwarder_version, fee_amount, fee_paid, fee_payer, fee_collector FROM invoices WHERE id = 'inv_fwd'").get()).toEqual({
+      forwarder_version: 1,
+      fee_amount: 0,
+      fee_paid: 0,
+      fee_payer: null,
+      fee_collector: null,
+    });
+    expect(db.prepare("SELECT forwarder_version FROM invoices WHERE id = 'inv_amt'").get()).toEqual({ forwarder_version: null });
+    expect(db.prepare("SELECT version FROM forwarder_factories WHERE address = ?").get(V1_FACTORY)).toEqual({ version: 1 });
+    expect(db.prepare("SELECT sweep_fee, sweep_fee_payer FROM projects WHERE id = 'prj_old'").get()).toEqual({ sweep_fee: null, sweep_fee_payer: "merchant" });
+
+    // The upgraded server points at a new (v2) factory; the old one stays in the table as version 1.
+    const chain = new FakeChain();
+    const clock = { now: now + MIN };
+    chain.now = () => clock.now;
+    const config = loadConfig({
+      NETWORK: "nile",
+      DATABASE_PATH: path,
+      FEE_PAYER_PRIVATE_KEY: FEE_PAYER_KEY,
+      FORWARDER_FACTORY_NILE: FACTORY,
+      FEE_COLLECTOR_ADDRESS: COLLECTOR,
+      SWEEP_FEE_DEFAULT: "1.5",
+      ADMIN_EMAIL: ADMIN.email,
+      ADMIN_PASSWORD: ADMIN.password,
+    });
+    const app = await buildApp({ config, db, transferSource: chain, forwarderChain: chain, now: () => clock.now, logger: false });
+    await app.forwarders.refresh();
+    expect(db.prepare("SELECT address, version FROM forwarder_factories ORDER BY version").all()).toEqual([
+      { address: V1_FACTORY, version: 1 },
+      { address: FACTORY, version: 2 },
+    ]);
+    // The project followed the configured factory, so it can create invoices again.
+    expect(app.projects.get("prj_old")!.forwarder_factory).toBe(FACTORY);
+
+    chain.send({ value: "10000000", at: now + 30_000, to: v1Address });
+    for (let i = 0; i < 3; i++) {
+      await app.watcher.tick();
+      await app.sweeper.tick();
+      chain.mineSweeps();
+      clock.now += 20_000;
+    }
+    const old = app.invoices.get("inv_fwd")!;
+    expect(old).toMatchObject({ status: "paid", sweep_status: "skipped", amount_swept: 0, forwarder_version: 1 });
+    expect(old.sweep_error).toMatch(/previous contract version/);
+    expect(chain.estimates).toHaveLength(0);
+    expect(chain.broadcasts).toHaveLength(0);
+    expect(chain.balanceOf(v1Address, true)).toBe(10_000_000n);
+
+    const { key } = app.projects.createApiKey("prj_old", "test");
+    const created = await app.app.inject({ method: "POST", url: "/api/v1/invoices", headers: { authorization: `Bearer ${key}` }, payload: { amount: "10" } });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ network_fee: { amount: "1.5", payer: "merchant", collector: COLLECTOR }, forwarder: { factory: FACTORY, version: 2 } });
+    db.close();
+  });
+});
+
 describe("forwarder config", () => {
   const base = { NETWORK: "nile" };
   it("warns when one fee payer key would sign for mainnet and a testnet", () => {
@@ -997,6 +1551,83 @@ describe("forwarder config", () => {
       message = (err as Error).message;
     }
     expect(message).toMatch(/64 hex/);
+    expect(message).not.toContain("ab".repeat(31));
+  });
+
+  it("fee collector: optional, per network, and never an address that plays another role", () => {
+    const off = loadConfig({ ...base, SWEEP_FEE_DEFAULT: "1.5" });
+    expect(off.networks.nile.feeCollector).toBeUndefined();
+    expect(off.networks.mainnet.feeCollector).toBeUndefined();
+    expect(off.forwarder).toMatchObject({ sweepFeeDefault: "1.5", trxUsdtRate: undefined });
+    expect(sweepFeeDefault(off, "nile")).toBe(1_500_000);
+    expect(sweepFeeDefault(loadConfig(base), "nile")).toBe(0);
+
+    const all = loadConfig({ ...base, FEE_COLLECTOR_ADDRESS: COLLECTOR, FEE_COLLECTOR_ADDRESS_MAINNET: OTHER_WALLET, TRX_USDT_RATE: "0.28" });
+    expect(all.networks.nile.feeCollector).toBe(COLLECTOR);
+    expect(all.networks.shasta.feeCollector).toBe(COLLECTOR);
+    expect(all.networks.mainnet.feeCollector).toBe(OTHER_WALLET);
+    expect(all.forwarder.trxUsdtRate).toBe("0.28");
+    const one = loadConfig({ ...base, FEE_COLLECTOR_ADDRESS_NILE: COLLECTOR });
+    expect(one.networks.nile.feeCollector).toBe(COLLECTOR);
+    expect(one.networks.mainnet.feeCollector).toBeUndefined();
+
+    expect(() => loadConfig({ ...base, FEE_COLLECTOR_ADDRESS: "not-an-address" })).toThrow(/FEE_COLLECTOR_ADDRESS/);
+    expect(() => loadConfig({ ...base, FEE_COLLECTOR_ADDRESS: FEE_PAYER, FEE_PAYER_PRIVATE_KEY: FEE_PAYER_KEY })).toThrow(/FEE_COLLECTOR_ADDRESS: must not be the fee payer wallet/);
+    expect(() => loadConfig({ ...base, FEE_COLLECTOR_ADDRESS_NILE: FEE_PAYER, FEE_PAYER_PRIVATE_KEY: FEE_PAYER_KEY })).toThrow(/FEE_COLLECTOR_ADDRESS_NILE/);
+    expect(() => loadConfig({ ...base, FEE_COLLECTOR_ADDRESS_NILE: MERCHANT, MERCHANT_ADDRESS: MERCHANT })).toThrow(/project wallet/);
+    // The same address on a network where it is the token contract is refused for that reason.
+    expect(() => loadConfig({ ...base, FEE_COLLECTOR_ADDRESS: OTHER_WALLET })).toThrow(/FEE_COLLECTOR_ADDRESS: must not be the token contract/);
+    expect(() => loadConfig({ ...base, FEE_COLLECTOR_ADDRESS: FACTORY, FORWARDER_FACTORY_NILE: FACTORY })).toThrow(/forwarder factory/);
+    expect(() => loadConfig({ ...base, FEE_COLLECTOR_ADDRESS: USDT_NILE })).toThrow(/token contract/);
+    for (const bad of ["1.2345678", "-1", "abc", "1e3"]) expect(() => loadConfig({ ...base, SWEEP_FEE_DEFAULT: bad }), bad).toThrow(/SWEEP_FEE_DEFAULT/);
+    for (const bad of ["0", "-0.3", "abc", "1e3"]) expect(() => loadConfig({ ...base, TRX_USDT_RATE: bad }), bad).toThrow(/TRX_USDT_RATE/);
+    expect(loadConfig({ ...base, TRX_USDT_RATE: "" }).forwarder.trxUsdtRate).toBeUndefined();
+  });
+
+  it("FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK> gives a network its own fee wallet and ends the shared-key warning", () => {
+    const OTHER_KEY = "0123456789abcdef".repeat(4);
+    const OTHER_ADDRESS = "TZ1EafTG8FRtE6ef3H2dhaucDdjv36fzPY";
+    const files: Record<string, string> = { "/run/secrets/fee": `${FEE_PAYER_KEY}\n`, "/run/secrets/fee-nile": `${OTHER_KEY}\n` };
+    const readFile = (path: string) => {
+      if (!(path in files)) throw new Error(`no such file ${path}`);
+      return files[path]!;
+    };
+    const env = { ...base, FORWARDER_FACTORY_MAINNET: FACTORY, FORWARDER_FACTORY_NILE: FACTORY, FEE_PAYER_PRIVATE_KEY_FILE: "/run/secrets/fee" };
+    const shared = loadConfig(env, { readFile });
+    expect(feePayerFor(shared, "mainnet")!.address).toBe(FEE_PAYER);
+    expect(feePayerFor(shared, "nile")!.address).toBe(FEE_PAYER);
+    expect(sharedFeeKeyWarning(shared)).toMatch(/mainnet and nile/);
+
+    const split = loadConfig({ ...env, FEE_PAYER_PRIVATE_KEY_FILE_NILE: "/run/secrets/fee-nile" }, { readFile });
+    expect(feePayerFor(split, "mainnet")!.address).toBe(FEE_PAYER);
+    expect(feePayerFor(split, "nile")!.address).toBe(OTHER_ADDRESS);
+    expect(feePayerFor(split, "shasta")!.address).toBe(FEE_PAYER);
+    expect(sharedFeeKeyWarning(split)).toBeUndefined();
+    expect(JSON.stringify(split)).not.toContain(OTHER_KEY);
+    expect(JSON.stringify(split)).not.toContain(FEE_PAYER_KEY);
+
+    // Only a per-network key: that network can sweep, the others have no fee wallet.
+    const only = loadConfig(
+      { ...base, DEPOSIT_MODE: "forwarder", MERCHANT_ADDRESS: MERCHANT, FORWARDER_FACTORY_NILE: FACTORY, FEE_PAYER_PRIVATE_KEY_FILE_NILE: "/run/secrets/fee-nile" },
+      { readFile },
+    );
+    expect(feePayerFor(only, "nile")!.address).toBe(OTHER_ADDRESS);
+    expect(feePayerFor(only, "mainnet")).toBeUndefined();
+    // The collector must not be any network's fee wallet.
+    expect(() =>
+      loadConfig({ ...env, FEE_PAYER_PRIVATE_KEY_FILE_NILE: "/run/secrets/fee-nile", FEE_COLLECTOR_ADDRESS_MAINNET: OTHER_ADDRESS }, { readFile }),
+    ).toThrow(/fee payer wallet/);
+
+    let message = "";
+    try {
+      loadConfig(
+        { ...env, FEE_PAYER_PRIVATE_KEY_FILE_NILE: "/run/secrets/bad" },
+        { readFile: (path) => (path.endsWith("bad") ? "ab".repeat(31) + "zz" : readFile(path)) },
+      );
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/FEE_PAYER_PRIVATE_KEY_FILE_NILE/);
     expect(message).not.toContain("ab".repeat(31));
   });
 });

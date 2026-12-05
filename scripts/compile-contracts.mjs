@@ -17,6 +17,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const CONTRACTS_DIR = join(ROOT, "contracts");
 export const ARTIFACT_PATH = join(CONTRACTS_DIR, "artifacts", "forwarders.json");
 
+/** Contract generation. v1 had no fee terms; v2 binds a fee collector and a fee cap into each deposit address. */
+export const CONTRACTS_VERSION = 2;
 export const SOLC_VERSION = "0.8.19+commit.7dd6d404";
 export const SETTINGS = Object.freeze({
   evmVersion: "london",
@@ -120,6 +122,7 @@ export function buildArtifact(output) {
     };
   }
   return {
+    version: CONTRACTS_VERSION,
     compiler: {
       version: SOLC_VERSION,
       evmVersion: SETTINGS.evmVersion,

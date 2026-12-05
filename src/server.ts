@@ -52,13 +52,16 @@ export async function buildApp(opts: AppOptions) {
     new TronForwarderChain(config, {
       fetch: opts.rpcFetch,
       now: opts.now,
-      isKnownFactory: (network, address) => Boolean(forwarders?.factory(network, address)),
+      // Signing is limited to factories of the current contract generation that passed verification.
+      isKnownFactory: (network, address) => Boolean(forwarders?.current(network, address)),
     });
   forwarders = new ForwarderService(db, config, forwarderChain, app.log, opts.now);
   invoices.useForwarders(forwarders);
 
   // Single-store installs keep working from env vars; the first admin comes from ADMIN_EMAIL/ADMIN_PASSWORD.
   projects.syncLegacyProject();
+  // The fee collector comes from the environment; refuse to start if it is some project's wallet.
+  projects.assertCollectorsDistinct();
   if (config.admin && !users.hasAdmin() && !users.getByEmail(config.admin.email)) {
     await users.create({ email: config.admin.email, password: config.admin.password, role: "admin", name: "Admin" });
   }

@@ -1,4 +1,4 @@
-import { loadConfig, sharedFeeKeyWarning } from "./config.js";
+import { hasFeePayer, loadConfig, sharedFeeKeyWarning, type Network } from "./config.js";
 import { openDatabase } from "./db.js";
 import { buildApp } from "./server.js";
 
@@ -15,8 +15,13 @@ async function main() {
   await app.listen({ port: config.port, host: config.host });
   const active = projects.list().filter((p) => p.status === "active");
   app.log.info({ projects: active.length }, `TronGate is running with ${active.length} active project(s). Dashboard: ${config.publicUrl}/admin`);
-  if (config.forwarder.feePayer) {
-    app.log.info({ feePayer: config.forwarder.feePayer.address }, "fee payer configured for forwarder sweeps (it can only pay gas)");
+  if (hasFeePayer(config)) {
+    const feePayers = Object.fromEntries(Object.entries(config.forwarder.feePayers).map(([n, p]) => [n, p.address]));
+    app.log.info({ feePayers }, "fee payer configured for forwarder sweeps (it can only pay gas)");
+  }
+  for (const n of Object.keys(config.networks) as Network[]) {
+    const collector = config.networks[n].feeCollector;
+    if (collector) app.log.info({ network: n, collector, defaultFee: config.forwarder.sweepFeeDefault }, "sweep fees are collected on this network");
   }
   const sharedKey = sharedFeeKeyWarning(config);
   if (sharedKey) app.log.warn(sharedKey);

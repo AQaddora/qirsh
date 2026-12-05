@@ -283,6 +283,7 @@ describe("build, verify, sign, broadcast", () => {
       feeLimitSun: 50_000_000,
       maxFeeLimitSun: 50_000_000,
       now: 1796464753603,
+      allowedSelectors: new Set(["3ce3efa9"]), // the fixture is a v1 flush; signing is selector-agnostic
     });
     await rpc.broadcast(signer.sign(verified));
     expect(calls[1]!.path).toBe("/wallet/broadcasttransaction");
@@ -296,7 +297,7 @@ describe("build, verify, sign, broadcast", () => {
     });
     const unsigned = await rpc.buildTrigger({ owner: OWNER, contract: FACTORY, selector: SIG, parameter: PARAM, feeLimitSun: 40_000_000 });
     const data = new Uint8Array([...selector(SIG), ...fromHex(PARAM)]);
-    const base = { owner: OWNER, contract: FACTORY, data, maxFeeLimitSun: 50_000_000, now: 1796464753603 };
+    const base = { owner: OWNER, contract: FACTORY, data, maxFeeLimitSun: 50_000_000, now: 1796464753603, allowedSelectors: new Set(["3ce3efa9"]) };
     expect(() => verifyTriggerTx(unsigned, { ...base, feeLimitSun: 40_000_000 })).toThrow(TxVerificationError);
     // ... or a txID that does not hash from raw_data_hex
     expect(() => verifyTriggerTx({ ...unsigned, txID: "00".repeat(32) }, { ...base, feeLimitSun: 50_000_000 })).toThrow(/txID/);

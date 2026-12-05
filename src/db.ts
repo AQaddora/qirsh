@@ -235,6 +235,28 @@ const MIGRATIONS: string[] = [
   -- At most one open transaction per deposit address and asset.
   CREATE UNIQUE INDEX idx_sweep_txs_inflight ON sweep_txs(invoice_id, asset) WHERE status IN ('signed','broadcast');
   `,
+  `
+  -- v6: sweep fees (forwarder contracts v2). Each project pays for its own sweeps in the payment token: a fee and
+  -- its collector are bound into every new deposit address.
+  ALTER TABLE projects ADD COLUMN sweep_fee INTEGER;  -- base units; NULL = SWEEP_FEE_DEFAULT
+  ALTER TABLE projects ADD COLUMN sweep_fee_payer TEXT NOT NULL DEFAULT 'merchant' CHECK (sweep_fee_payer IN ('merchant','customer'));
+
+  -- Factories registered before this migration are v1 (no fee terms, another salt scheme). They stay in the table so
+  -- old invoices keep their lens, but no address is derived from them and nothing is flushed through them any more.
+  ALTER TABLE forwarder_factories ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+
+  ALTER TABLE invoices ADD COLUMN forwarder_version INTEGER;
+  UPDATE invoices SET forwarder_version = 1 WHERE deposit_mode = 'forwarder';
+  -- Snapshot of the fee terms bound into the deposit address. fee_amount is the total cap for the address.
+  ALTER TABLE invoices ADD COLUMN fee_amount INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN fee_payer TEXT CHECK (fee_payer IN ('merchant','customer'));
+  ALTER TABLE invoices ADD COLUMN fee_collector TEXT;
+  -- Fee the address has paid to the collector so far (0 or fee_amount).
+  ALTER TABLE invoices ADD COLUMN fee_paid INTEGER NOT NULL DEFAULT 0;
+
+  -- Token fee a sweep transaction paid to the collector, base units as text. amount_moved stays the total that left the address.
+  ALTER TABLE sweep_txs ADD COLUMN fee_taken TEXT;
+  `,
 ];
 
 /** Schema version this build migrates to. */

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseAmount } from "./money.js";
+import { parseAmount, parseRate } from "./money.js";
 import { addressFromPrivateKey, isValidTronAddress } from "./tron/address.js";
 import { loadPrivateKey } from "./tron/signer.js";
 
@@ -86,6 +86,19 @@ const EnvSchema = z
     // --- Forwarder mode (optional): a deposit address per invoice, swept to the project wallet by a fee payer.
     FEE_PAYER_PRIVATE_KEY: optionalStr,
     FEE_PAYER_PRIVATE_KEY_FILE: optionalStr,
+    /** Per-network key files. They override FEE_PAYER_PRIVATE_KEY[_FILE] for that network, so testnets never share the mainnet key. */
+    FEE_PAYER_PRIVATE_KEY_FILE_MAINNET: optionalStr,
+    FEE_PAYER_PRIVATE_KEY_FILE_NILE: optionalStr,
+    FEE_PAYER_PRIVATE_KEY_FILE_SHASTA: optionalStr,
+    /** The operator's wallet that receives sweep fees (USDT). Unset = no fees. Per-network values override the general one. */
+    FEE_COLLECTOR_ADDRESS: optionalAddress,
+    FEE_COLLECTOR_ADDRESS_MAINNET: optionalAddress,
+    FEE_COLLECTOR_ADDRESS_NILE: optionalAddress,
+    FEE_COLLECTOR_ADDRESS_SHASTA: optionalAddress,
+    /** Sweep fee per forwarder invoice for projects that have not set their own, in token units. 0 = no fee. */
+    SWEEP_FEE_DEFAULT: decimal("SWEEP_FEE_DEFAULT").default("0"),
+    /** Token units (USDT) per 1 TRX, entered by the operator. Only used to recommend a sweep fee in the dashboard. */
+    TRX_USDT_RATE: decimal("TRX_USDT_RATE").optional().or(z.literal("").transform(() => undefined)),
     FORWARDER_FACTORY_MAINNET: optionalAddress,
     FORWARDER_FACTORY_NILE: optionalAddress,
     FORWARDER_FACTORY_SHASTA: optionalAddress,
@@ -123,8 +136,16 @@ const EnvSchema = z
     if (compareDecimals(env.SWEEP_STRAY_MIN_AMOUNT, env.SWEEP_MIN_AMOUNT) < 0) {
       ctx.addIssue({ code: "custom", path: ["SWEEP_STRAY_MIN_AMOUNT"], message: "must be at least SWEEP_MIN_AMOUNT" });
     }
+    if (env.TRX_USDT_RATE !== undefined) {
+      try {
+        parseRate(env.TRX_USDT_RATE);
+      } catch (err) {
+        ctx.addIssue({ code: "custom", path: ["TRX_USDT_RATE"], message: (err as Error).message });
+      }
+    }
     if (env.DEPOSIT_MODE === "forwarder") {
-      if (!env.FEE_PAYER_PRIVATE_KEY && !env.FEE_PAYER_PRIVATE_KEY_FILE) {
+      const networkKeyFile = env[`FEE_PAYER_PRIVATE_KEY_FILE_${env.NETWORK.toUpperCase()}` as "FEE_PAYER_PRIVATE_KEY_FILE_NILE"];
+      if (!env.FEE_PAYER_PRIVATE_KEY && !env.FEE_PAYER_PRIVATE_KEY_FILE && !networkKeyFile) {
         ctx.addIssue({ code: "custom", path: ["DEPOSIT_MODE"], message: "forwarder mode needs FEE_PAYER_PRIVATE_KEY (or _FILE)" });
       }
       const factoryKey = `FORWARDER_FACTORY_${env.NETWORK.toUpperCase()}` as "FORWARDER_FACTORY_NILE";
@@ -159,11 +180,25 @@ export interface NetworkInfo {
   token: { contract: string; symbol: string; decimals: number };
   /** Forwarder factory for new forwarder-mode invoices on this network (env overrides the built-in one). */
   forwarderFactory?: string;
+  /** The operator's wallet that receives sweep fees on this network. Undefined = fees are off (0). */
+  feeCollector?: string;
+}
+
+/** A fee payer key. The key is behind a function so JSON.stringify(config) cannot leak it. */
+export interface FeePayerConfig {
+  address: string;
+  privateKey(): Uint8Array;
 }
 
 export interface ForwarderConfig {
-  /** Present when a key is configured. The key is behind a function so JSON.stringify(config) cannot leak it. */
-  feePayer?: { address: string; privateKey(): Uint8Array };
+  /** The general key (FEE_PAYER_PRIVATE_KEY or _FILE), when one is configured. Prefer feePayerFor(). */
+  feePayer?: FeePayerConfig;
+  /** The key that signs for each network: FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK> if set, else the general key. */
+  feePayers: Partial<Record<Network, FeePayerConfig>>;
+  /** SWEEP_FEE_DEFAULT: sweep fee (token units, decimal string) of projects without their own setting. */
+  sweepFeeDefault: string;
+  /** TRX_USDT_RATE: token units per 1 TRX (decimal string). Only for the dashboard's fee recommendation. */
+  trxUsdtRate?: string;
   /** Hard cap per sweep transaction, sun. */
   sweepFeeLimitSun: number;
   /** Token units (decimal string): smallest balance swept without an admin's force; also the minimum invoice. */
@@ -226,6 +261,24 @@ export function loadConfig(
     // loadPrivateKey never puts the key into its messages.
     throw new Error(`Invalid configuration:\n  - FEE_PAYER_PRIVATE_KEY: ${(err as Error).message}`);
   }
+  const feePayers: Partial<Record<Network, FeePayerConfig>> = {};
+  const general = feeKey ? feePayerOf(feeKey) : undefined;
+  for (const name of Object.keys(NETWORKS) as Network[]) {
+    const variable = `FEE_PAYER_PRIVATE_KEY_FILE_${name.toUpperCase()}` as "FEE_PAYER_PRIVATE_KEY_FILE_NILE";
+    let own: Uint8Array | undefined;
+    try {
+      own = loadPrivateKey({ file: env[variable] }, opts.readFile);
+    } catch (err) {
+      throw new Error(`Invalid configuration:\n  - ${variable}: ${(err as Error).message.replace("FEE_PAYER_PRIVATE_KEY_FILE", variable)}`);
+    }
+    const payer = own ? feePayerOf(own) : general;
+    if (payer) feePayers[name] = payer;
+  }
+  const collectorEnv: Record<Network, string | undefined> = {
+    mainnet: env.FEE_COLLECTOR_ADDRESS_MAINNET ?? env.FEE_COLLECTOR_ADDRESS,
+    nile: env.FEE_COLLECTOR_ADDRESS_NILE ?? env.FEE_COLLECTOR_ADDRESS,
+    shasta: env.FEE_COLLECTOR_ADDRESS_SHASTA ?? env.FEE_COLLECTOR_ADDRESS,
+  };
   const factoryEnv: Record<Network, string | undefined> = {
     mainnet: env.FORWARDER_FACTORY_MAINNET,
     nile: env.FORWARDER_FACTORY_NILE,
@@ -247,14 +300,32 @@ export function loadConfig(
             decimals: isDefault ? env.TOKEN_DECIMALS : 6,
           },
           forwarderFactory: factoryEnv[name] ?? net.forwarderFactory,
+          feeCollector: collectorEnv[name],
         } satisfies NetworkInfo,
       ];
     }),
   ) as Record<Network, NetworkInfo>;
-  for (const key of ["SWEEP_MIN_AMOUNT", "SWEEP_STRAY_MIN_AMOUNT"] as const) {
+  for (const key of ["SWEEP_MIN_AMOUNT", "SWEEP_STRAY_MIN_AMOUNT", "SWEEP_FEE_DEFAULT"] as const) {
     if (safeParse(env[key], networks[env.NETWORK].token.decimals) === undefined) {
       throw new Error(`Invalid configuration:\n  - ${key}: has more decimals than the token`);
     }
+  }
+  // The collector receives fees and nothing else: it must not be an address that plays another role.
+  for (const name of Object.keys(networks) as Network[]) {
+    const collector = networks[name].feeCollector;
+    if (!collector) continue;
+    const variable = env[`FEE_COLLECTOR_ADDRESS_${name.toUpperCase()}` as "FEE_COLLECTOR_ADDRESS_NILE"] ? `FEE_COLLECTOR_ADDRESS_${name.toUpperCase()}` : "FEE_COLLECTOR_ADDRESS";
+    const clash =
+      Object.values(feePayers).some((p) => p.address === collector) || general?.address === collector
+        ? "the fee payer wallet (its key is on the server; fees must go to a wallet whose key is not)"
+        : collector === networks[name].token.contract
+          ? "the token contract"
+          : collector === networks[name].forwarderFactory
+            ? "the forwarder factory"
+            : env.MERCHANT_ADDRESS === collector && name === env.NETWORK
+              ? "MERCHANT_ADDRESS (the fee collector must not be a project wallet)"
+              : undefined;
+    if (clash) throw new Error(`Invalid configuration:\n  - ${variable}: must not be ${clash}`);
   }
 
   return {
@@ -286,7 +357,10 @@ export function loadConfig(
     allowPrivateWebhooks: env.ALLOW_PRIVATE_WEBHOOKS,
     logLevel: env.LOG_LEVEL,
     forwarder: {
-      feePayer: feeKey ? feePayerOf(feeKey) : undefined,
+      feePayer: general,
+      feePayers,
+      sweepFeeDefault: env.SWEEP_FEE_DEFAULT,
+      trxUsdtRate: env.TRX_USDT_RATE,
       sweepFeeLimitSun: parseAmount(env.SWEEP_FEE_LIMIT_TRX, 6),
       sweepMinAmount: env.SWEEP_MIN_AMOUNT,
       sweepStrayMinAmount: env.SWEEP_STRAY_MIN_AMOUNT,
@@ -297,7 +371,7 @@ export function loadConfig(
   };
 }
 
-function feePayerOf(key: Uint8Array): NonNullable<ForwarderConfig["feePayer"]> {
+function feePayerOf(key: Uint8Array): FeePayerConfig {
   const copy = Uint8Array.from(key);
   const address = addressFromPrivateKey(copy);
   const holder = { address, privateKey: () => Uint8Array.from(copy) };
@@ -319,12 +393,31 @@ export function sweepMinimums(config: Config, network: Network): { min: number; 
  * must not sign for mainnet and a testnet. Returns a warning when this server is set up to do that.
  */
 export function sharedFeeKeyWarning(config: Config): string | undefined {
-  if (!config.forwarder.feePayer || !config.networks.mainnet.forwarderFactory) return undefined;
-  const testnets = (Object.keys(config.networks) as Network[]).filter((n) => n !== "mainnet" && config.networks[n].forwarderFactory);
+  const mainnet = feePayerFor(config, "mainnet");
+  if (!mainnet || !config.networks.mainnet.forwarderFactory) return undefined;
+  const testnets = (Object.keys(config.networks) as Network[]).filter(
+    (n) => n !== "mainnet" && config.networks[n].forwarderFactory && feePayerFor(config, n)?.address === mainnet.address,
+  );
   if (!testnets.length) return undefined;
   return (
     `The fee payer key signs for mainnet and ${testnets.join(", ")}. A malicious testnet node could get it to sign ` +
-    `transactions that are valid on mainnet and burn the fee wallet's mainnet TRX. Run testnets on a separate ` +
-    `instance with its own fee key, or remove ${testnets.map((n) => `FORWARDER_FACTORY_${n.toUpperCase()}`).join(" and ")}.`
+    `transactions that are valid on mainnet and burn the fee wallet's mainnet TRX. Give each testnet its own key ` +
+    `(${testnets.map((n) => `FEE_PAYER_PRIVATE_KEY_FILE_${n.toUpperCase()}`).join(", ")}), run testnets on a separate ` +
+    `instance, or remove ${testnets.map((n) => `FORWARDER_FACTORY_${n.toUpperCase()}`).join(" and ")}.`
   );
+}
+
+/** The fee payer that signs for `network`, if a key is configured for it. */
+export function feePayerFor(config: Config, network: Network): FeePayerConfig | undefined {
+  return config.forwarder.feePayers[network];
+}
+
+/** True when at least one network has a fee payer key. */
+export function hasFeePayer(config: Config): boolean {
+  return Object.keys(config.forwarder.feePayers).length > 0;
+}
+
+/** SWEEP_FEE_DEFAULT in base units of a network's token. */
+export function sweepFeeDefault(config: Config, network: Network): number {
+  return parseAmount(config.forwarder.sweepFeeDefault, config.networks[network].token.decimals);
 }

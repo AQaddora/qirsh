@@ -38,9 +38,12 @@ export const MAX_DEPLOY_FEE_LIMIT_SUN = 2_000_000_000;
 
 /** The factory entry points the fee payer may call. Anything else is refused before signing. */
 export const ALLOWED_FACTORY_SELECTORS: ReadonlySet<string> = new Set(
-  ["flush(address,bytes32,address)", "flushTRX(address,bytes32)", "flushMany(address,bytes32[],address)", "deploy(address,bytes32)"].map(
-    selectorHex,
-  ),
+  [
+    "flush(address,address,address,uint256,bytes32,address)",
+    "flushTRX(address,address,address,uint256,bytes32)",
+    "flushMany(address,address,address,uint256,bytes32[],address)",
+    "deploy(address,address,address,uint256,bytes32)",
+  ].map(selectorHex),
 );
 
 const verifiedTxs = new WeakSet<object>();

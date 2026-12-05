@@ -271,6 +271,11 @@ Forwarder mode (all optional; unique-amount mode needs none of them):
 |---|---|---|
 | `FEE_PAYER_PRIVATE_KEY_FILE` | | Path to a file holding the fee wallet's key (64 hex characters). Preferred over the variable below |
 | `FEE_PAYER_PRIVATE_KEY` | | The key itself. Set only one of the two. Never a merchant wallet's key |
+| `FEE_PAYER_PRIVATE_KEY_FILE_MAINNET` / `_NILE` / `_SHASTA` | | A key file for one network. Overrides the general key there, so mainnet and a testnet never share a fee key |
+| `FEE_COLLECTOR_ADDRESS` | | Wallet that receives USDT sweep fees (an address; its key is never on the server). Empty: no fees, sweeps are free. Must not be a project wallet or the fee wallet |
+| `FEE_COLLECTOR_ADDRESS_MAINNET` / `_NILE` / `_SHASTA` | | The same per network, overriding `FEE_COLLECTOR_ADDRESS` |
+| `SWEEP_FEE_DEFAULT` | `0` | Sweep fee per forwarder invoice in token units, for projects without their own setting. `0` disables it. Only charged while a fee collector is set |
+| `TRX_USDT_RATE` | | What 1 TRX is worth in the token (for example `0.28`), entered by you. Only used for the dashboard's recommended fee; can also be set there |
 | `FORWARDER_FACTORY_MAINNET` / `_NILE` / `_SHASTA` | | Factory contract per network. It is verified on-chain before any address is derived from it |
 | `DEPOSIT_MODE` | `amount` | `amount` or `forwarder`, for the single-store project from `.env` only. Other projects use the dashboard |
 | `SWEEP_FEE_LIMIT_TRX` | `50` | Hard cap per sweep transaction (1 to 1000) |

@@ -104,51 +104,80 @@ describe("forwarder addresses", () => {
     expect("0x" + hex(cloneCodeHash(implementation))).toBe(codeHash);
   });
 
-  const vectors: [string, string, string, string][] = [
-    [destination, word(1), "bb4917527175d79adc10f5ad0bdde214064235a7bc323416c96384b149071487", "TYxsZkcLMXpVdEsJfrdXZUc1MPWBxWG8rJ"],
-    [destination, "0x" + "ab".repeat(32), "e25816637dda9e8cac6aa6d56e8b14892bbe69e1a97b1e8d9b7006c2fd51d2f1", "TFoBfPJV98xmcv5nJegNxPayRoZtSg4R1T"],
-    // A destination with leading zero bytes.
-    ["T9yD14Nj9j7xAB4dbGeiX9h8unkp2kApxw", word(2), "16ed800b3553d170d9b9afe6d01a73447a37318a016996524f15d95a2ceafbc3", "TYBKytF5kG87FHyUoVps5Yv4XvHtQ8wPmy"],
+  // v2 terms: (destination, collector, feeToken, fee, salt). Expected values were derived independently of
+  // src/tron/create2.ts (js-sha3 keccak, hand-written base58check and ABI words) and are also cross-checked against
+  // the Solidity factory in test/contracts.test.ts.
+  const collector = "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs";
+  const feeToken = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+  const zeros = "T9yD14Nj9j7xAB4dbGeiX9h8unkp2kApxw";
+  const noFee = { collector: null, feeToken: null, fee: 0n };
+  const vectors: [string, string | null, string | null, bigint, string, string, string][] = [
+    // No fee: collector and feeToken are 20 zero bytes, fee is 0.
+    [destination, null, null, 0n, word(1), "99f5836ad6aa32142fdc9067cffdf08313154a2ebbc01af81cca8893e8125c06", "TBLezcWXcGykNUxpXTirRsmnZd182Qfm5V"],
+    // 1.5 USDT to a collector.
+    [destination, collector, feeToken, 1_500_000n, "0x" + "ab".repeat(32), "ede4be91a17d32c70d9f17d55793f07b99568cc24e26d30494a524a1391d62d7", "TK1G84hZ8o8AM1qzzHN3DZHwda8PgEdqPD"],
+    // Leading zero bytes in every address.
+    [zeros, zeros, zeros, 1n, word(2), "7c588e673d0d78131f550c57aa9228b090c4fee792d64841615f976938b888cd", "TV8ABopx6jhV8bCM7AU4xHZeZgf8PspDVD"],
+    // The largest fee the word can hold.
+    [destination, collector, feeToken, (1n << 256n) - 1n, word(3), "13a3c2835253074ce28178cd4dd756cb0da78e8bc29854fbafdd4e831678f000", "TYbRRKjJVLqiD47r6v7c4KtjYbKk6XRzsm"],
   ];
-  for (const [dest, salt, create2Salt, expected] of vectors) {
-    it(`${dest} / ${salt.slice(0, 10)}… -> ${expected}`, () => {
-      expect(hex(forwarderCreate2Salt(tronToEvm(dest), unhex(salt)))).toBe(create2Salt);
-      expect(forwarderAddress({ factory, cloneCodeHash: codeHash, destination: dest, salt })).toBe(expected);
+  const zero20 = new Uint8Array(20);
+  for (const [dest, coll, token, fee, salt, create2Salt, expected] of vectors) {
+    it(`${dest} / fee ${fee > 10n ** 20n ? "max" : fee} / ${salt.slice(0, 10)}… -> ${expected}`, () => {
+      expect(hex(forwarderCreate2Salt(tronToEvm(dest), coll ? tronToEvm(coll) : zero20, token ? tronToEvm(token) : zero20, fee, unhex(salt)))).toBe(create2Salt);
+      expect(forwarderAddress({ factory, cloneCodeHash: codeHash, destination: dest, collector: coll, feeToken: token, fee, salt })).toBe(expected);
     });
   }
 
+  it("the TVM prefix matters: 0xff gives another address", () => {
+    const p = { factory, cloneCodeHash: codeHash, destination, ...noFee, salt: word(1) };
+    expect(forwarderAddress(p, EVM_CREATE2_PREFIX)).toBe("TD5oiySYY9QXi6xJr99jojvtRMizkqNm33");
+    expect(forwarderAddress(p, TVM_CREATE2_PREFIX)).toBe("TBLezcWXcGykNUxpXTirRsmnZd182Qfm5V");
+  });
+
   it("keeps a leading zero byte in the derived address", () => {
-    const out = forwarderAddress({ factory, cloneCodeHash: codeHash, destination, salt: word(0x3e) });
-    expect(out).toBe("TA1V1sjtcBtQKX8GP2R7V12HppVkMTnK6K");
-    expect(hex(tronToEvm(out))).toBe("006e33265feb5b7ec26c96d3236b1703d6ef048b");
+    const out = forwarderAddress({ factory, cloneCodeHash: codeHash, destination, ...noFee, salt: word(467) });
+    expect(out).toBe("TA1aEU1STgeZAP8bD8ZonDQvto3XUqZswz");
+    expect(hex(tronToEvm(out))).toBe("00728e07c5a0b0f605ee7b1013d87c3923957898");
   });
 
   it("T9yD14Nj9j7xAB4dbGeiX9h8unkp2kApxw is 00…00ff", () => {
     expect(hex(tronToEvm("T9yD14Nj9j7xAB4dbGeiX9h8unkp2kApxw"))).toBe("00".repeat(19) + "ff");
   });
 
-  it("a different destination with the same salt is a different address", () => {
-    const a = forwarderAddress({ factory, cloneCodeHash: codeHash, destination, salt: word(1) });
-    const b = forwarderAddress({ factory, cloneCodeHash: codeHash, destination: factory, salt: word(1) });
-    expect(a).not.toBe(b);
+  it("every bound value changes the address: destination, collector, fee token, fee and salt", () => {
+    const base = { factory, cloneCodeHash: codeHash, destination, collector, feeToken, fee: 1_500_000n, salt: word(1) };
+    const variants = [
+      { ...base, destination: factory },
+      { ...base, collector: zeros },
+      { ...base, feeToken: zeros },
+      { ...base, fee: 1_500_001n },
+      { ...base, fee: 1n },
+      { ...base, salt: word(2) },
+      { ...base, ...noFee },
+    ];
+    const all = new Set([base, ...variants].map((p) => forwarderAddress(p)));
+    expect(all.size).toBe(variants.length + 1);
   });
 
   it("derives the salt from the invoice id", () => {
     const salt = forwarderSaltForInvoice("inv_0000000000000000000000");
     expect(salt).toBe("0x081f687806b7d82a03000de41bf1cda7c870aedd113f3479fc1c8c0ff82f5109");
-    expect(hex(forwarderCreate2Salt(tronToEvm(destination), unhex(salt)))).toBe(
-      "b6464dd5ca6fc74d5dfcb166102b627d28b098de683ff0075fc091086e9b87be",
+    expect(hex(forwarderCreate2Salt(tronToEvm(destination), zero20, zero20, 0n, unhex(salt)))).toBe(
+      "beeab6640832cd212674f0c863b67104332ba18c4d2e88c8609d91524da75225",
     );
-    expect(forwarderAddress({ factory, cloneCodeHash: codeHash, destination, salt })).toBe(
-      "TVH4Ax5pjcVd8twezNGtv6Xy4c3iBq7AD9",
+    expect(forwarderAddress({ factory, cloneCodeHash: codeHash, destination, ...noFee, salt })).toBe("TYTt4KrSyG4nFwgUZyowyVxTYtdMW1qUws");
+    // The same invoice with a 1.5 USDT fee bound in is another address.
+    expect(forwarderAddress({ factory, cloneCodeHash: codeHash, destination, collector, feeToken, fee: 1_500_000n, salt })).toBe(
+      "TPuPesTbEzRnU8HVm8LfW8hdWwMSnpnw8i",
     );
     expect(forwarderSaltForInvoice("inv_0000000000000000000001")).not.toBe(salt);
   });
 
   it("accepts upper-case hex and rejects malformed parameters", () => {
-    const ok = { factory, cloneCodeHash: codeHash, destination, salt: word(1) };
+    const ok = { factory, cloneCodeHash: codeHash, destination, ...noFee, salt: word(1) };
     expect(forwarderAddress({ ...ok, cloneCodeHash: codeHash.toUpperCase().replace("0X", "0x") })).toBe(
-      "TYxsZkcLMXpVdEsJfrdXZUc1MPWBxWG8rJ",
+      "TBLezcWXcGykNUxpXTirRsmnZd182Qfm5V",
     );
     expect(() => forwarderAddress({ ...ok, salt: "0x01" })).toThrow(/salt/);
     expect(() => forwarderAddress({ ...ok, salt: word(1).slice(2) })).toThrow(/salt/);
@@ -157,6 +186,20 @@ describe("forwarder addresses", () => {
     expect(() => forwarderAddress({ ...ok, destination: "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBg" })).toThrow(/checksum/);
     expect(() => forwarderAddress({ ...ok, factory: "0x" + "00".repeat(20) })).toThrow();
     expect(() => forwarderSaltForInvoice("")).toThrow();
+  });
+
+  it("rejects fee terms that are not all set or all empty, and fees that are not uint256 bigints", () => {
+    const ok = { factory, cloneCodeHash: codeHash, destination, salt: word(1) };
+    expect(() => forwarderAddress({ ...ok, collector, feeToken: null, fee: 0n })).toThrow(/fee terms/);
+    expect(() => forwarderAddress({ ...ok, collector: null, feeToken, fee: 0n })).toThrow(/fee terms/);
+    expect(() => forwarderAddress({ ...ok, collector, feeToken, fee: 0n })).toThrow(/fee terms/);
+    expect(() => forwarderAddress({ ...ok, collector: null, feeToken: null, fee: 1n })).toThrow(/fee terms/);
+    expect(() => forwarderAddress({ ...ok, collector, feeToken: null, fee: 1n })).toThrow(/fee terms/);
+    expect(() => forwarderAddress({ ...ok, collector, feeToken, fee: -1n })).toThrow(/uint256/);
+    expect(() => forwarderAddress({ ...ok, collector, feeToken, fee: 1n << 256n })).toThrow(/uint256/);
+    expect(() => forwarderAddress({ ...ok, collector, feeToken, fee: 1.5 as unknown as bigint })).toThrow(/uint256/);
+    expect(() => forwarderAddress({ ...ok, collector, feeToken, fee: 1 as unknown as bigint })).toThrow(/uint256/);
+    expect(() => forwarderAddress({ ...ok, collector: "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBg", feeToken, fee: 1n })).toThrow(/checksum/);
   });
 });
 
@@ -173,8 +216,11 @@ describe("input validation", () => {
   it("the clone and salt helpers check lengths", () => {
     expect(() => cloneInitCode(z(21))).toThrow(/implementation/);
     expect(() => cloneCodeHash(z(0))).toThrow(/implementation/);
-    expect(() => forwarderCreate2Salt(z(32), z(32))).toThrow(/destination/);
-    expect(() => forwarderCreate2Salt(z(20), z(20))).toThrow(/salt/);
+    expect(() => forwarderCreate2Salt(z(32), z(20), z(20), 0n, z(32))).toThrow(/destination/);
+    expect(() => forwarderCreate2Salt(z(20), z(21), z(20), 0n, z(32))).toThrow(/collector/);
+    expect(() => forwarderCreate2Salt(z(20), z(20), z(19), 0n, z(32))).toThrow(/feeToken/);
+    expect(() => forwarderCreate2Salt(z(20), z(20), z(20), 0n, z(20))).toThrow(/salt/);
+    expect(() => forwarderCreate2Salt(z(20), z(20), z(20), -1n, z(32))).toThrow(/fee/);
   });
 });
 

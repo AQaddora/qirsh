@@ -6,6 +6,7 @@
  * Only estimateFlush / prepareFlush / broadcast need one.
  */
 import { randomBytes as nodeRandomBytes } from "node:crypto";
+import { keccak_256 } from "@noble/hashes/sha3";
 import type { Config, Network } from "../config.js";
 import { evmToTron, tronToEvm } from "./address.js";
 import {
@@ -18,25 +19,32 @@ import {
   encodeAddressArray,
   encodeArgs,
   encodeBytes32,
+  encodeUint,
   fromHex,
   toHex,
 } from "./abi.js";
 import { forwardersArtifact } from "./artifact.js";
-import { cloneCodeHash as localCloneCodeHash, forwarderAddress as localForwarderAddress } from "./create2.js";
+import {
+  FORWARDER_VERSION,
+  assertCanonicalTerms,
+  cloneCodeHash as localCloneCodeHash,
+  forwarderAddress as localForwarderAddress,
+  type ForwarderTerms,
+} from "./create2.js";
 import { TronRpc, TronRpcError, type SignedTx } from "./rpc.js";
 import { TronSigner } from "./signer.js";
 import { verifyDeployTx, verifyTriggerTx } from "./tx.js";
 
 export type Asset = { kind: "token"; contract: string } | { kind: "trx" };
 
-export interface FlushRequest {
+/**
+ * A flush of one deposit address. The terms (destination, collector, feeToken, fee, salt) are the invoice's
+ * snapshot: they are what the address was derived from, so nothing else can be flushed with them.
+ */
+export interface FlushRequest extends ForwarderTerms {
   network: Network;
   /** invoice.forwarder_factory */
   factory: string;
-  /** invoice.forwarder_destination */
-  destination: string;
-  /** invoice.forwarder_salt (0x + 64 hex) */
-  salt: string;
   asset: Asset;
 }
 
@@ -46,8 +54,10 @@ export interface FlushEstimate {
   feeSun: number;
   /** Sun per energy unit used for feeSun. */
   energyPriceSun: number;
-  /** What the flush would move (decoded return value). */
+  /** What the flush would send to the destination (first return value). */
   amount: bigint;
+  /** What the flush would send to the fee collector (second return value; always 0 for TRX and other tokens). */
+  fee: bigint;
 }
 export interface PreparedFlush {
   txId: string;
@@ -58,7 +68,8 @@ export interface PreparedFlush {
 
 export type TxStatus =
   | { state: "pending" }
-  | { state: "success"; moved: bigint; feeSun: number; energyUsed: number; blockTimestamp: number }
+  /** `moved` reached the destination, `fee` reached the fee collector; the address lost moved + fee. */
+  | { state: "success"; moved: bigint; fee: bigint; feeSun: number; energyUsed: number; blockTimestamp: number }
   | { state: "failed"; reason: string; feeSun: number; energyUsed: number }
   | { state: "unknown" };
 
@@ -74,8 +85,12 @@ export interface FeeWalletStatus {
 }
 
 export interface ForwarderChain {
-  /** The fee payer's address, or undefined when no key is configured. */
+  /** A fee payer's address (any network), or undefined when no key is configured at all. */
   readonly feePayer?: string;
+  /** The fee payer that signs for `network`, or undefined when that network has no key. */
+  feePayerFor(network: Network): string | undefined;
+  /** Fee each deposit address has already paid (factory lens). 0 for an address that is not deployed yet. */
+  feesPaid(q: { network: Network; factory: string; forwarders: string[]; solid: boolean }): Promise<bigint[]>;
   /** Token balances through the factory lens, one constant call per call (callers chunk). Throws on a revert. */
   balances(q: { network: Network; factory: string; token: string; holders: string[]; solid: boolean }): Promise<bigint[]>;
   /** Dry run with the fee payer as caller. A revert is returned, not thrown. */
@@ -91,30 +106,45 @@ export interface ForwarderChain {
   feeWallet(network: Network): Promise<FeeWalletStatus>;
   /** Checks the factory on-chain against the artifact (section 5.4). Throws FactoryVerificationError. */
   verifyFactory(network: Network, address: string): Promise<{ implementation: string; cloneCodeHash: string }>;
-  /** factory.forwarderAddress(destination, salt) read from the solidity node (requirements check). */
-  forwarderAddressOnChain(q: { network: Network; factory: string; destination: string; salt: string }): Promise<string>;
+  /** factory.forwarderAddress(terms) read from the solidity node (requirements check). */
+  forwarderAddressOnChain(q: { network: Network; factory: string } & ForwarderTerms): Promise<string>;
 }
 
 export class FactoryVerificationError extends Error {
   override name = "FactoryVerificationError";
 }
 
-/** keccak256("Flushed(address,address,address,uint256)") */
-export const FLUSHED_TOPIC = "f5c342afbc0fd5497d66d2246a8208902c06a969755b7f7c415041a67d222caf";
+/** keccak256("Flushed(address,address,address,uint256,uint256)"): data is (amount to destination, fee to collector). */
+export const FLUSHED_TOPIC = toHex(keccak_256(new TextEncoder().encode("Flushed(address,address,address,uint256,uint256)")));
 const ZERO_WORD = "0".repeat(64);
+const ZERO_ADDRESS = new Uint8Array(20);
 
 const addressWord = (a: string) => toHex(encodeAddress(a));
+
+/** The five ABI words every factory entry point starts with: destination, collector, feeToken, fee, salt. */
+export function termsWords(t: ForwarderTerms): Uint8Array[] {
+  assertCanonicalTerms(t);
+  return [
+    encodeAddress(t.destination),
+    encodeAddress(t.collector ?? ZERO_ADDRESS),
+    encodeAddress(t.feeToken ?? ZERO_ADDRESS),
+    encodeUint(t.fee),
+    encodeBytes32(t.salt),
+  ];
+}
+
+const TERMS_SIG = "address,address,address,uint256,bytes32";
 
 /** ABI call data for a flush of `req` (flush for a token, flushTRX for TRX). */
 export function flushCallData(req: FlushRequest): { signature: string; parameter: Uint8Array; data: Uint8Array } {
   const factory = forwardersArtifact().contracts.TronGateForwarderFactory.methodIdentifiers;
   if (req.asset.kind === "token") {
-    const signature = "flush(address,bytes32,address)";
-    const parameter = encodeArgs([encodeAddress(req.destination), encodeBytes32(req.salt), encodeAddress(req.asset.contract)]);
+    const signature = `flush(${TERMS_SIG},address)`;
+    const parameter = encodeArgs([...termsWords(req), encodeAddress(req.asset.contract)]);
     return { signature, parameter, data: concatBytes(fromHex(factory[signature]!), parameter) };
   }
-  const signature = "flushTRX(address,bytes32)";
-  const parameter = encodeArgs([encodeAddress(req.destination), encodeBytes32(req.salt)]);
+  const signature = `flushTRX(${TERMS_SIG})`;
+  const parameter = encodeArgs(termsWords(req));
   return { signature, parameter, data: concatBytes(fromHex(factory[signature]!), parameter) };
 }
 
@@ -154,7 +184,8 @@ export interface TronForwarderChainOptions {
 
 export class TronForwarderChain implements ForwarderChain {
   readonly feePayer?: string;
-  private readonly signer?: TronSigner;
+  /** One signer per network (several networks share one when only the general key is set). */
+  private readonly signers = new Map<Network, TronSigner>();
   private readonly rpcs = new Map<Network, TronRpc>();
   private readonly feeCache = new Map<Network, { at: number; value: FeeWalletStatus }>();
   private readonly now: () => number;
@@ -164,12 +195,21 @@ export class TronForwarderChain implements ForwarderChain {
     private readonly opts: TronForwarderChainOptions = {},
   ) {
     this.now = opts.now ?? Date.now;
-    const fp = config.forwarder.feePayer;
-    if (fp) {
-      this.signer = new TronSigner(fp.privateKey());
-      if (this.signer.address !== fp.address) throw new Error("fee payer key does not match its address");
-      this.feePayer = this.signer.address;
+    const byAddress = new Map<string, TronSigner>();
+    for (const [network, fp] of Object.entries(config.forwarder.feePayers) as [Network, NonNullable<Config["forwarder"]["feePayer"]>][]) {
+      let signer = byAddress.get(fp.address);
+      if (!signer) {
+        signer = new TronSigner(fp.privateKey());
+        if (signer.address !== fp.address) throw new Error("fee payer key does not match its address");
+        byAddress.set(fp.address, signer);
+      }
+      this.signers.set(network, signer);
     }
+    this.feePayer = (config.forwarder.feePayer ?? Object.values(config.forwarder.feePayers)[0])?.address;
+  }
+
+  feePayerFor(network: Network): string | undefined {
+    return this.signers.get(network)?.address;
   }
 
   rpc(network: Network): TronRpc {
@@ -186,9 +226,25 @@ export class TronForwarderChain implements ForwarderChain {
     return rpc;
   }
 
-  private requireSigner(): TronSigner {
-    if (!this.signer) throw new Error("FEE_PAYER_PRIVATE_KEY is not set");
-    return this.signer;
+  private requireSigner(network: Network): TronSigner {
+    const signer = this.signers.get(network);
+    if (!signer) throw new Error(`FEE_PAYER_PRIVATE_KEY is not set (no fee payer key for ${network})`);
+    return signer;
+  }
+
+  async feesPaid(q: { network: Network; factory: string; forwarders: string[]; solid: boolean }): Promise<bigint[]> {
+    if (q.forwarders.length === 0) return [];
+    const res = await this.rpc(q.network).callConstant({
+      owner: q.factory,
+      contract: q.factory,
+      selector: "feesPaid(address[])",
+      parameter: toHex(encodeArgs([{ dynamic: encodeAddressArray(q.forwarders) }])),
+      solid: q.solid,
+    });
+    if (!res.ok) throw new Error(`fee lens reverted: ${res.revertReason ?? "unknown reason"}`);
+    const values = decodeUintArray(res.result);
+    if (values.length !== q.forwarders.length) throw new Error("fee lens returned the wrong number of values");
+    return values;
   }
 
   async balances(q: { network: Network; factory: string; token: string; holders: string[]; solid: boolean }): Promise<bigint[]> {
@@ -207,17 +263,19 @@ export class TronForwarderChain implements ForwarderChain {
   }
 
   async estimateFlush(req: FlushRequest): Promise<({ ok: true } & FlushEstimate) | { ok: false; reason: string }> {
-    const signer = this.requireSigner();
+    const signer = this.requireSigner(req.network);
     const call = flushCallData(req);
     const rpc = this.rpc(req.network);
     const res = await rpc.callConstant({ owner: signer.address, contract: req.factory, selector: call.signature, parameter: toHex(call.parameter) });
     if (!res.ok) return { ok: false, reason: res.revertReason ?? "reverted" };
     const energyPriceSun = await rpc.energyPriceSun();
-    return { ok: true, energy: res.energyUsed, energyPriceSun, feeSun: res.energyUsed * energyPriceSun, amount: decodeUint(res.result) };
+    // flush returns (amount, feeTaken); flushTRX returns only the amount.
+    const fee = req.asset.kind === "token" ? decodeUint(res.result, 1) : 0n;
+    return { ok: true, energy: res.energyUsed, energyPriceSun, feeSun: res.energyUsed * energyPriceSun, amount: decodeUint(res.result), fee };
   }
 
   async prepareFlush(req: FlushRequest, feeLimitSun: number): Promise<PreparedFlush> {
-    const signer = this.requireSigner();
+    const signer = this.requireSigner(req.network);
     if (this.opts.isKnownFactory && !this.opts.isKnownFactory(req.network, req.factory)) {
       throw new Error(`factory ${req.factory} is not a verified factory on ${req.network}`);
     }
@@ -262,8 +320,10 @@ export class TronForwarderChain implements ForwarderChain {
     const log = info.logs.find(
       (l) => l.address === expect.factory && l.topics[0] === FLUSHED_TOPIC && l.topics[1] === forwarderWord && l.topics[3] === tokenWord,
     );
-    const moved = log && /^[0-9a-f]{64}/.test(log.data) ? decodeUint(log.data.slice(0, 64)) : 0n;
-    return { state: "success", moved, feeSun: info.feeSun, energyUsed: info.energyUsed, blockTimestamp: info.blockTimestamp };
+    const ok = log !== undefined && /^[0-9a-f]{128}/.test(log.data);
+    const moved = ok ? decodeUint(log.data.slice(0, 64)) : 0n;
+    const fee = ok ? decodeUint(log.data.slice(64, 128)) : 0n;
+    return { state: "success", moved, fee, feeSun: info.feeSun, energyUsed: info.energyUsed, blockTimestamp: info.blockTimestamp };
   }
 
   async solidTime(network: Network): Promise<number> {
@@ -271,7 +331,7 @@ export class TronForwarderChain implements ForwarderChain {
   }
 
   async feeWallet(network: Network): Promise<FeeWalletStatus> {
-    const signer = this.requireSigner();
+    const signer = this.requireSigner(network);
     const cached = this.feeCache.get(network);
     if (cached && this.now() - cached.at < 30_000) return cached.value;
     const rpc = this.rpc(network);
@@ -326,6 +386,10 @@ export class TronForwarderChain implements ForwarderChain {
     }
     checkImmutables(implBytes, implArt.immutables, { factory: encodeAddress(address) }, (m) => fail(`implementation: ${m}`));
 
+    // 2b. Contract generation: a v1 factory (no fee terms) fails the code comparison above already; this says why.
+    const version = decodeUint(await call("VERSION()"));
+    if (version !== BigInt(FORWARDER_VERSION)) fail(`VERSION is ${version}, expected ${FORWARDER_VERSION}`);
+
     // 3. TVM prefix.
     const prefix = (await call("create2Prefix()")).slice(0, 2).toLowerCase();
     if (prefix !== "41") fail(`create2Prefix is 0x${prefix}, expected 0x41`);
@@ -346,37 +410,56 @@ export class TronForwarderChain implements ForwarderChain {
       fail,
     );
 
-    // 5. Probes: random pairs and one with leading zero bytes in both values.
-    const probes: { destination: string; salt: string }[] = [
-      { destination: evmToTron(randomBytes(20)), salt: "0x" + toHex(randomBytes(32)) },
-      { destination: evmToTron(randomBytes(20)), salt: "0x" + toHex(randomBytes(32)) },
-      { destination: evmToTron(Uint8Array.from([0, 0, 0, ...randomBytes(17)])), salt: "0x" + "00".repeat(5) + toHex(randomBytes(27)) },
+    // 5. Probes: random terms with a fee, terms without one, and one with leading zero bytes in every value.
+    const randomAddress = () => evmToTron(randomBytes(20));
+    const randomFee = () => BigInt("0x" + toHex(randomBytes(8))) + 1n;
+    const probes: ForwarderTerms[] = [
+      { destination: randomAddress(), collector: randomAddress(), feeToken: randomAddress(), fee: randomFee(), salt: "0x" + toHex(randomBytes(32)) },
+      { destination: randomAddress(), collector: null, feeToken: null, fee: 0n, salt: "0x" + toHex(randomBytes(32)) },
+      {
+        destination: evmToTron(Uint8Array.from([0, 0, 0, ...randomBytes(17)])),
+        collector: evmToTron(Uint8Array.from([0, 0, ...randomBytes(18)])),
+        feeToken: evmToTron(Uint8Array.from([0, ...randomBytes(19)])),
+        fee: 1n,
+        salt: "0x" + "00".repeat(5) + toHex(randomBytes(27)),
+      },
     ];
-    const args = (p: { destination: string; salt: string }) => toHex(encodeArgs([encodeAddress(p.destination), encodeBytes32(p.salt)]));
+    const args = (p: ForwarderTerms) => toHex(encodeArgs(termsWords(p)));
     for (const p of probes) {
-      const onChain = decodeAddress(await call("forwarderAddress(address,bytes32)", args(p)));
-      const local = localForwarderAddress({ factory: address, cloneCodeHash, destination: p.destination, salt: p.salt });
-      if (onChain !== local) fail(`forwarderAddress(${p.destination}, ${p.salt}) is ${onChain} on-chain but ${local} locally`);
+      const onChain = decodeAddress(await call(`forwarderAddress(${TERMS_SIG})`, args(p)));
+      const local = localForwarderAddress({ factory: address, cloneCodeHash, ...p });
+      if (onChain !== local) fail(`forwarderAddress(${JSON.stringify({ ...p, fee: p.fee.toString() })}) is ${onChain} on-chain but ${local} locally`);
+    }
+    // Changing only the collector or only the fee must change the address (they are part of the salt).
+    const base = probes[0]!;
+    const baseAddress = localForwarderAddress({ factory: address, cloneCodeHash, ...base });
+    for (const variant of [{ ...base, collector: randomAddress() }, { ...base, fee: base.fee + 1n }]) {
+      const onChain = decodeAddress(await call(`forwarderAddress(${TERMS_SIG})`, args(variant)));
+      if (onChain === baseAddress) fail("the fee terms are not bound into the address");
     }
 
     // 6. The write path works: a dry run of deploy() creates the clone at the derived address, and a dry run of
     //    flushTRX() on that empty clone (deploy, delegatecall into the implementation) succeeds and moves nothing.
     //    Nothing is sent; constant calls are simulated by the node.
-    const probe = probes[0]!;
-    const deployed = decodeAddress(await call("deploy(address,bytes32)", args(probe)));
-    const probeAddress = localForwarderAddress({ factory: address, cloneCodeHash, destination: probe.destination, salt: probe.salt });
-    if (deployed !== probeAddress) fail(`a dry run of deploy() created ${deployed}, expected ${probeAddress}`);
-    const flushed = decodeUint(await call("flushTRX(address,bytes32)", args(probe)));
-    if (flushed !== 0n) fail(`a dry run of flushTRX() on an empty address moved ${flushed}`);
+    for (const probe of [probes[0]!, probes[1]!]) {
+      const deployed = decodeAddress(await call(`deploy(${TERMS_SIG})`, args(probe)));
+      const probeAddress = localForwarderAddress({ factory: address, cloneCodeHash, ...probe });
+      if (deployed !== probeAddress) fail(`a dry run of deploy() created ${deployed}, expected ${probeAddress}`);
+      const flushed = decodeUint(await call(`flushTRX(${TERMS_SIG})`, args(probe)));
+      if (flushed !== 0n) fail(`a dry run of flushTRX() on an empty address moved ${flushed}`);
+    }
+    // 7. The fee lens answers, and an address that was never deployed has paid nothing.
+    const paid = decodeUintArray(await call("feesPaid(address[])", toHex(encodeArgs([{ dynamic: encodeAddressArray([baseAddress]) }]))));
+    if (paid.length !== 1 || paid[0] !== 0n) fail("feesPaid() of an undeployed address is not 0");
     return { implementation, cloneCodeHash };
   }
 
-  async forwarderAddressOnChain(q: { network: Network; factory: string; destination: string; salt: string }): Promise<string> {
+  async forwarderAddressOnChain(q: { network: Network; factory: string } & ForwarderTerms): Promise<string> {
     const res = await this.rpc(q.network).callConstant({
       owner: q.factory,
       contract: q.factory,
-      selector: "forwarderAddress(address,bytes32)",
-      parameter: toHex(encodeArgs([encodeAddress(q.destination), encodeBytes32(q.salt)])),
+      selector: `forwarderAddress(${TERMS_SIG})`,
+      parameter: toHex(encodeArgs(termsWords(q))),
       solid: true,
     });
     if (!res.ok) throw new Error(`forwarderAddress reverted: ${res.revertReason ?? "unknown"}`);
@@ -391,7 +474,7 @@ export class TronForwarderChain implements ForwarderChain {
     network: Network,
     opts: { feeLimitSun: number; originEnergyLimit?: number; timeoutMs?: number; sleep?: (ms: number) => Promise<void> },
   ): Promise<{ txId: string; address: string; feeSun: number; energyUsed: number }> {
-    const signer = this.requireSigner();
+    const signer = this.requireSigner(network);
     const art = forwardersArtifact().contracts.TronGateForwarderFactory;
     const rpc = this.rpc(network);
     const originEnergyLimit = opts.originEnergyLimit ?? 10_000_000;

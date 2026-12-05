@@ -56,9 +56,18 @@ export interface InvoiceRow {
   sweep_attempts: number;
   sweep_next_attempt_at: number | null;
   sweep_error: string | null;
-  /** Confirmed total flushed to the wallet. */
+  /** Confirmed total that left the deposit address (to the wallet, plus fee_paid to the collector). */
   amount_swept: number;
   swept_at: number | null;
+  // --- sweep fees (v6)
+  /** Contract generation of the deposit address. 1 = legacy (never swept by this build), 2 = current. */
+  forwarder_version: number | null;
+  /** Snapshot of the fee bound into the deposit address: the total it may ever pay, base units. 0 = no fee. */
+  fee_amount: number;
+  fee_payer: "merchant" | "customer" | null;
+  fee_collector: string | null;
+  /** Fee the address has paid to the collector so far. */
+  fee_paid: number;
 }
 
 export interface CreateInvoiceInput {
@@ -118,7 +127,10 @@ export class InvoiceService {
    * without the server ever holding private keys.
    *
    * In forwarder mode the invoice instead gets its own deposit address and the
-   * round amount; anything sent to that address belongs to the invoice.
+   * round amount; anything sent to that address belongs to the invoice. When the
+   * project pays a sweep fee, the fee and its collector are bound into that
+   * address: deducted from what the wallet receives (payer "merchant") or added
+   * to the amount due (payer "customer").
    *
    * Idempotent on `orderId`: creating the same order twice returns the existing
    * invoice while it is still payable.
@@ -169,7 +181,22 @@ export class InvoiceService {
         if (!this.forwarders) throw new InvoiceError("Deposit addresses are unavailable right now.", 503, "forwarder_unavailable");
       }
       const forwarder = forwarderMode ? this.forwarders!.allocate(project, id) : undefined;
-      const amountDue = forwarder ? amountBase : this.allocateUniqueAmount(project.merchant_address, token.contract, amountBase, now);
+      const fee = forwarder?.fee ?? 0;
+      if (forwarder && fee > 0 && forwarder.payer === "merchant") {
+        // The fee comes out of what the wallet receives, so the invoice must be worth sweeping after it.
+        const { min } = sweepMinimums(this.config, project.network);
+        if (amountBase - fee < Math.max(min, 1)) {
+          throw new InvoiceError(
+            `Amount must be at least ${formatAmount(Math.max(min, 1) + fee, token.decimals)} ${token.symbol} for this project (it includes a ${formatAmount(fee, token.decimals)} ${token.symbol} network fee).`,
+            400,
+            "amount_too_small",
+          );
+        }
+      }
+      // Customer pays: the fee is added on top. Merchant pays: the customer pays the round amount.
+      const forwarderDue = fee > 0 && forwarder?.payer === "customer" ? amountBase + fee : amountBase;
+      if (!Number.isSafeInteger(forwarderDue)) throw new InvoiceError("Amount is too large.");
+      const amountDue = forwarder ? forwarderDue : this.allocateUniqueAmount(project.merchant_address, token.contract, amountBase, now);
       const row = {
         id,
         project_id: project.id,
@@ -199,15 +226,21 @@ export class InvoiceService {
         forwarder_factory: forwarder?.factory ?? null,
         forwarder_salt: forwarder?.salt ?? null,
         forwarder_destination: forwarder?.destination ?? null,
+        forwarder_version: forwarder?.version ?? null,
+        fee_amount: fee,
+        fee_payer: fee > 0 ? forwarder!.payer : null,
+        fee_collector: fee > 0 ? forwarder!.collector : null,
       };
       this.db
         .prepare(
           `INSERT INTO invoices (id, project_id, network, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
              metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at,
-             amount_paid, locale, settled_manually, order_ref, deposit_mode, forwarder_factory, forwarder_salt, forwarder_destination)
+             amount_paid, locale, settled_manually, order_ref, deposit_mode, forwarder_factory, forwarder_salt, forwarder_destination,
+             forwarder_version, fee_amount, fee_payer, fee_collector)
            VALUES (@id, @project_id, @network, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
              @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at,
-             @amount_paid, @locale, @settled_manually, @order_ref, @deposit_mode, @forwarder_factory, @forwarder_salt, @forwarder_destination)`,
+             @amount_paid, @locale, @settled_manually, @order_ref, @deposit_mode, @forwarder_factory, @forwarder_salt, @forwarder_destination,
+             @forwarder_version, @fee_amount, @fee_payer, @fee_collector)`,
         )
         .run(row);
       const invoice = this.get(id)!;

@@ -3,7 +3,7 @@ import { openDatabase } from "../src/db.js";
 import { buildApp } from "../src/server.js";
 import { fromHex, toHex } from "../src/tron/abi.js";
 import { evmToTron, tronToEvm } from "../src/tron/address.js";
-import { cloneCodeHash, forwarderAddress } from "../src/tron/create2.js";
+import { cloneCodeHash, forwarderAddress, type ForwarderTerms } from "../src/tron/create2.js";
 import {
   FactoryVerificationError,
   type Asset,
@@ -30,12 +30,17 @@ export const FEE_PAYER = "TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC";
 export const FACTORY = evmToTron(fromHex("f0".repeat(20)));
 export const IMPLEMENTATION = evmToTron(fromHex("e1".repeat(20)));
 export const CLONE_CODE_HASH = "0x" + toHex(cloneCodeHash(tronToEvm(IMPLEMENTATION)));
+/** The operator's fee collector in tests (a valid address that is nobody's wallet). */
+export const COLLECTOR = evmToTron(fromHex("c0".repeat(20)));
 
 interface FakeTx {
   req: FlushRequest;
   address: string;
   state: "pending" | "success" | "failed" | "dropped";
+  /** What reached the destination. */
   moved: bigint;
+  /** What reached the fee collector. */
+  fee: bigint;
   feeSun: number;
   at: number;
 }
@@ -80,6 +85,12 @@ export class FakeChain implements TransferSource, ForwarderChain {
   broadcasts: string[] = [];
   txs = new Map<string, FakeTx>();
   trxBalances = new Map<string, bigint>();
+  /** The clones' `feePaid` storage: what each deposit address has paid its collector. */
+  feePaid = new Map<string, bigint>();
+  /** The collector cannot receive (blacklisted): the contract skips the fee instead of blocking the flush. */
+  collectorBlocked = false;
+  feeLensFails = false;
+  feeLensCalls = 0;
 
   async incomingTransfers(q: TransferQuery) {
     this.queries.push(q);
@@ -129,18 +140,64 @@ export class FakeChain implements TransferSource, ForwarderChain {
     return b;
   }
 
-  /** Someone else flushes the address (permissionless): the funds arrive at the destination. */
-  thirdPartyFlush(address: string, destination = MERCHANT, at = this.now()) {
-    const amount = this.balanceOf(address, false);
-    if (amount > 0n) this.flushTransfer(address, destination, amount, `stranger${Math.random().toString(16).slice(2)}`, at);
+  /**
+   * Someone else flushes the address (permissionless): the funds arrive at the destination. Pass the address's
+   * bound fee terms when it has any: the contract applies them whoever calls it.
+   */
+  thirdPartyFlush(address: string, destination = MERCHANT, at = this.now(), fee?: { collector: string; amount: bigint }) {
+    const balance = this.balanceOf(address, false);
+    if (balance === 0n) return;
+    const txId = `stranger${Math.random().toString(16).slice(2)}`;
+    const split = this.split(address, balance, fee ? { fee: fee.amount, feeToken: USDT_NILE } : { fee: 0n, feeToken: null }, USDT_NILE);
+    if (split.fee > 0n) {
+      this.flushTransfer(address, fee!.collector, split.fee, txId, at);
+      this.feePaid.set(address, (this.feePaid.get(address) ?? 0n) + split.fee);
+    }
+    this.flushTransfer(address, destination, split.amount, txId, at);
+  }
+
+  /**
+   * The contract's rule: the unpaid part of the bound fee goes to the collector, but only out of a balance larger
+   * than it (dust rule), only for the fee token, and never when the collector cannot receive.
+   */
+  private split(address: string, balance: bigint, terms: Pick<ForwarderTerms, "fee" | "feeToken">, token: string): { amount: bigint; fee: bigint } {
+    if (terms.fee === 0n || terms.feeToken !== token || this.collectorBlocked) return { amount: balance, fee: 0n };
+    const due = terms.fee - (this.feePaid.get(address) ?? 0n);
+    if (due > 0n && balance > due) return { amount: balance - due, fee: due };
+    return { amount: balance, fee: 0n };
   }
 
   private flushTransfer(from: string, to: string, amount: bigint, txId: string, at: number) {
     this.confirmed.push({ txId, from, to, tokenContract: USDT_NILE, value: amount.toString(), blockTimestamp: at, type: "Transfer" });
   }
 
-  private addressOf(req: FlushRequest): string {
-    return forwarderAddress({ factory: req.factory, cloneCodeHash: CLONE_CODE_HASH, destination: req.destination, salt: req.salt });
+  private addressOf(req: ForwarderTerms & { factory: string }): string {
+    return forwarderAddress({
+      factory: req.factory,
+      cloneCodeHash: CLONE_CODE_HASH,
+      destination: req.destination,
+      collector: req.collector,
+      feeToken: req.feeToken,
+      fee: req.fee,
+      salt: req.salt,
+    });
+  }
+
+  feePayerFor(): string | undefined {
+    return this.feePayer;
+  }
+
+  async feesPaid(q: { network: Network; factory: string; forwarders: string[]; solid: boolean }): Promise<bigint[]> {
+    this.feeLensCalls++;
+    if (this.feeLensFails) throw new Error("fee lens reverted");
+    return q.forwarders.map((f) => this.feePaid.get(f) ?? 0n);
+  }
+
+  /** What a flush of `req` would do right now: (to the destination, to the collector). */
+  private outcome(req: FlushRequest, address: string): { amount: bigint; fee: bigint } {
+    const balance = this.amountAt(address, req.asset);
+    if (req.asset.kind === "trx") return { amount: balance, fee: 0n };
+    return this.split(address, balance, req, req.asset.contract);
   }
 
   private amountAt(address: string, asset: Asset): bigint {
@@ -158,13 +215,13 @@ export class FakeChain implements TransferSource, ForwarderChain {
     this.estimates.push(req);
     if (this.estimateFailure) return { ok: false as const, reason: this.estimateFailure };
     const energy = this.energyPerFlush;
-    return { ok: true as const, energy, energyPriceSun: this.energyPriceSun, feeSun: energy * this.energyPriceSun, amount: this.amountAt(this.addressOf(req), req.asset) };
+    return { ok: true as const, energy, energyPriceSun: this.energyPriceSun, feeSun: energy * this.energyPriceSun, ...this.outcome(req, this.addressOf(req)) };
   }
 
   async prepareFlush(req: FlushRequest, feeLimitSun: number): Promise<PreparedFlush> {
     const txId = toHex(fromHex(Array.from({ length: 64 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("")));
     const expiration = this.now() + 60_000;
-    this.txs.set(txId, { req, address: this.addressOf(req), state: "pending", moved: 0n, feeSun: 0, at: -1 });
+    this.txs.set(txId, { req, address: this.addressOf(req), state: "pending", moved: 0n, fee: 0n, feeSun: 0, at: -1 });
     return { txId, expiration, feeLimitSun, signed: { txID: txId, raw_data_hex: "", raw_data: {}, visible: true, signature: [] } };
   }
 
@@ -197,7 +254,13 @@ export class FakeChain implements TransferSource, ForwarderChain {
         continue;
       }
       tx.state = "success";
-      tx.moved = this.amountAt(tx.address, tx.req.asset);
+      const { amount, fee } = this.outcome(tx.req, tx.address);
+      tx.moved = amount;
+      tx.fee = fee;
+      if (fee > 0n) {
+        this.flushTransfer(tx.address, tx.req.collector!, fee, txId, this.now());
+        this.feePaid.set(tx.address, (this.feePaid.get(tx.address) ?? 0n) + fee);
+      }
       if (tx.moved > 0n) {
         if (tx.req.asset.kind === "trx") this.trxBalances.set(tx.address, 0n);
         else this.flushTransfer(tx.address, tx.req.destination, tx.moved, txId, this.now());
@@ -211,7 +274,7 @@ export class FakeChain implements TransferSource, ForwarderChain {
     if (!tx || tx.state === "dropped" || tx.at < 0) return { state: "unknown" };
     if (tx.state === "pending") return { state: "pending" };
     if (tx.state === "failed") return { state: "failed", reason: "REVERT: TG: token did not move", feeSun: tx.feeSun, energyUsed: this.energyPerFlush };
-    return { state: "success", moved: tx.moved, feeSun: tx.feeSun, energyUsed: this.energyPerFlush, blockTimestamp: this.now() };
+    return { state: "success", moved: tx.moved, fee: tx.fee, feeSun: tx.feeSun, energyUsed: this.energyPerFlush, blockTimestamp: this.now() };
   }
 
   async solidTime(): Promise<number> {
@@ -237,8 +300,8 @@ export class FakeChain implements TransferSource, ForwarderChain {
     return { implementation: IMPLEMENTATION, cloneCodeHash: CLONE_CODE_HASH };
   }
 
-  async forwarderAddressOnChain(q: { network: Network; factory: string; destination: string; salt: string }) {
-    return forwarderAddress({ factory: q.factory, cloneCodeHash: CLONE_CODE_HASH, destination: q.destination, salt: q.salt });
+  async forwarderAddressOnChain(q: { network: Network; factory: string } & ForwarderTerms) {
+    return this.addressOf(q);
   }
 }
 
