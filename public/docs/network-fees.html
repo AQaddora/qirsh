@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network fees (forwarder mode) · Qirsh docs</title>
-<meta name="description" content="In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. That is an estimated 11 to 13 TRX per sweep at…">
+<meta name="description" content="In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, two sweeps that…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
@@ -36,7 +36,7 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="network-fees-forwarder-mode">Network fees (forwarder mode)</h1>
-<p>In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. That is an estimated 11 to 13 TRX per sweep at today&#39;s energy price, plus roughly one more USDT transfer&#39;s worth of energy for the first sweep that pays a fee (see <a href="/docs/design-forwarders#1111-cost">the cost section of the design document</a>; these numbers are estimates until measured on Nile). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.</p>
+<p>In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, two sweeps that each deployed the forwarder and paid a fee cost 13.58 and 11.06 TRX. Energy prices change, so check the average in Admin → <em>Fee wallet</em> (see also <a href="/docs/design-forwarders#1111-cost">the cost section of the design document</a>). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.</p>
 <p>Unique-amount mode never charges this fee. There is nothing to sweep.</p>
 <p>Fees are off until the operator sets a fee collector address. With no collector, every invoice has <code>network_fee: null</code> and every sweep sends everything to the project wallet, exactly as before.</p>
 <h2 id="how-it-works-in-one-paragraph"><a class="anchor" href="#how-it-works-in-one-paragraph" aria-hidden="true" tabindex="-1">#</a>How it works in one paragraph</h2>

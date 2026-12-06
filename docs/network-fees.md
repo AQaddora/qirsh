@@ -1,6 +1,6 @@
 # Network fees (forwarder mode)
 
-In forwarder mode the gateway's fee wallet pays TRX to sweep each deposit address to the project wallet. That is an estimated 11 to 13 TRX per sweep at today's energy price, plus roughly one more USDT transfer's worth of energy for the first sweep that pays a fee (see [the cost section of the design document](design/forwarders.md#1111-cost); these numbers are estimates until measured on Nile). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.
+In forwarder mode the gateway's fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, two sweeps that each deployed the forwarder and paid a fee cost 13.58 and 11.06 TRX. Energy prices change, so check the average in Admin → *Fee wallet* (see also [the cost section of the design document](design/forwarders.md#1111-cost)). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.
 
 Unique-amount mode never charges this fee. There is nothing to sweep.
 
