@@ -580,6 +580,28 @@ The app sends nothing to Qirsh unless the user links an account. TronGrid sees t
 light wallet; a "use my own node URL" setting exists for those who care. The privacy policy for the app is a new legal
 template (`legal/wallet-privacy.md`).
 
+### 5.11 Refunds to the payer's Qirsh Wallet (owner decision, 2026-12-06)
+
+The owner chose this: refunds and overpayments go back to the payer's wallet, where the payer can spend them on the
+next payment or withdraw them later. The payer pays the network fee of their own later withdrawals.
+
+This stays non-custodial. Qirsh never keeps a balance for a payer. A refund is an ordinary on-chain USDT transfer from
+the project wallet to the payer's own Qirsh Wallet address, built and signed through the withdrawal flow in 3.6.
+
+- **Where a refund may go.** Only to an address the payer controls. When the payer paid from Qirsh Wallet, the app
+  attaches its own address to the invoice (`refund_address`), so the merchant knows it is safe. The gateway never
+  refunds to a `from_address` it only saw on chain: that is often an exchange hot wallet, and the money would be lost.
+  For other payers the merchant sends a refund link, where the payer enters or scans an address.
+- **Overpayments.** The dashboard lists them as "refund due" (`amount_paid - amount_due`, after the fee). One tap
+  prepares the refund, and the merchant signs it on the phone. The merchant can also keep it as store credit and
+  record that instead.
+- **In the app.** A refund shows in history as "Refund from <store>". The payer can use it at the next checkout or
+  send it out.
+- **Fees.** The merchant pays the TRX for the refund transfer itself. The payer pays the TRX for any later send from
+  their wallet. The app shows that cost before each send.
+- Refunds are a dangerous action: reauth, an audit row, and the address-book delay does not apply to a
+  `refund_address` the payer's own app attached to that invoice.
+
 ## 6. API endpoints
 
 Dashboard API (`/dashboard/api`, session cookie and CSRF header as today):
@@ -947,6 +969,8 @@ WalletConnect (G7) waits until the direct Qirsh Wallet path works, because it br
     `REQUIRE_2FA=admins` as the default once G1 has shipped?
 16. **Who may withdraw on a hosted instance.** Should operator admins be able to prepare withdrawals for merchants'
     projects at all, or only members with `can_withdraw`?
+17. **Refund network fee.** The merchant pays the TRX for a refund transfer (current plan). Or should it be deducted
+    from the refund?
 
 ## Appendix A. Facts checked for this design
 
