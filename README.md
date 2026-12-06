@@ -1,13 +1,13 @@
 <p align="center"><img src="docs/assets/banner.svg" alt="Qirsh: accept USDT on TRON, keep your keys" width="100%"></p>
 
 <p align="center">
-<a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-26a17b"></a>
-<a href="package.json"><img alt="Node 22 or newer" src="https://img.shields.io/badge/node-%E2%89%A522-26a17b"></a>
+<a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-007a3d"></a>
+<a href="package.json"><img alt="Node 22 or newer" src="https://img.shields.io/badge/node-%E2%89%A522-007a3d"></a>
 <a href="https://github.com/AQaddora/qirsh/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/AQaddora/qirsh/actions/workflows/ci.yml/badge.svg"></a>
-<a href="docs/README.md"><img alt="Docs" src="https://img.shields.io/badge/docs-read-26a17b"></a>
+<a href="docs/README.md"><img alt="Docs" src="https://img.shields.io/badge/docs-read-007a3d"></a>
 </p>
 
-Qirsh is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's backend creates an invoice, the customer pays on a hosted checkout page, and your store gets a signed webhook when the payment is final. The money goes to your own wallet. The server never holds that wallet's keys.
+Qirsh (قرش) is named after the old coin of Palestine and the region. It is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's backend creates an invoice, the customer pays on a hosted checkout page, and your store gets a signed webhook when the payment is final. The money goes to your own wallet. The server never holds that wallet's keys.
 
 One gateway can serve many stores. Each store is a project with its own wallet, network, API keys, webhook and team. Project wallets can be created in your browser (a 12-word phrase you import into TronLink; the server only ever sees the address) or pasted from TronLink or a hardware wallet. Wallet, network and other risky changes ask for your password again and are written to an audit log.
 
@@ -110,6 +110,10 @@ Other agents can start from [AGENTS.md](AGENTS.md).
 ## Contributing
 
 Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: `npm test` and `npm run typecheck` must pass, money stays in integer base units, and the frontend has no build step and no inline scripts. This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Credit
+
+Every checkout page ends with "Powered by Qirsh". If you run your own instance, please keep that line, or credit Qirsh somewhere your customers can see it. The MIT license does not require it, but it is how other people find the project. A hosted service built on Qirsh may show its own name next to it, for example "AQ Pay · Powered by Qirsh".
 
 ## License
 
