@@ -4,6 +4,10 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-06
+
+First public release. Tested on the Nile testnet from a phone: exact, partial, over- and fee-paid payments in forwarder mode, and unique amounts.
+
 ### Added
 
 - Contributing guide: suggested contributions, starting with BNB Chain and Solana support.
