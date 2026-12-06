@@ -48,9 +48,11 @@
       if (status === "pending") poll(); // let the server decide; it may already be paid
       return;
     }
-    const m = Math.floor(left / 60000);
+    const h = Math.floor(left / 3600000);
+    const m = Math.floor((left % 3600000) / 60000);
     const s = Math.floor((left % 60000) / 1000);
-    timer.textContent = t("timeLeft", { time: `${m}:${String(s).padStart(2, "0")}` });
+    const mm = h ? String(m).padStart(2, "0") : String(m);
+    timer.textContent = t("timeLeft", { time: `${h ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}` });
     const urgent = left < 5 * 60000;
     timer.classList.toggle("urgent", urgent);
     ring.classList.toggle("urgent", urgent);

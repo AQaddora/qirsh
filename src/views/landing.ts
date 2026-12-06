@@ -146,7 +146,7 @@ ${siteHeader(
           <span class="pill pill-origin">${OLIVE_SPRIG}Open source from Palestine</span>
         </div>
         <h1><span class="line">Accept USDT on TRON.</span> <span class="line accent">Keep your keys.</span></h1>
-        <p class="lead">${esc(name)} is a self-hosted payment gateway for USDT. Your backend creates an invoice, the customer pays on a hosted checkout, and a signed webhook tells your store the order is paid. The money lands in your own wallet. The server never holds that wallet's keys.</p>
+        <p class="lead">${name === "Qirsh" ? "Qirsh is a self-hosted" : `${esc(name)} runs <a href="${REPO_URL}" rel="noopener noreferrer">Qirsh</a>, an open-source`} payment gateway for USDT. Your backend creates an invoice, the customer pays on a hosted checkout, and a signed webhook tells your store the order is paid. The money lands in your own wallet. The server never holds that wallet's keys.</p>
         <div class="cta-row">
           <a class="btn btn-primary" href="/docs/quick-start">Start in five minutes ${ICONS.arrow}</a>
           <a class="btn btn-ghost" href="/docs/integration">${ICONS.book}Integration guide</a>
