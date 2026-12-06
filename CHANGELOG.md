@@ -6,6 +6,7 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ### Added
 
+- Contributing guide: suggested contributions, starting with BNB Chain and Solana support.
 - Landing page at `/` (`LANDING_PAGE`, default `true`; `false` keeps the redirect to `/admin`), with Open Graph tags and an OG image.
 - Documentation site at `/docs`, built from `docs/*.md` by `npm run docs:build` into committed HTML in `public/docs/`. `npm run docs:check` and a test keep it in sync and catch broken links.
 - Full docs set: concepts, quick start, hosting, configuration, operator guide, integration guide, API reference, webhooks, SDK, testing, network fees (draft), FAQ and troubleshooting.

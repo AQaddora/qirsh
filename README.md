@@ -109,7 +109,7 @@ Other agents can start from [AGENTS.md](AGENTS.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: `npm test` and `npm run typecheck` must pass, money stays in integer base units, and the frontend has no build step and no inline scripts. This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: `npm test` and `npm run typecheck` must pass, money stays in integer base units, and the frontend has no build step and no inline scripts. Help is especially welcome on [more chains](CONTRIBUTING.md#more-chains-bnb-chain-and-solana): BNB Chain and Solana, using the same deposit-address-per-invoice model. This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Credit
 
