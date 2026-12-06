@@ -205,6 +205,12 @@ describe("changing a project's wallet", () => {
 });
 
 describe("audit log", () => {
+  it("a new project falls back to unique amounts when its network has no forwarder setup", async () => {
+    const t = await withAdmin();
+    const b = await t.createProject();
+    expect(t.projects.get(b.project.id)!.deposit_mode).toBe("amount");
+  });
+
   it("records project creation and every dangerous action, with no secrets in it", async () => {
     const t = await withAdmin();
     const b = await t.createProject();

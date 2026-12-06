@@ -265,7 +265,10 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           // A deposit address per invoice is the default wherever the server can run it, so customers pay the exact
           // amount. Without a fee wallet and a verified factory on this network the project keeps unique amounts.
           // deposit_mode "amount" opts out; "forwarder" is the same as leaving it out (it falls back when unavailable).
-          const probe = body.deposit_mode === "amount" ? undefined : await forwarders.requirements(project, { fresh: true }).catch(() => undefined);
+          const probe = body.deposit_mode === "amount" ? undefined : await forwarders.requirements(project, { fresh: true }).catch((err: unknown) => {
+                  req.log.warn({ err, projectId: project.id }, "forwarder check failed at project creation; using unique amounts");
+                  return undefined;
+                });
           if (probe?.ok && probe.factory) project = projects.update(project.id, { depositMode: "forwarder", forwarderFactory: probe.factory });
           const { key } = projects.createApiKey(project.id, "Initial key");
           recordAudit(audit, req, { projectId: project.id, action: "project.created", new: `${project.network} ${project.merchant_address} ${project.deposit_mode}` });

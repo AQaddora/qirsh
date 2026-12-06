@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to TronGate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) once 1.0 is tagged.
+All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) once 1.0 is tagged.
 
 ## Unreleased
 
@@ -14,6 +14,13 @@ All notable changes to TronGate. The format follows [Keep a Changelog](https://k
 
 ### Changed
 
+- **Renamed TronGate to Qirsh.** "TronGate" is the name of an established PHP framework. Breaking for anyone on a pre-release build:
+  - webhook headers are now `Qirsh-Signature` and `Qirsh-Event-Id`, and the dashboard CSRF header is `X-Qirsh-CSRF`;
+  - the SDK is `qirsh-sdk` (`Qirsh`, `QirshError`), and the integration env names are `QIRSH_URL`, `QIRSH_API_KEY` and `QIRSH_WEBHOOK_SECRET`;
+  - the default `DATABASE_PATH` is `./data/qirsh.db` and the compose volume is `qirsh-data`. If you ran an earlier build on the defaults, set `DATABASE_PATH` to your old file, or rename it, before you start the new version;
+  - on-chain names are unchanged: the contracts keep their names, and the deposit-address salt still starts with `TronGate forwarder salt v1:`, so every existing deposit address stays the same.
+- Palestinian look: a coin logo with a tatreez star, tatreez stitching and olive accents, and a palette taken from the flag. `BRAND_COLOR` now defaults to `#007a3d`.
+- Every checkout page, including "invoice not found", ends with "Powered by Qirsh". There is no setting to hide it.
 - New dashboard projects start in forwarder mode (a deposit address per invoice, exact amounts) when the server has a fee wallet and a verified factory for their network, and in unique-amount mode otherwise. `deposit_mode: "amount"` on `POST /admin/projects` opts out.
 
 - README rewritten as a short front page that links into the docs.

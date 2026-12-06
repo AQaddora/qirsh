@@ -193,6 +193,17 @@ describe("public checkout", () => {
     expect((await t.app.inject({ method: "GET", url: "/pay/inv_nope" })).statusCode).toBe(404);
     expect((await t.app.inject({ method: "GET", url: "/assets/..%2Fpackage.json" })).statusCode).toBe(404);
   });
+  it("credits Qirsh in the footer of every checkout page, in every language, with no way to turn it off", async () => {
+    const t = await setup();
+    const { body: inv } = await t.createInvoice({ amount: "5" });
+    const credit = /<footer class="foot">[\s\S]*href="https:\/\/github\.com\/AQaddora\/qirsh"[\s\S]*Qirsh<\/a>/;
+    for (const url of [`/pay/${inv.id}`, `/pay/${inv.id}?lang=ar`, "/pay/inv_nope", "/pay/inv_nope?lang=ar"]) {
+      const page = await t.app.inject({ method: "GET", url });
+      expect(page.body, url).toMatch(credit);
+    }
+    expect((await t.app.inject({ method: "GET", url: `/pay/${inv.id}` })).body).toContain("Powered by");
+    expect((await t.app.inject({ method: "GET", url: `/pay/${inv.id}?lang=ar` })).body).toContain("مدعوم من");
+  });
 });
 
 describe("simulation", () => {

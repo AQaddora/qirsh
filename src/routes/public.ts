@@ -150,7 +150,7 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
     const inv = invoices.get(req.params.id);
     const i18n = translator(resolveLocale(req.query.lang, inv?.locale, req.headers["accept-language"]));
     reply.type("text/html; charset=utf-8").header("vary", "accept-language");
-    if (!inv) return reply.code(404).send(notFoundPage(config, i18n));
+    if (!inv) return reply.code(404).send(notFoundPage({ ...config, legal: config.site.legalPages }, i18n));
     return reply.send(checkoutPage(checkoutContext(inv), invoiceToPublicJson(inv, config), i18n));
   });
 

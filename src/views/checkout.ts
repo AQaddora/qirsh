@@ -108,11 +108,7 @@ ${BG}
     </div>
   </section>
 
-  <footer class="foot"><span class="foot-stitch" aria-hidden="true"></span>${esc(t(forwarder ? "footerForwarder" : "footer"))} <a class="foot-qirsh" href="https://github.com/AQaddora/qirsh" target="_blank" rel="noopener noreferrer">${qirshCoin(16, "foot-coin")}Qirsh</a>${
-    config.legal
-      ? `<span class="foot-legal"><a href="/legal/terms" target="_blank" rel="noopener">${esc(t("terms"))}</a> · <a href="/legal/privacy" target="_blank" rel="noopener">${esc(t("privacy"))}</a></span>`
-      : ""
-  }</footer>
+  ${footer(config, i18n, forwarder ? "footerForwarder" : "footer")}
   <div class="toast" id="toast" role="status"></div>
 </main>`;
 
@@ -139,7 +135,20 @@ ${BG}
   });
 }
 
-export function notFoundPage(config: Branded, i18n: Translator) {
+/**
+ * The checkout footer. "Powered by Qirsh" is on every checkout page and has no setting to hide it: a hosted
+ * instance may show its own brand above it, but stores cannot remove the credit.
+ */
+function footer(config: { legal?: boolean }, i18n: Translator, lead: "footer" | "footerForwarder" | "poweredBy") {
+  const { t } = i18n;
+  return `<footer class="foot"><span class="foot-stitch" aria-hidden="true"></span>${esc(t(lead))} <a class="foot-qirsh" href="https://github.com/AQaddora/qirsh" target="_blank" rel="noopener noreferrer">${qirshCoin(16, "foot-coin")}Qirsh</a>${
+    config.legal
+      ? `<span class="foot-legal"><a href="/legal/terms" target="_blank" rel="noopener">${esc(t("terms"))}</a> · <a href="/legal/privacy" target="_blank" rel="noopener">${esc(t("privacy"))}</a></span>`
+      : ""
+  }</footer>`;
+}
+
+export function notFoundPage(config: Branded & { legal?: boolean }, i18n: Translator) {
   const { t } = i18n;
   return layout(config, {
     title: `${t("notFoundTitle")} · ${config.brand.name}`,
@@ -149,6 +158,7 @@ export function notFoundPage(config: Branded, i18n: Translator) {
     body: `${BG}
 <main class="shell"><header class="top">${brandMark(config)}</header>
 <section class="card" data-status="expired"><div class="view view-expired">
-<h2>${esc(t("notFoundTitle"))}</h2><p>${esc(t("notFoundBody"))}</p></div></section></main>`,
+<h2>${esc(t("notFoundTitle"))}</h2><p>${esc(t("notFoundBody"))}</p></div></section>
+${footer(config, i18n, "poweredBy")}</main>`,
   });
 }
