@@ -45,7 +45,7 @@ Setting `MERCHANT_ADDRESS` creates a project called *Default* from these variabl
 | `WEBHOOK_URL` | | Where the project's webhooks go |
 | `WEBHOOK_SECRET` | | Signing secret, 24 characters or more. Required when `WEBHOOK_URL` is set |
 | `ALLOW_SIMULATION` | `false` | Allow `simulate-payment` for this project. Refused when `NETWORK=mainnet` |
-| `DEPOSIT_MODE` | `amount` | `amount` or `forwarder`. Forwarder needs a fee key and a factory for `NETWORK`. Dashboard projects choose their mode in their settings |
+| `DEPOSIT_MODE` | `amount` | `amount` or `forwarder`. Forwarder needs a fee key and a factory for `NETWORK`. Applies to the single-store project. Dashboard projects start in forwarder mode when their network supports it, else unique amount, and can be switched in their settings |
 
 ## Chain access and token
 

@@ -85,9 +85,9 @@ Stores should always compare `amount_paid` (or `amount`) with the order total be
 
 ## Deposit modes
 
-Each project uses one of two ways to match payments.
+Each project uses one of two ways to match payments. A project created in the dashboard starts in forwarder mode when the server can run it on that network (a fee wallet and a verified factory), so customers pay the exact order amount. Otherwise it starts in unique-amount mode. An admin can switch a project at any time in its settings.
 
-| | Unique amount (default) | Forwarder (address per invoice) |
+| | Unique amount | Forwarder (address per invoice) |
 |---|---|---|
 | Customer sends | `49.907423`, exactly | `49.90` |
 | Customer pays to | The project wallet | A deposit address made for this invoice |

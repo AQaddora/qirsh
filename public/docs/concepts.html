@@ -128,12 +128,12 @@
 <p>In forwarder mode the equivalent is <strong>accept</strong>: the invoice is settled with what its deposit address received. Partial, late and duplicate payments need the same extra confirmation.</p>
 <p>Stores should always compare <code>amount_paid</code> (or <code>amount</code>) with the order total before fulfilling, because a manually settled invoice can carry less than was asked for.</p>
 <h2 id="deposit-modes"><a class="anchor" href="#deposit-modes" aria-hidden="true" tabindex="-1">#</a>Deposit modes</h2>
-<p>Each project uses one of two ways to match payments.</p>
+<p>Each project uses one of two ways to match payments. A project created in the dashboard starts in forwarder mode when the server can run it on that network (a fee wallet and a verified factory), so customers pay the exact order amount. Otherwise it starts in unique-amount mode. An admin can switch a project at any time in its settings.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th></th>
-<th>Unique amount (default)</th>
+<th>Unique amount</th>
 <th>Forwarder (address per invoice)</th>
 </tr>
 </thead>

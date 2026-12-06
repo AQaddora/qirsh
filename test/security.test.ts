@@ -181,9 +181,10 @@ describe("changing a project's wallet", () => {
 
   it("in forwarder mode, checks the requirements again and says that existing invoices keep the old wallet", async () => {
     const t = await withAdmin({ forwarder: true });
+    // Forwarder mode is available on this server, so the new project starts in it.
     const b = await t.createProject();
+    expect(t.projects.get(b.project.id)!.deposit_mode).toBe("forwarder");
     await t.reauth(t.admin);
-    expect((await t.dash(t.admin).patch(`/projects/${b.project.id}/settings`, { deposit_mode: "forwarder" })).statusCode).toBe(200);
     const auth = { authorization: `Bearer ${b.api_key}` };
     const before = (await t.app.inject({ method: "POST", url: "/api/v1/invoices", headers: auth, payload: { amount: "10" } })).json();
     expect(before.forwarder.destination).toBe(OTHER_WALLET);
@@ -199,7 +200,7 @@ describe("changing a project's wallet", () => {
     const after = (await t.app.inject({ method: "POST", url: "/api/v1/invoices", headers: auth, payload: { amount: "10" } })).json();
     expect(after.forwarder.destination).toBe(NEW_WALLET);
     expect(t.invoices.get(before.id)!.forwarder_destination).toBe(OTHER_WALLET);
-    expect(t.auditRows().map((r) => r.action)).toEqual(["project.created", "project.deposit_mode_changed", "project.wallet_changed"]);
+    expect(t.auditRows().map((r) => r.action)).toEqual(["project.created", "project.wallet_changed"]);
   });
 });
 
@@ -231,7 +232,7 @@ describe("audit log", () => {
       "project.status_changed",
       "project.wallet_changed",
     ]);
-    expect(rows[0]).toMatchObject({ project_id: pid, actor_email: ADMIN.email, new_value: `nile ${OTHER_WALLET}` });
+    expect(rows[0]).toMatchObject({ project_id: pid, actor_email: ADMIN.email, new_value: `nile ${OTHER_WALLET} amount` });
     expect(rows.find((r) => r.action === "project.webhook_secret_rotated")).toMatchObject({ old_value: null, new_value: null });
     expect(rows.find((r) => r.action === "user.role_changed")).toMatchObject({ target: b.owner.user.email, old_value: "member", new_value: "admin" });
 

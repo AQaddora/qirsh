@@ -221,7 +221,7 @@ Location: /pay/inv_Luonp2…</pre></div>
       <p class="lead">Both modes use the same API and the same webhooks. Your store code does not change when an admin switches a project from one to the other.</p>
       <div class="modes">
         <article class="mode">
-          <div class="mode-head"><h3>Unique amount</h3><span class="tag tag-brand">Default</span></div>
+          <div class="mode-head"><h3>Unique amount</h3><span class="tag">No keys</span></div>
           <div class="amount-demo" aria-label="Customer sends 49.907423 USDT to your wallet"><span class="num">49.90<mark>7423</mark></span><span class="ccy">USDT</span><span class="to">to your wallet</span></div>
           <p>Each open invoice asks for a slightly different amount, so a transfer to your one address can be matched to its order.</p>
           <ul class="ticks">
@@ -232,7 +232,7 @@ Location: /pay/inv_Luonp2…</pre></div>
           </ul>
         </article>
         <article class="mode">
-          <div class="mode-head"><h3>Address per invoice</h3><span class="tag">Forwarder</span></div>
+          <div class="mode-head"><h3>Address per invoice</h3><span class="tag tag-brand">Default when set up</span></div>
           <div class="amount-demo" aria-label="Customer sends 49.90 USDT to a deposit address"><span class="num">49.90</span><span class="ccy">USDT</span><span class="to">to a one-time address</span></div>
           <p>Each invoice gets its own deposit address. After payment, a small contract sweeps the funds to your wallet, the only place they can go.</p>
           <ul class="ticks">
@@ -243,7 +243,7 @@ Location: /pay/inv_Luonp2…</pre></div>
           </ul>
         </article>
       </div>
-      <p class="note">Not sure which to use? Start with unique amount. <a href="/docs/concepts#deposit-modes">Compare the modes in detail</a>.</p>
+      <p class="note">New projects use an address per invoice when the server has a fee wallet and a factory for their network, and unique amounts otherwise. <a href="/docs/concepts#deposit-modes">Compare the modes in detail</a>.</p>
     </div>
   </section>
 

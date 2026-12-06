@@ -14,6 +14,8 @@ All notable changes to TronGate. The format follows [Keep a Changelog](https://k
 
 ### Changed
 
+- New dashboard projects start in forwarder mode (a deposit address per invoice, exact amounts) when the server has a fee wallet and a verified factory for their network, and in unique-amount mode otherwise. `deposit_mode: "amount"` on `POST /admin/projects` opts out.
+
 - README rewritten as a short front page that links into the docs.
 - CI also checks the contract artifact and the docs HTML.
 

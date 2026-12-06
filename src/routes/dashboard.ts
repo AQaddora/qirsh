@@ -248,11 +248,12 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
               allow_simulation: z.boolean().optional(),
               owner_email: z.email().optional(),
               owner_name: z.string().trim().max(80).optional(),
+              deposit_mode: z.enum(["amount", "forwarder"]).optional(),
             })
             .strict()
             .parse(req.body);
 
-          const project = projects.create({
+          let project = projects.create({
             name: body.name,
             network: body.network,
             merchantAddress: body.merchant_address,
@@ -261,8 +262,13 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
             invoiceTtlMinutes: body.invoice_ttl_minutes ?? null,
             allowSimulation: body.allow_simulation,
           });
+          // A deposit address per invoice is the default wherever the server can run it, so customers pay the exact
+          // amount. Without a fee wallet and a verified factory on this network the project keeps unique amounts.
+          // deposit_mode "amount" opts out; "forwarder" is the same as leaving it out (it falls back when unavailable).
+          const probe = body.deposit_mode === "amount" ? undefined : await forwarders.requirements(project, { fresh: true }).catch(() => undefined);
+          if (probe?.ok && probe.factory) project = projects.update(project.id, { depositMode: "forwarder", forwarderFactory: probe.factory });
           const { key } = projects.createApiKey(project.id, "Initial key");
-          recordAudit(audit, req, { projectId: project.id, action: "project.created", new: `${project.network} ${project.merchant_address}` });
+          recordAudit(audit, req, { projectId: project.id, action: "project.created", new: `${project.network} ${project.merchant_address} ${project.deposit_mode}` });
 
           // Every project gets a user who runs its payments: reuse an existing account or create one.
           let owner: { user: ReturnType<UserService["toPublic"]>; password?: string } | undefined;

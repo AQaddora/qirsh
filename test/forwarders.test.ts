@@ -830,9 +830,22 @@ describe("forwarder mode: sweeper", () => {
 });
 
 describe("forwarder mode: projects and dashboard", () => {
-  it("only admins switch the deposit mode, and enabling checks the requirements", async () => {
+  it("new projects get a deposit address per invoice when the server supports it, unless they opt out", async () => {
     const t = await withAdmin({ DEPOSIT_MODE: "amount" });
     const b = await t.createProject();
+    expect(t.projects.get(b.project.id)).toMatchObject({ deposit_mode: "forwarder", forwarder_factory: FACTORY });
+    const inv = (await t.app.inject({ method: "POST", url: "/api/v1/invoices", headers: { authorization: `Bearer ${b.api_key}` }, payload: { amount: "25" } })).json();
+    expect(inv).toMatchObject({ deposit_mode: "forwarder", amount: "25", amount_due: "25" });
+    expect(t.db.prepare("SELECT new_value FROM audit_log WHERE action = 'project.created'").get()).toEqual({ new_value: `nile ${OTHER_WALLET} forwarder` });
+
+    const optOut = await t.dash(t.admin).post("/admin/projects", { name: "Shop C", network: "nile", merchant_address: "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH", deposit_mode: "amount" });
+    expect(optOut.statusCode).toBe(201);
+    expect(t.projects.get(optOut.json().project.id)!.deposit_mode).toBe("amount");
+  });
+
+  it("only admins switch the deposit mode, and enabling checks the requirements", async () => {
+    const t = await withAdmin({ DEPOSIT_MODE: "amount" });
+    const b = await t.createProject({ deposit_mode: "amount" });
     const member = await t.login(b.owner.user.email, b.owner.password);
     const denied = await t.dash(member).patch(`/projects/${b.project.id}/settings`, { deposit_mode: "forwarder" });
     expect(denied.statusCode).toBe(400); // not a member setting (same as merchant_address)
@@ -903,7 +916,8 @@ describe("forwarder mode: projects and dashboard", () => {
 
   it("the forwarder card's checklist is cached, rate limited, and the invoice list's refresh reads no chain", async () => {
     const t = await withAdmin();
-    const b = await t.createProject();
+    // Opting out of the default skips the requirements check at creation, so nothing is cached yet.
+    const b = await t.createProject({ deposit_mode: "amount" });
     const member = await t.login(b.owner.user.email, b.owner.password);
     const url = `/projects/${b.project.id}/forwarder`;
     const chainReads = () => t.chain.balanceCalls.length;

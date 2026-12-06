@@ -26,7 +26,7 @@ In unique-amount mode all customers pay the same wallet address. The extra digit
 
 ## Which deposit mode should I use?
 
-Start with unique amount: no keys, no running costs. Switch to forwarder (an address per invoice, round amounts) when many customers pay from exchanges that cannot send six decimals, when unmatched payments cost you support time, or when you want one address per order. Forwarder mode costs TRX per payment, so it suits orders worth well above a few dollars. See [Concepts](concepts.md).
+Unique amount needs no keys and has no running costs. Forwarder (an address per invoice, round amounts) suits you when many customers pay from exchanges that cannot send six decimals, when unmatched payments cost you support time, or when you want one address per order. New dashboard projects use forwarder automatically when the server is set up for it. Forwarder mode costs TRX per payment, so it suits orders worth well above a few dollars. See [Concepts](concepts.md).
 
 ## Can customers pay from an exchange?
 
