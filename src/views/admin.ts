@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { brandMark, esc, layout } from "./html.js";
+import { esc, gatewayMark, layout } from "./html.js";
 import { securityDialogs } from "./wallet.js";
 
 const dialog = (id: string, title: string, inner: string, submit: string, extraClass = "") => `
@@ -21,7 +21,8 @@ export function adminPage(config: Config) {
   const body = `
 <div class="login" id="login" hidden>
   <form class="login-card" id="login-form">
-    ${brandMark(config)}
+    <span class="login-stitch" aria-hidden="true"></span>
+    ${gatewayMark(config)}
     <h1>Sign in</h1>
     <p>Merchant and admin dashboard.</p>
     <label class="fl">Email<input type="email" name="email" autocomplete="username" required autofocus></label>
@@ -39,7 +40,7 @@ export function adminPage(config: Config) {
 <div class="app" id="app" hidden>
   <header class="bar">
     <div class="bar-left">
-      ${brandMark(config)}
+      ${gatewayMark(config)}
       <div class="switcher" id="switcher">
         <select id="project-select" aria-label="Project"></select>
       </div>
@@ -126,7 +127,7 @@ export function adminPage(config: Config) {
           <p class="dim small">Your store name and colour appear on the hosted checkout.</p>
           <label class="fl">Project name<input name="name" maxlength="80" required></label>
           <div class="row2">
-            <label class="fl">Brand colour<input name="brand_color" type="color" value="#26a17b"></label>
+            <label class="fl">Brand colour<input name="brand_color" type="color" value="#007a3d"></label>
             <label class="fl">Invoice lifetime (minutes)<input name="invoice_ttl_minutes" type="number" min="5" max="1440" required></label>
           </div>
           <div class="form-actions"><button class="btn btn-sm btn-primary">Save</button></div>

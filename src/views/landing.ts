@@ -1,6 +1,6 @@
 import type { Config } from "../config.js";
 import { esc, layout } from "./html.js";
-import { REPO_URL, siteFooter, siteHeader } from "./site.js";
+import { OLIVE_SPRIG, REPO_URL, siteFooter, siteHeader } from "./site.js";
 
 const tick = `<svg class="check-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>`;
 const minus = `<svg class="check-ico minus" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg>`;
@@ -19,6 +19,9 @@ const ICONS = {
   book: icon(`<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v15H5.5A1.5 1.5 0 0 0 4 19.5z"/><path d="M4 19.5A1.5 1.5 0 0 0 5.5 21H20"/>`),
   arrow: icon(`<path d="M5 12h14M13 6l6 6-6 6"/>`),
 };
+
+/** An olive branch for the hero, drawn once and kept faint. */
+const OLIVE_BRANCH = `<svg class="olive" viewBox="0 0 240 110" aria-hidden="true"><path d="M6 96Q110 70 232 18" fill="none" stroke="#7a6544" stroke-width="2" stroke-linecap="round"/><path fill="#6f8a4a" transform="translate(31.22 89.39) rotate(-55.34)" d="M0 0C10.2 -5.2 23.8 -5.2 34 0C23.8 5.2 10.2 5.2 0 0z"/><path fill="#94a86d" transform="translate(48.32 84.56) rotate(23.83)" d="M0 0C9.78 -5.2 22.82 -5.2 32.6 0C22.82 5.2 9.78 5.2 0 0z"/><path fill="#6f8a4a" transform="translate(70.02 78.06) rotate(-57.17)" d="M0 0C9.36 -5.2 21.84 -5.2 31.2 0C21.84 5.2 9.36 5.2 0 0z"/><path fill="#6f8a4a" transform="translate(87.64 72.49) rotate(22.06)" d="M0 0C8.94 -5.2 20.86 -5.2 29.8 0C20.86 5.2 8.94 5.2 0 0z"/><path fill="#94a86d" transform="translate(109.99 65.05) rotate(-58.86)" d="M0 0C8.52 -5.2 19.88 -5.2 28.4 0C19.88 5.2 8.52 5.2 0 0z"/><path fill="#6f8a4a" transform="translate(128.12 58.73) rotate(20.43)" d="M0 0C8.1 -5.2 18.9 -5.2 27 0C18.9 5.2 8.1 5.2 0 0z"/><path fill="#6f8a4a" transform="translate(151.12 50.35) rotate(-60.43)" d="M0 0C7.68 -5.2 17.92 -5.2 25.6 0C17.92 5.2 7.68 5.2 0 0z"/><path fill="#94a86d" transform="translate(169.78 43.28) rotate(18.91)" d="M0 0C7.26 -5.2 16.94 -5.2 24.20 0C16.94 5.2 7.26 5.2 0 0z"/><path fill="#6f8a4a" transform="translate(191.04 34.93) rotate(-61.8)" d="M0 0C6.84 -5.2 15.96 -5.2 22.8 0C15.96 5.2 6.84 5.2 0 0z"/><path fill="#6f8a4a" transform="translate(207.78 28.14) rotate(17.66)" d="M0 0C6.42 -5.2 14.98 -5.2 21.4 0C14.98 5.2 6.42 5.2 0 0z"/><path fill="#6f8a4a" transform="translate(232 18) rotate(-23.09)" d="M-3 0C5 -5 15 -5 22 0C15 5 5 5 -3 0z"/><path d="M98.77 68.83L101.61 77.37" stroke="#7a6544" stroke-width="1.2"/><ellipse fill="#3d4a22" cx="102.87" cy="81.17" rx="4.6" ry="6" transform="rotate(1.6 102.87 81.17)"/><path d="M139.58 54.61L136.5 46.15" stroke="#7a6544" stroke-width="1.2"/><ellipse fill="#3d4a22" cx="135.13" cy="42.39" rx="4.6" ry="6" transform="rotate(-40 135.13 42.39)"/></svg>`;
 
 const FAQ: Array<[string, string]> = [
   [
@@ -128,7 +131,7 @@ event = <span class="f">verify</span>(<span class="k">await</span> request.<span
     <span class="f">mark_order_paid_once</span>(event[<span class="s">"data"</span>][<span class="s">"invoice"</span>])  <span class="c"># Decimal amounts, idempotent</span>`;
 
   const body = `<a class="skip" href="#content">Skip to content</a>
-<div class="bg" aria-hidden="true"><div class="orb orb-a"></div><div class="orb orb-b"></div><div class="grid"></div></div>
+<div class="bg" aria-hidden="true"><div class="orb orb-a"></div><div class="orb orb-b"></div><div class="tatreez"></div></div>
 ${siteHeader(
   config,
   `<a href="#how">How it works</a><a href="#modes">Modes</a><a href="#security">Security</a><a class="hide-sm" href="/docs">Docs</a><a class="hide-sm" href="${REPO_URL}" rel="noopener noreferrer">GitHub</a><a class="btn btn-sm btn-ghost keep" href="/admin">Sign in</a>`,
@@ -139,8 +142,8 @@ ${siteHeader(
       <div>
         <div class="pill-row">
           <span class="pill"><i class="dot"></i>TRON · TRC-20</span>
-          <span class="pill"><i class="dot ok"></i>Open source · MIT</span>
-          <span class="pill">Self-hosted</span>
+          <span class="pill"><i class="dot ok"></i>Self-hosted · MIT</span>
+          <span class="pill pill-origin">${OLIVE_SPRIG}Open source from Palestine</span>
         </div>
         <h1><span class="line">Accept USDT on TRON.</span> <span class="line accent">Keep your keys.</span></h1>
         <p class="lead">${esc(name)} is a self-hosted payment gateway for USDT. Your backend creates an invoice, the customer pays on a hosted checkout, and a signed webhook tells your store the order is paid. The money lands in your own wallet. The server never holds that wallet's keys.</p>
@@ -155,6 +158,7 @@ ${siteHeader(
         </ul>
       </div>
       <div class="stage" aria-label="The hosted checkout">
+        ${OLIVE_BRANCH}
         <div class="phone">
           <picture>
             <source srcset="/docs/screenshots/checkout-light.png" media="(prefers-color-scheme: light)">
@@ -360,7 +364,8 @@ Location: /pay/inv_Luonp2…</pre></div>
   </section>
 
   <section class="cta">
-    <div class="wrap">
+    <div class="wrap cta-panel">
+      <i class="corner" aria-hidden="true"></i><i class="corner" aria-hidden="true"></i><i class="corner" aria-hidden="true"></i><i class="corner" aria-hidden="true"></i>
       <h2>Take USDT payments without giving up your keys</h2>
       <p class="lead">Set up a test store on Nile in a few minutes. No real funds needed.</p>
       <div class="cta-row">

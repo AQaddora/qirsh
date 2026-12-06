@@ -89,7 +89,7 @@ const EnvShape = z.object({
     BRAND_COLOR: z
       .string()
       .regex(/^#[0-9a-fA-F]{6}$/)
-      .default("#26a17b"),
+      .default("#007a3d"),
     TRUST_PROXY: bool,
     /** Allow webhook URLs on localhost/private networks (local development only). */
     ALLOW_PRIVATE_WEBHOOKS: bool,

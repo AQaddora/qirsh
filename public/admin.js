@@ -435,7 +435,7 @@
     const g = $("general-form");
     if (!g.contains(document.activeElement)) {
       g.name.value = p.name;
-      g.brand_color.value = p.brand_color || "#26a17b";
+      g.brand_color.value = p.brand_color || "#007a3d";
       g.invoice_ttl_minutes.value = p.invoice_ttl_minutes;
     }
     const w = $("webhook-form");

@@ -32,7 +32,7 @@ interface Deps extends ProjectApiDeps {
 }
 
 const tronAddress = z.string().trim().refine(isValidTronAddress, "must be a valid TRON address (T...)");
-const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "must look like #26a17b");
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "must look like #007a3d");
 const network = z.enum(["mainnet", "nile", "shasta"]);
 
 /** Fields a project's own users may change. */

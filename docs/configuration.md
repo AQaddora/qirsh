@@ -23,7 +23,7 @@ The server validates everything at start and exits with a message naming each ba
 | `ADMIN_PASSWORD` | | Password of that admin, 12 characters or more |
 | `SESSION_TTL_HOURS` | `12` | Dashboard sign-in lifetime, 1 to 720 hours |
 | `BRAND_NAME` | `Qirsh` | Gateway name on the dashboard, landing page and legal pages. Checkouts show each project's own name |
-| `BRAND_COLOR` | `#26a17b` | Gateway colour, `#rrggbb`. Checkouts use each project's own colour |
+| `BRAND_COLOR` | `#007a3d` | Gateway colour, `#rrggbb` (the default is Palestinian green). Checkouts use each project's own colour |
 
 ## Projects and invoices
 

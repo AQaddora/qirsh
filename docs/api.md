@@ -474,7 +474,7 @@ The project the key belongs to.
   "pay_address": "TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF",
   "token": { "contract": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "symbol": "USDT", "decimals": 6 },
   "webhook_url": "https://shop.example/webhooks/qirsh",
-  "brand_color": "#26a17b",
+  "brand_color": "#007a3d",
   "invoice_ttl_minutes": 30,
   "simulation_enabled": false,
   "env_managed": false,

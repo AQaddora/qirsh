@@ -1,8 +1,11 @@
 import { readFileSync, readdirSync } from "node:fs";
 import type { Config } from "../config.js";
-import { esc, layout } from "./html.js";
+import { arabicName, esc, layout, qirshCoin } from "./html.js";
 
 export const REPO_URL = "https://github.com/AQaddora/qirsh";
+
+/** A small olive sprig, drawn in currentColor. */
+export const OLIVE_SPRIG = `<svg class="sprig" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21C9 16 14 10 21 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><g fill="currentColor"><path transform="translate(7 17.6) rotate(-95)" d="M0 0C2.4-2.6 5.6-2.6 8 0 5.6 2.6 2.4 2.6 0 0z"/><path transform="translate(8.4 16.2) rotate(-5)" d="M0 0C2.4-2.6 5.6-2.6 8 0 5.6 2.6 2.4 2.6 0 0z"/><path transform="translate(12.6 11.6) rotate(-100)" d="M0 0C2.25-2.6 5.25-2.6 7.5 0 5.25 2.6 2.25 2.6 0 0z"/><path transform="translate(14 10.2) rotate(-10)" d="M0 0C2.25-2.6 5.25-2.6 7.5 0 5.25 2.6 2.25 2.6 0 0z"/><path transform="translate(18.6 5.4) rotate(-60)" d="M0 0C1.5-2.6 3.5-2.6 5 0 3.5 2.6 1.5 2.6 0 0z"/><circle cx="9.8" cy="19.6" r="1.9"/></g></svg>`;
 
 /** Served legal pages, in footer order. The HTML fragments are built from legal/*.md by scripts/build-docs.mjs. */
 export const LEGAL_PAGES = [
@@ -54,7 +57,7 @@ export function fillLegal(html: string, config: Config): string {
 }
 
 const logo = (config: Config) =>
-  `<a class="logo" href="${config.site.landingPage ? "/" : "/docs"}"><span class="logo-mark" aria-hidden="true">₮</span><span>${esc(config.brand.name)}</span></a>`;
+  `<a class="logo" href="${config.site.landingPage ? "/" : "/docs"}">${qirshCoin(34, "logo-mark")}<span>${esc(config.brand.name)}</span>${arabicName(config.brand.name, "logo-ar")}</a>`;
 
 export function siteHeader(config: Config, links: string) {
   return `<header class="site-top"><div class="site-top-in">${logo(config)}<nav class="top-links" aria-label="Site">${links}</nav></div></header>`;
@@ -72,7 +75,7 @@ export function siteFooter(config: Config) {
   const operator = config.site.operator.name;
   return `<footer class="site-foot"><div class="wrap">
   <div class="foot-grid">
-    <div class="foot-brand">${logo(config)}<p>Self-hosted, non-custodial USDT (TRC-20) payments. Open source under the MIT license.</p></div>
+    <div class="foot-brand">${logo(config)}<p>Self-hosted, non-custodial USDT (TRC-20) payments. Open source under the MIT license.</p><p class="foot-origin">${OLIVE_SPRIG}Open source from Palestine. Qirsh (قرش) is named after the old coin of the region.</p></div>
     <nav aria-label="Footer">
       <div><b>Product</b><a href="/docs/concepts">How it works</a><a href="/docs/integration">Integrate</a><a href="/docs/api">API reference</a><a href="/admin">Sign in</a></div>
       <div><b>Self-host</b><a href="/docs/quick-start">Quick start</a><a href="/docs/hosting">Hosting</a><a href="/docs/configuration">Configuration</a><a href="${REPO_URL}" rel="noopener noreferrer">Source code</a></div>

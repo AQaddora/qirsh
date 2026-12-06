@@ -1,6 +1,6 @@
 import type { Network, NetworkInfo } from "../config.js";
 import type { invoiceToPublicJson } from "../serialize.js";
-import { brandMark, esc, layout, type Branded } from "./html.js";
+import { brandMark, esc, layout, qirshCoin, type Branded } from "./html.js";
 
 /** The project behind an invoice, as its checkout needs it. */
 export interface CheckoutContext extends Branded {
@@ -108,7 +108,7 @@ ${BG}
     </div>
   </section>
 
-  <footer class="foot">${esc(t(forwarder ? "footerForwarder" : "footer"))} <a href="https://github.com/AQaddora/qirsh" target="_blank" rel="noopener noreferrer">Qirsh</a>${
+  <footer class="foot"><span class="foot-stitch" aria-hidden="true"></span>${esc(t(forwarder ? "footerForwarder" : "footer"))} <a class="foot-qirsh" href="https://github.com/AQaddora/qirsh" target="_blank" rel="noopener noreferrer">${qirshCoin(16, "foot-coin")}Qirsh</a>${
     config.legal
       ? `<span class="foot-legal"><a href="/legal/terms" target="_blank" rel="noopener">${esc(t("terms"))}</a> · <a href="/legal/privacy" target="_blank" rel="noopener">${esc(t("privacy"))}</a></span>`
       : ""

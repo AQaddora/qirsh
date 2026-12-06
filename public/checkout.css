@@ -149,6 +149,11 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round
 [dir="rtl"] .amount-label { letter-spacing: 0; text-transform: none; font-size: 13px; }
 [dir="rtl"] body { font-family: ui-sans-serif, system-ui, "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif; }
 .foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 18px; }
+/* Qirsh credit: a short tatreez stitch strip and the coin. The store's own colour stays everywhere else. */
+.foot-stitch { display: block; width: 96px; height: 8px; margin: 0 auto 12px; opacity: .85; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' width='12' height='8'%3E%3Cpath fill='%23ce1126' d='M0.225 6.225h1.55v1.55h-1.55zM2.225 4.225h1.55v1.55h-1.55zM4.225 2.225h1.55v1.55h-1.55zM6.225 0.225h1.55v1.55h-1.55zM8.225 2.225h1.55v1.55h-1.55zM10.225 4.225h1.55v1.55h-1.55z'/%3E%3Cpath fill='%23007a3d' d='M6.225 4.225h1.55v1.55h-1.55z'/%3E%3C/svg%3E") center / auto 8px repeat-x; -webkit-mask: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent); mask: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent); }
+.foot-qirsh { display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; font-weight: 600; text-decoration: none; color: var(--text); }
+.foot-qirsh:hover { text-decoration: underline; text-underline-offset: 3px; }
+.foot-coin { width: 16px; height: 16px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 999px; font-size: 13.5px; font-weight: 600; opacity: 0; pointer-events: none; transition: .25s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 

@@ -1,20 +1,26 @@
 :root {
-  --bg: #080c15;
-  --panel: #0e1422;
-  --panel-2: #131b2c;
-  --border: #1f2a40;
-  --text: #e6ebf4;
-  --muted: #8592a8;
-  --ok: #3ddc97;
+  /* Warm neutrals: ink black and linen. --brand (Palestinian green by default) comes from BRAND_COLOR. */
+  --bg: #0b0b09;
+  --panel: #141410;
+  --panel-2: #1a1a15;
+  --border: #2a2922;
+  --text: #f0ebe0;
+  --muted: #9d9686;
+  --ok: #49d394;
   --warn: #f5b84a;
-  --info: #6aa8ff;
-  --off: #6b7690;
+  --info: #7fb0ff;
+  --off: #7a7466;
   --danger: #f2626b;
+  --red: #ce1126;
+  --brand-ink: color-mix(in srgb, var(--brand) 60%, #fff);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --arabic: "Noto Kufi Arabic", "Noto Sans Arabic", "Geeza Pro", "Segoe UI", Tahoma, sans-serif;
+  --tz-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' width='12' height='8'%3E%3Cpath fill='%23ce1126' d='M0.225 6.225h1.55v1.55h-1.55zM2.225 4.225h1.55v1.55h-1.55zM4.225 2.225h1.55v1.55h-1.55zM6.225 0.225h1.55v1.55h-1.55zM8.225 2.225h1.55v1.55h-1.55zM10.225 4.225h1.55v1.55h-1.55z'/%3E%3Cpath fill='%23007a3d' d='M6.225 4.225h1.55v1.55h-1.55z'/%3E%3C/svg%3E");
+  --tz-band: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 18' width='16' height='18'%3E%3Cpath fill='%23ce1126' d='M8.225 2.225h1.55v1.55h-1.55zM6.225 4.225h1.55v1.55h-1.55zM10.225 4.225h1.55v1.55h-1.55zM4.225 6.225h1.55v1.55h-1.55zM12.225 6.225h1.55v1.55h-1.55zM2.225 8.225h1.55v1.55h-1.55zM14.225 8.225h1.55v1.55h-1.55zM4.225 10.225h1.55v1.55h-1.55zM12.225 10.225h1.55v1.55h-1.55zM6.225 12.225h1.55v1.55h-1.55zM10.225 12.225h1.55v1.55h-1.55zM8.225 14.225h1.55v1.55h-1.55z'/%3E%3Cpath fill='%23007a3d' d='M8.225 8.225h1.55v1.55h-1.55zM0.225 8.225h1.55v1.55h-1.55z'/%3E%3Cpath fill='%23ce1126' fill-opacity='.45' d='M0.225 0.225h1.55v1.55h-1.55zM0.225 16.225h1.55v1.55h-1.55zM4.225 0.225h1.55v1.55h-1.55zM4.225 16.225h1.55v1.55h-1.55zM8.225 0.225h1.55v1.55h-1.55zM8.225 16.225h1.55v1.55h-1.55zM12.225 0.225h1.55v1.55h-1.55zM12.225 16.225h1.55v1.55h-1.55z'/%3E%3C/svg%3E");
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
-  :root { --bg: #f4f6fa; --panel: #ffffff; --panel-2: #f6f8fb; --border: #e2e7ef; --text: #101828; --muted: #5d6b82; color-scheme: light; }
+  :root { --bg: #f5f1e8; --panel: #fffdf8; --panel-2: #f8f4ec; --border: #e5dfd1; --text: #16150f; --muted: #645f51; --info: #2563c9; --off: #7a7466; --red: #b5121b; --brand-ink: color-mix(in srgb, var(--brand) 88%, #000); color-scheme: light; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -23,6 +29,9 @@ code { font-family: var(--mono); font-size: .92em; }
 [hidden] { display: none !important; }
 
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; }
+.brand-coin { width: 32px; height: 32px; border-radius: 50%; box-shadow: 0 6px 18px -8px var(--brand); }
+.brand-ar { font: 700 15px/1 var(--arabic); color: var(--red); margin-inline-start: -3px; }
+@media (prefers-color-scheme: dark) { .brand-ar { color: #ef5a63; } }
 .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--brand); color: #fff; font-weight: 750; box-shadow: 0 6px 18px -6px var(--brand); }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 16px; border-radius: 11px; border: 1px solid transparent; font-weight: 600; cursor: pointer; text-decoration: none; transition: filter .15s, transform .1s, background .15s; }
@@ -35,8 +44,12 @@ code { font-family: var(--mono); font-size: .92em; }
 .btn-xs { padding: 3px 9px; font-size: 12px; border-radius: 7px; }
 
 /* Login */
-.login { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: radial-gradient(600px 400px at 30% 20%, color-mix(in srgb, var(--brand) 18%, transparent), transparent), var(--bg); }
-.login-card { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 28px; display: grid; gap: 12px; box-shadow: 0 30px 70px -30px rgba(0,0,0,.6); }
+.login { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: radial-gradient(600px 400px at 30% 20%, color-mix(in srgb, var(--brand) 18%, transparent), transparent), radial-gradient(500px 360px at 80% 90%, color-mix(in srgb, var(--red) 9%, transparent), transparent), var(--bg); }
+.login-card { position: relative; overflow: hidden; width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 40px 28px 28px; display: grid; gap: 12px; box-shadow: 0 30px 70px -30px rgba(0,0,0,.6); }
+/* A tatreez band along the top edge of the sign-in card. */
+.login-stitch { position: absolute; top: 10px; left: 0; right: 0; height: 18px; background: var(--tz-band) center / 16px 18px repeat-x; -webkit-mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+.login-card .brand { margin-top: 14px; }
+@media (prefers-color-scheme: light) { .login-card { box-shadow: 0 30px 70px -36px rgba(40, 30, 10, .3); } }
 .login-card h1 { margin: 10px 0 0; font-size: 22px; letter-spacing: -.02em; }
 .login-card p { margin: 0; color: var(--muted); }
 .login-legal { font-size: 12.5px; margin-top: 4px !important; }
@@ -46,7 +59,8 @@ input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px co
 .err { color: var(--danger) !important; font-size: 13px; margin: 0; }
 
 /* Shell */
-.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 24px; background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.bar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px; background: var(--tz-chevron) 0 -2px / 12px 8px repeat-x; opacity: .7; }
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px 12px; background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .bar-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
 .pill-live { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
@@ -113,7 +127,7 @@ a.mono:hover { text-decoration: underline; }
 pre { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; margin: 0; }
 
 dialog { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 18px; padding: 0; width: min(420px, calc(100vw - 32px)); box-shadow: 0 30px 80px -20px rgba(0,0,0,.7); }
-dialog::backdrop { background: rgba(4, 8, 16, .6); backdrop-filter: blur(3px); }
+dialog::backdrop { background: rgba(8, 8, 6, .6); backdrop-filter: blur(3px); }
 .dlg { display: grid; gap: 12px; padding: 22px; }
 .dlg h3 { margin: 0; }
 .dlg label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }

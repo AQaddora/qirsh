@@ -203,7 +203,7 @@ export class ProjectService {
     if (!this.config.networks[p.network]) throw new InvoiceError("Unknown network.");
     if (!isValidTronAddress(p.merchant_address)) throw new InvoiceError("merchant_address must be a valid TRON address (T...).");
     if (p.allow_simulation && p.network === "mainnet") throw new InvoiceError("Simulation cannot be enabled on mainnet.");
-    if (p.brand_color && !/^#[0-9a-fA-F]{6}$/.test(p.brand_color)) throw new InvoiceError("brand_color must look like #26a17b.");
+    if (p.brand_color && !/^#[0-9a-fA-F]{6}$/.test(p.brand_color)) throw new InvoiceError("brand_color must look like #007a3d.");
     if (p.invoice_ttl_minutes != null && (p.invoice_ttl_minutes < 5 || p.invoice_ttl_minutes > 1440)) {
       throw new InvoiceError("invoice_ttl_minutes must be between 5 and 1440.");
     }
