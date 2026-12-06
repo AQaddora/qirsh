@@ -201,6 +201,10 @@ sudo systemctl restart qirsh</code></pre></div>
 <li>The <code>sweeper</code> object reports forwarder sweeps. It never changes the HTTP status: a stuck sweep loses no payments. Alert on <code>failed</code> greater than zero and on a fee wallet level of <code>low</code> or <code>empty</code> (dashboard, <em>Fee wallet</em> tab, or <code>npm run admin -- fee-wallet</code>).</li>
 </ul>
 <p>Also watch the dashboard for unmatched transfers and failed webhooks. Logs are JSON lines (pino) on stdout, with the level set by <code>LOG_LEVEL</code>.</p>
+<h2 id="a-static-project-website"><a class="anchor" href="#a-static-project-website" aria-hidden="true" tabindex="-1">#</a>A static project website</h2>
+<p>The landing page and docs can also be published without a running gateway, for example on Cloudflare Pages or GitHub Pages:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">SITE_URL=https://example.org SIGN_IN_URL=https://pay.example.org/admin npm run site:export</code></pre></div>
+<p>This writes <code>dist-site/</code> with <code>index.html</code>, <code>docs/*.html</code>, the assets and a <code>_headers</code> file with the same security headers the gateway sends. Links to the legal pages point at the templates in the repository, because those pages belong to whoever runs an instance. Set <code>LEGAL_PAGES=true</code> to export them filled from the usual <code>OPERATOR_*</code> variables instead.</p>
 <h2 id="scaling"><a class="anchor" href="#scaling" aria-hidden="true" tabindex="-1">#</a>Scaling</h2>
 <p>Run one instance per database. The watcher, the webhook outbox and the sweeper assume a single writer, and SQLite is a single file. If you need separate mainnet and testnet environments, run two instances with two databases (and, in forwarder mode, two fee keys).</p>
 <h2 id="security-checklist"><a class="anchor" href="#security-checklist" aria-hidden="true" tabindex="-1">#</a>Security checklist</h2>
@@ -212,7 +216,7 @@ sudo systemctl restart qirsh</code></pre></div>
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/hosting.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#requirements">Requirements</a></li><li><a href="#configure">Configure</a></li><li><a href="#run-with-docker">Run with Docker</a></li><li><a href="#run-with-node-and-systemd">Run with Node and systemd</a></li><li><a href="#https-with-nginx-and-certbot">HTTPS with nginx and certbot</a></li><li><a href="#backups">Backups</a></li><li><a href="#upgrades">Upgrades</a></li><li><a href="#monitoring">Monitoring</a></li><li><a href="#scaling">Scaling</a></li><li><a href="#security-checklist">Security checklist</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#requirements">Requirements</a></li><li><a href="#configure">Configure</a></li><li><a href="#run-with-docker">Run with Docker</a></li><li><a href="#run-with-node-and-systemd">Run with Node and systemd</a></li><li><a href="#https-with-nginx-and-certbot">HTTPS with nginx and certbot</a></li><li><a href="#backups">Backups</a></li><li><a href="#upgrades">Upgrades</a></li><li><a href="#monitoring">Monitoring</a></li><li><a href="#a-static-project-website">A static project website</a></li><li><a href="#scaling">Scaling</a></li><li><a href="#security-checklist">Security checklist</a></li></ul></aside>
 </div>
 </body>
 </html>

@@ -20,7 +20,8 @@
     "docs:build": "node scripts/build-docs.mjs",
     "docs:check": "node scripts/build-docs.mjs --check",
     "wallet-kit:build": "node scripts/build-wallet-kit.mjs",
-    "wallet-kit:check": "node scripts/build-wallet-kit.mjs --check"
+    "wallet-kit:check": "node scripts/build-wallet-kit.mjs --check",
+    "site:export": "tsx scripts/export-site.ts"
   },
   "keywords": [
     "tron",
@@ -48,8 +49,8 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.18.0",
     "@types/qrcode": "^1.5.5",
-    "marked": "^15.0.12",
     "esbuild": "^0.28.2",
+    "marked": "^15.0.12",
     "solc": "^0.8.19",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
