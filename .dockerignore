@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+.env
+.git
+sdk/node_modules
+docs/*
+!docs/screenshots
+!docs/assets
+examples
+test

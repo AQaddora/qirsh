@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network fees (forwarder mode) · Qirsh docs</title>
+<meta name="description" content="In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. That is an estimated 11 to 13 TRX per sweep at…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees" aria-current="page">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees" aria-current="page">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="network-fees-forwarder-mode">Network fees (forwarder mode)</h1>
+<p>In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. That is an estimated 11 to 13 TRX per sweep at today&#39;s energy price, plus roughly one more USDT transfer&#39;s worth of energy for the first sweep that pays a fee (see <a href="/docs/design-forwarders#1111-cost">the cost section of the design document</a>; these numbers are estimates until measured on Nile). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.</p>
+<p>Unique-amount mode never charges this fee. There is nothing to sweep.</p>
+<p>Fees are off until the operator sets a fee collector address. With no collector, every invoice has <code>network_fee: null</code> and every sweep sends everything to the project wallet, exactly as before.</p>
+<h2 id="how-it-works-in-one-paragraph"><a class="anchor" href="#how-it-works-in-one-paragraph" aria-hidden="true" tabindex="-1">#</a>How it works in one paragraph</h2>
+<p>When a forwarder invoice is created, the gateway takes the project&#39;s fee, who pays it, and the operator&#39;s collector address, and hashes them into the deposit address together with the project wallet. The deposit address is a small contract. When it is swept, it sends the fee to the collector, once, and everything else to the project wallet. Nobody can change those terms afterwards, not even the operator: naming another collector or a higher fee simply points at a different, empty address. The full argument is in <a href="/docs/design-forwarders#11-contracts-v2-each-project-pays-its-own-sweep-gas-in-usdt">section 11 of the design document</a>.</p>
+<h2 id="settings"><a class="anchor" href="#settings" aria-hidden="true" tabindex="-1">#</a>Settings</h2>
+<h3 id="per-gateway-environment"><a class="anchor" href="#per-gateway-environment" aria-hidden="true" tabindex="-1">#</a>Per gateway (environment)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>FEE_COLLECTOR_ADDRESS</code></td>
+<td></td>
+<td>The operator&#39;s wallet that receives the fees, on every network. Unset means no fees are charged</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS_MAINNET</code>, <code>FEE_COLLECTOR_ADDRESS_NILE</code>, <code>FEE_COLLECTOR_ADDRESS_SHASTA</code></td>
+<td></td>
+<td>Per-network collector. Overrides <code>FEE_COLLECTOR_ADDRESS</code> for that network</td>
+</tr>
+<tr>
+<td><code>SWEEP_FEE_DEFAULT</code></td>
+<td><code>0</code></td>
+<td>Fee per invoice, in USDT, for projects that have not set their own. <code>0</code> charges nothing</td>
+</tr>
+<tr>
+<td><code>TRX_USDT_RATE</code></td>
+<td></td>
+<td>What one TRX costs in USDT, for example <code>0.28</code>. Only used to recommend a fee and to compare fees collected with TRX spent. An admin can override it in the dashboard</td>
+</tr>
+</tbody></table>
+</div>
+<p>The collector must be a wallet whose key is <strong>not</strong> on the server: a hardware or cold wallet is fine. The server refuses to start when a collector is the fee wallet (on any network), the token contract, the forwarder factory, or <code>MERCHANT_ADDRESS</code>. A project whose wallet is the collector is refused with <code>409 wallet_is_fee_collector</code>. Do not use an exchange deposit address: fees arrive from a contract, and some exchanges do not credit those.</p>
+<h3 id="per-project-admins-only"><a class="anchor" href="#per-project-admins-only" aria-hidden="true" tabindex="-1">#</a>Per project (admins only)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Values</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>sweep_fee</code></td>
+<td>USDT amount as a string, for example <code>&quot;1.5&quot;</code>. <code>null</code></td>
+<td>The fee per invoice. <code>null</code> follows <code>SWEEP_FEE_DEFAULT</code>. <code>&quot;0&quot;</code> turns the fee off for this project. At most as many decimals as the token (6 for USDT)</td>
+</tr>
+<tr>
+<td><code>sweep_fee_payer</code></td>
+<td><code>merchant</code> (default) or <code>customer</code></td>
+<td><code>merchant</code>: the customer pays the round amount and the fee comes out of what the wallet receives. <code>customer</code>: the fee is added to <code>amount_due</code> and shown on the checkout</td>
+</tr>
+</tbody></table>
+</div>
+<p>In the dashboard: Project → <em>Settings</em> → <em>How customers pay</em> → <em>Network fee</em>. Enter the fee (leave it empty to follow the default), choose who pays, and press <strong>Save fee</strong>. Members see the fee and who pays it on the same card, read-only.</p>
+<p>Through the <a href="/docs/api#the-dashboard-api">dashboard API</a> (an admin&#39;s session cookie and the header <code>X-Qirsh-CSRF: 1</code>):</p>
+<div class="code" data-lang="http"><pre><code class="language-http">PATCH /dashboard/api/projects/prj_4mJ0c8vQx1Zr2bTn/settings
+Content-Type: application/json
+
+{ &quot;sweep_fee&quot;: &quot;1.5&quot;, &quot;sweep_fee_payer&quot;: &quot;customer&quot; }</code></pre></div>
+<p><code>PATCH /dashboard/api/admin/projects/:pid</code> takes the same fields. The answer is the project:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;,
+  &quot;object&quot;: &quot;project&quot;,
+  &quot;deposit_mode&quot;: &quot;forwarder&quot;,
+  &quot;sweep_fee&quot;: &quot;1.5&quot;,
+  &quot;sweep_fee_is_default&quot;: false,
+  &quot;sweep_fee_payer&quot;: &quot;customer&quot;,
+  &quot;fee_collector&quot;: &quot;TCo11ector...&quot;
+}</code></pre></div>
+<p><code>sweep_fee</code> is the fee in force (the project&#39;s own, or the default when <code>sweep_fee_is_default</code> is <code>true</code>). It is charged only while <code>fee_collector</code> is set. Send <code>&quot;sweep_fee&quot;: null</code> to follow <code>SWEEP_FEE_DEFAULT</code> again. A member who sends these fields gets <code>400 invalid_request</code>.</p>
+<p>Every change is written to the activity log as <code>project.sweep_fee_changed</code> or <code>project.sweep_fee_payer_changed</code>, with the old and new values (Admin → <em>Activity</em>). The stored fee is in base units, so the log shows <code>1500000</code> for 1.5 USDT.</p>
+<h3 id="the-single-store-project"><a class="anchor" href="#the-single-store-project" aria-hidden="true" tabindex="-1">#</a>The single-store project</h3>
+<p>The project from <code>.env</code> takes its fee from <code>SWEEP_FEE_DEFAULT</code>. An admin can still give it its own <code>sweep_fee</code> and <code>sweep_fee_payer</code> in the dashboard: these two settings are not managed by the environment.</p>
+<h2 id="fees-apply-to-new-invoices-only"><a class="anchor" href="#fees-apply-to-new-invoices-only" aria-hidden="true" tabindex="-1">#</a>Fees apply to new invoices only</h2>
+<p>Each invoice keeps a snapshot of the fee, the payer and the collector it was created with, and its deposit address is derived from them. So changing <code>sweep_fee</code>, <code>sweep_fee_payer</code>, <code>SWEEP_FEE_DEFAULT</code> or the collector affects new invoices only. Open invoices, and any later payment to an old address, keep the old terms.</p>
+<p>For any deposit address:</p>
+<ul>
+<li>the total sent to the collector over the life of the address is either 0 or exactly the bound fee, however often the address is swept and whoever sweeps it;</li>
+<li>the fee can only go to the bound collector;</li>
+<li>every other unit of USDT, every other token and all TRX go only to the project wallet.</li>
+</ul>
+<h2 id="invoice-fields"><a class="anchor" href="#invoice-fields" aria-hidden="true" tabindex="-1">#</a>Invoice fields</h2>
+<p>Every invoice (API, webhooks, the Node SDK) carries these fields. In unique-amount mode and when no fee applies, <code>network_fee</code> is <code>null</code>, <code>amount_net</code> equals <code>amount_paid</code> (or <code>amount_due</code> before payment), and <code>fee_units</code> is <code>&quot;0&quot;</code>.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;amount&quot;: &quot;49.9&quot;,
+  &quot;amount_due&quot;: &quot;51.4&quot;,
+  &quot;amount_paid&quot;: &quot;51.4&quot;,
+  &quot;network_fee&quot;: { &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;customer&quot;, &quot;collector&quot;: &quot;TCo11ector...&quot; },
+  &quot;amount_net&quot;: &quot;49.9&quot;,
+  &quot;sweep&quot;: {
+    &quot;status&quot;: &quot;swept&quot;,
+    &quot;tx_id&quot;: &quot;a41c...&quot;,
+    &quot;tx_url&quot;: &quot;https://tronscan.org/#/transaction/a41c...&quot;,
+    &quot;amount_swept&quot;: &quot;49.9&quot;,
+    &quot;fee_paid&quot;: &quot;1.5&quot;,
+    &quot;swept_at&quot;: &quot;2026-12-04T07:06:30.000Z&quot;,
+    &quot;attempts&quot;: 0,
+    &quot;error&quot;: null
+  },
+  &quot;forwarder&quot;: {
+    &quot;factory&quot;: &quot;TQx8...&quot;,
+    &quot;destination&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+    &quot;salt&quot;: &quot;0x5f1e...&quot;,
+    &quot;version&quot;: 2,
+    &quot;collector&quot;: &quot;TCo11ector...&quot;,
+    &quot;fee_token&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
+    &quot;fee_units&quot;: &quot;1500000&quot;
+  }
+}</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>network_fee</code></td>
+<td><code>{ amount, payer, collector }</code> for the fee bound into this invoice&#39;s address, or <code>null</code></td>
+</tr>
+<tr>
+<td><code>amount_net</code></td>
+<td>What the project wallet receives for this invoice: <code>amount_paid</code> (or <code>amount_due</code> before payment) minus the fee, never below 0</td>
+</tr>
+<tr>
+<td><code>sweep.amount_swept</code></td>
+<td>What has reached the project wallet so far</td>
+</tr>
+<tr>
+<td><code>sweep.fee_paid</code></td>
+<td>What has reached the collector so far: <code>&quot;0&quot;</code> or the full fee</td>
+</tr>
+<tr>
+<td><code>forwarder.version</code></td>
+<td>Contract generation: <code>2</code> for current invoices, <code>1</code> for invoices created before sweep fees existed</td>
+</tr>
+<tr>
+<td><code>forwarder.collector</code>, <code>forwarder.fee_token</code>, <code>forwarder.fee_units</code></td>
+<td>The fee terms in the form the factory takes them, for a manual flush. <code>null</code>, <code>null</code> and <code>&quot;0&quot;</code> for an address without a fee</td>
+</tr>
+</tbody></table>
+</div>
+<p>The invoice CSV export adds the columns <code>network_fee</code>, <code>network_fee_payer</code> and <code>amount_net</code>. <code>GET /api/v1/invoices/:id/sweeps</code> adds <code>fee_taken</code> per sweep transaction: the part of <code>amount_moved</code> (base units) that went to the collector.</p>
+<h2 id="worked-examples"><a class="anchor" href="#worked-examples" aria-hidden="true" tabindex="-1">#</a>Worked examples</h2>
+<p>An order of 49.90 USDT with a <code>sweep_fee</code> of 1.5 USDT.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th><code>sweep_fee_payer: merchant</code></th>
+<th><code>sweep_fee_payer: customer</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>amount</code></td>
+<td><code>49.9</code></td>
+<td><code>49.9</code></td>
+</tr>
+<tr>
+<td><code>amount_due</code> (customer sends)</td>
+<td><code>49.9</code></td>
+<td><code>51.4</code></td>
+</tr>
+<tr>
+<td>Checkout shows</td>
+<td>49.9 USDT</td>
+<td>51.4 USDT and a line &quot;Network fee 1.5 USDT (included)&quot;</td>
+</tr>
+<tr>
+<td><code>network_fee.amount</code></td>
+<td><code>1.5</code></td>
+<td><code>1.5</code></td>
+</tr>
+<tr>
+<td>Collector receives (<code>sweep.fee_paid</code>)</td>
+<td><code>1.5</code></td>
+<td><code>1.5</code></td>
+</tr>
+<tr>
+<td><code>amount_net</code>, project wallet receives (<code>sweep.amount_swept</code>)</td>
+<td><code>48.4</code></td>
+<td><code>49.9</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>The fee is charged once per invoice, not per payment. A customer who pays 20 and then 29.9 to a merchant-pays invoice still pays one fee of 1.5. An overpayment of 60 on the same invoice gives <code>amount_paid: &quot;60&quot;</code> and <code>amount_net: &quot;58.5&quot;</code>.</p>
+<p>With <code>merchant</code>, the customer sees nothing about the fee and the public checkout JSON (<code>/pay/:id/status</code>) carries no collector address. With <code>customer</code>, the checkout JSON carries <code>network_fee: { &quot;amount&quot;: &quot;1.5&quot; }</code> and the page shows the fee line in English and Arabic.</p>
+<h2 id="rules-and-limits"><a class="anchor" href="#rules-and-limits" aria-hidden="true" tabindex="-1">#</a>Rules and limits</h2>
+<h3 id="smallest-invoice"><a class="anchor" href="#smallest-invoice" aria-hidden="true" tabindex="-1">#</a>Smallest invoice</h3>
+<p>Every forwarder invoice must be at least <code>SWEEP_MIN_AMOUNT</code> (default 1 USDT). With <code>merchant</code>, what is left after the fee must also be worth sweeping: <code>amount - fee</code> must be at least <code>SWEEP_MIN_AMOUNT</code>. Below that, creation answers:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;error&quot;: { &quot;code&quot;: &quot;amount_too_small&quot;, &quot;message&quot;: &quot;Amount must be at least 2.5 USDT for this project (it includes a 1.5 USDT network fee).&quot; } }</code></pre></div>
+<p>with status <code>400</code>. With <code>customer</code> the fee is added on top, so only <code>SWEEP_MIN_AMOUNT</code> applies.</p>
+<h3 id="dust-a-balance-no-larger-than-the-fee"><a class="anchor" href="#dust-a-balance-no-larger-than-the-fee" aria-hidden="true" tabindex="-1">#</a>Dust: a balance no larger than the fee</h3>
+<p>A sweep takes the fee only when the balance at the address is strictly larger than the fee still owed. Otherwise it takes no fee and sends the whole balance to the project wallet, and the fee stays owed by that address. The next larger balance pays it.</p>
+<p>So a customer&#39;s 1 USDT mistake is never turned into operator income, and nothing is ever stuck: any balance can always be swept to the project wallet.</p>
+<p>The gateway does not pay for sweeps that would collect no fee. Such a balance is <strong>held</strong> at the address (<code>sweep.status: &quot;skipped&quot;</code>, error &quot;held at the deposit address (the balance does not exceed the network fee)&quot;). <strong>Sweep now</strong> refuses it with <code>409 below_minimum</code>. An admin can <strong>force</strong> it (dashboard, or <code>npm run admin -- sweep &lt;invoice&gt; --force</code>), knowing that the fee wallet then pays TRX for a sweep that earns nothing. If more arrives later and the balance exceeds the fee, the next sweep takes it.</p>
+<p>Anyone may flush an address themselves and pay the TRX. For a balance larger than the fee, they pay the fee to the collector like anyone else. For dust, the merchant gets it all and the address still owes the fee. The gateway notices a flush by someone else, marks the invoice swept and reads what fee the address paid.</p>
+<h3 id="a-collector-that-cannot-receive"><a class="anchor" href="#a-collector-that-cannot-receive" aria-hidden="true" tabindex="-1">#</a>A collector that cannot receive</h3>
+<p>If the collector cannot receive the token (for example it was frozen by the issuer), the fee transfer moves nothing. The contract then skips the fee and pays the project wallet in full. A collector can never hold a merchant&#39;s funds hostage. The fee stays owed by that address.</p>
+<h3 id="fees-and-the-other-sweep-limits"><a class="anchor" href="#fees-and-the-other-sweep-limits" aria-hidden="true" tabindex="-1">#</a>Fees and the other sweep limits</h3>
+<p>The fee changes nothing about <code>SWEEP_MIN_AMOUNT</code>, <code>SWEEP_STRAY_MIN_AMOUNT</code>, <code>SWEEP_FEE_LIMIT_TRX</code> and <code>SWEEP_PROJECT_DAILY_BUDGET_TRX</code> (<a href="/docs/configuration#forwarder-mode">Configuration</a>). They still apply. A dry run that reports a larger fee than the bound one is treated as a failed attempt and nothing is sent.</p>
+<h2 id="choosing-a-fee-the-fee-wallet-tab"><a class="anchor" href="#choosing-a-fee-the-fee-wallet-tab" aria-hidden="true" tabindex="-1">#</a>Choosing a fee: the Fee wallet tab</h2>
+<p>Admin → <em>Fee wallet</em> shows, per network:</p>
+<ul>
+<li>the collector address (or &quot;not set: sweeps are free&quot;) and <code>SWEEP_FEE_DEFAULT</code>;</li>
+<li>the average TRX of the last 20 confirmed sweeps (recoveries are left out);</li>
+<li>a <strong>recommended fee</strong>: that average at your TRX price, rounded up. It needs at least one confirmed sweep and a TRX price;</li>
+<li>per project: the fee, who pays it, the number of sweeps, the fees collected, the TRX spent on its sweeps (including failed ones) and what that TRX is worth at your price, marked <em>covered</em> or <em>below cost</em>.</li>
+</ul>
+<p>Qirsh asks no price service. Enter the TRX price on that tab (for example <code>0.28</code> USDT per TRX), or set <code>TRX_USDT_RATE</code>. The value from the tab wins; clearing it falls back to <code>TRX_USDT_RATE</code>. The recommendation is the bare average cost: add your own margin for energy price changes.</p>
+<p>The same data is available to admins as JSON:</p>
+<div class="code" data-lang="http"><pre><code class="language-http">PUT /dashboard/api/admin/settings
+Content-Type: application/json
+
+{ &quot;trx_usdt_rate&quot;: &quot;0.28&quot; }</code></pre></div>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;trx_usdt_rate&quot;: &quot;0.28&quot;, &quot;trx_usdt_rate_source&quot;: &quot;admin&quot; }</code></pre></div>
+<p>Send <code>null</code> to clear it. <code>trx_usdt_rate_source</code> is <code>admin</code>, <code>env</code> (from <code>TRX_USDT_RATE</code>) or <code>null</code>. A rate that is not a positive decimal answers <code>400 invalid_request</code>.</p>
+<p><code>GET /dashboard/api/admin/forwarder</code> returns the report. One network, shortened:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;trx_usdt_rate&quot;: &quot;0.28&quot;,
+  &quot;trx_usdt_rate_source&quot;: &quot;admin&quot;,
+  &quot;networks&quot;: {
+    &quot;nile&quot;: {
+      &quot;fee_collector&quot;: &quot;TCo11ector...&quot;,
+      &quot;sweep_fee_default&quot;: &quot;0&quot;,
+      &quot;avg_fee_trx&quot;: &quot;12.4&quot;,
+      &quot;avg_fee_sample&quot;: 20,
+      &quot;recommended_sweep_fee&quot;: &quot;3.472&quot;,
+      &quot;projects&quot;: [
+        {
+          &quot;id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;,
+          &quot;name&quot;: &quot;Hoodie Shop&quot;,
+          &quot;deposit_mode&quot;: &quot;forwarder&quot;,
+          &quot;sweep_fee&quot;: &quot;1.5&quot;,
+          &quot;sweep_fee_payer&quot;: &quot;merchant&quot;,
+          &quot;sweeps&quot;: 20,
+          &quot;fees_collected&quot;: &quot;30&quot;,
+          &quot;trx_spent&quot;: &quot;248&quot;,
+          &quot;trx_spent_value&quot;: &quot;69.44&quot;,
+          &quot;covered&quot;: false
+        }
+      ]
+    }
+  }
+}</code></pre></div>
+<p>Measure the real cost on Nile before you choose a mainnet fee.</p>
+<h2 id="invoices-from-before-sweep-fees-v1"><a class="anchor" href="#invoices-from-before-sweep-fees-v1" aria-hidden="true" tabindex="-1">#</a>Invoices from before sweep fees (v1)</h2>
+<p>Sweep fees need version 2 of the forwarder contracts. A v1 factory and its addresses use a different salt scheme, and this version of Qirsh signs no v1 call.</p>
+<ul>
+<li><p>Forwarder invoices created before the upgrade have <code>forwarder.version: 1</code>. Payments to them are still detected and settled. The gateway never sweeps them: they are held with &quot;this deposit address belongs to the previous contract version; flush it by hand through its factory&quot;. <strong>Sweep now</strong>, <strong>force</strong> and <strong>Recover</strong> answer <code>409 legacy_forwarder</code>. Their funds stay safe at the address. Anyone can move them to the project wallet with the v1 factory&#39;s <code>flush(destination, salt, token)</code> on Tronscan, as described in <a href="https://github.com/AQaddora/qirsh/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>.</p>
+</li>
+<li><p>A v1 factory fails verification, so no new address is derived from it. After upgrading, deploy a v2 factory and point the environment at it:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- deploy-factory --network nile --force
+# add the printed FORWARDER_FACTORY_NILE=T... to the environment, then restart</code></pre></div>
+<p>Forwarder projects that pointed at the v1 factory move to the new one once it verifies. Until then their invoice creation answers <code>503 forwarder_unavailable</code>.</p>
+</li>
+</ul>
+<h2 id="recovering-an-address-with-a-fee"><a class="anchor" href="#recovering-an-address-with-a-fee" aria-hidden="true" tabindex="-1">#</a>Recovering an address with a fee</h2>
+<p>A v2 deposit address depends on its fee terms as well as the factory, the wallet and the invoice id. To recompute it without the database, give <code>recover-forwarder</code> the same terms:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- recover-forwarder --network mainnet --factory T... --destination &lt;project wallet&gt; \
+  --invoice inv_... --collector T... --fee 1.5          # add --send to flush</code></pre></div>
+<p><code>--collector</code> and <code>--fee</code> default to <code>FEE_COLLECTOR_ADDRESS</code> and <code>SWEEP_FEE_DEFAULT</code>. Pass <code>--fee 0</code> for an address created without a fee. If a project had its own fee, pass that. A wrong guess is harmless: it derives a different, empty address and nothing is sent. The terms of each invoice are in its <code>forwarder</code> object (<code>collector</code>, <code>fee_units</code>) and in the CSV of <code>npm run admin -- forwarders</code>, so stores that save <code>forwarder</code> with the order have everything.</p>
+<h2 id="what-the-store-checks"><a class="anchor" href="#what-the-store-checks" aria-hidden="true" tabindex="-1">#</a>What the store checks</h2>
+<p>The rule from the <a href="/docs/integration">integration guide</a> does not change: fulfil on <code>invoice.paid</code> only, idempotently, after checking that the payment covers the order. <code>invoice.swept</code> is for accounting and never triggers fulfilment.</p>
+<ul>
+<li>Compare <code>amount_paid</code> (or <code>amount</code>) with <strong>your own price</strong> for the order. Do not compare it with <code>amount_due</code>: with <code>customer</code>, <code>amount_due</code> includes the fee and is higher than your price. Do not compare it with <code>amount_net</code> either.</li>
+<li>Book <code>amount_net</code> as what reached the project wallet, and <code>network_fee.amount</code> as the fee.</li>
+<li>With <code>merchant</code>, <code>amount_net</code> is lower than the order total by the fee. That is expected and is not an underpayment.</li>
+<li>A store that wants to be sure no unexpected fee is charged can check <code>network_fee</code> on each invoice it creates.</li>
+</ul>
+<h2 id="who-charges-this-fee"><a class="anchor" href="#who-charges-this-fee" aria-hidden="true" tabindex="-1">#</a>Who charges this fee</h2>
+<p>The software author charges nothing. The fee is set by whoever operates the gateway, and goes to the operator&#39;s wallet. An operator who charges it must say so in the terms merchants accept (the <a href="/legal/terms">Terms of Service template</a> has a section for it), and with <code>customer</code> the checkout shows it to shoppers before they pay. Merchants see the fee and the net amount on every invoice, webhook and CSV row.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/operator-guide"><span>Previous</span>Operator guide</a>
+      <a class="pager-next" href="/docs/integration"><span>Next</span>Integration guide</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/network-fees.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#how-it-works-in-one-paragraph">How it works in one paragraph</a></li><li><a href="#settings">Settings</a></li><li><a href="#fees-apply-to-new-invoices-only">Fees apply to new invoices only</a></li><li><a href="#invoice-fields">Invoice fields</a></li><li><a href="#worked-examples">Worked examples</a></li><li><a href="#rules-and-limits">Rules and limits</a></li><li><a href="#choosing-a-fee-the-fee-wallet-tab">Choosing a fee: the Fee wallet tab</a></li><li><a href="#invoices-from-before-sweep-fees-v1">Invoices from before sweep fees (v1)</a></li><li><a href="#recovering-an-address-with-a-fee">Recovering an address with a fee</a></li><li><a href="#what-the-store-checks">What the store checks</a></li><li><a href="#who-charges-this-fee">Who charges this fee</a></li></ul></aside>
+</div>
+</body>
+</html>

@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting · Qirsh docs</title>
+<meta name="description" content="Each section gives the symptom, the usual causes and the fix. Logs come from docker compose logs -f qirsh, or from your process manager (journalctl -u qirsh…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting" aria-current="page">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting" aria-current="page">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="troubleshooting">Troubleshooting</h1>
+<p>Each section gives the symptom, the usual causes and the fix. Logs come from <code>docker compose logs -f qirsh</code>, or from your process manager (<code>journalctl -u qirsh -f</code> under systemd).</p>
+<h2 id="the-server-exits-at-boot-with-invalid-configuration"><a class="anchor" href="#the-server-exits-at-boot-with-invalid-configuration" aria-hidden="true" tabindex="-1">#</a>The server exits at boot with &quot;Invalid configuration&quot;</h2>
+<p>The configuration is checked at start and every problem is listed, one per line:</p>
+<div class="code" data-lang="text"><pre><code class="language-text">Invalid configuration:
+  - MERCHANT_ADDRESS: must be a valid TRON address (T...)
+  - WEBHOOK_SECRET: required (24+ chars) when WEBHOOK_URL is set</code></pre></div>
+<p>Fix each line. The common ones:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>must be a valid TRON address (T...)</code></td>
+<td>Copy the address again. The checksum is checked, so one wrong character fails</td>
+</tr>
+<tr>
+<td><code>API_SECRET_KEY: must be at least 24 characters</code></td>
+<td><code>openssl rand -hex 32</code></td>
+</tr>
+<tr>
+<td><code>WEBHOOK_SECRET: required (24+ chars) when WEBHOOK_URL is set</code></td>
+<td>Set a secret, or remove <code>WEBHOOK_URL</code></td>
+</tr>
+<tr>
+<td><code>MERCHANT_ADDRESS: required when API_SECRET_KEY is set</code></td>
+<td>Single-store mode needs both</td>
+</tr>
+<tr>
+<td><code>ADMIN_PASSWORD: set ADMIN_EMAIL and ADMIN_PASSWORD together</code></td>
+<td>Set both or neither. The password needs 12+ characters</td>
+</tr>
+<tr>
+<td><code>ALLOW_SIMULATION: cannot be enabled on mainnet</code></td>
+<td>Set <code>ALLOW_SIMULATION=false</code>, or use <code>NETWORK=nile</code></td>
+</tr>
+<tr>
+<td><code>DEPOSIT_MODE: forwarder mode needs FEE_PAYER_PRIVATE_KEY (or _FILE)</code> / <code>needs FORWARDER_FACTORY_&lt;NETWORK&gt;</code></td>
+<td>Set up the fee wallet and factory first, or use <code>DEPOSIT_MODE=amount</code></td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE: set FEE_PAYER_PRIVATE_KEY or FEE_PAYER_PRIVATE_KEY_FILE, not both</code></td>
+<td>Remove one</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY: ...</code></td>
+<td>The key must be 64 hex characters. With <code>_FILE</code>, check the path and that the gateway&#39;s user can read it</td>
+</tr>
+<tr>
+<td><code>SWEEP_STRAY_MIN_AMOUNT: must be at least SWEEP_MIN_AMOUNT</code></td>
+<td>Raise it, or lower <code>SWEEP_MIN_AMOUNT</code></td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE_NILE: ...</code> (or <code>_MAINNET</code>, <code>_SHASTA</code>)</td>
+<td>The per-network key file is missing, unreadable or not 64 hex characters</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS: must not be the fee payer wallet ...</code> (or the token contract, the forwarder factory, <code>MERCHANT_ADDRESS</code>)</td>
+<td>Use a separate wallet for fees whose key is not on the server. The same applies to <code>FEE_COLLECTOR_ADDRESS_&lt;NETWORK&gt;</code></td>
+</tr>
+<tr>
+<td><code>SWEEP_FEE_DEFAULT: has more decimals than the token</code></td>
+<td>At most 6 decimals for USDT, for example <code>1.5</code></td>
+</tr>
+<tr>
+<td><code>TRX_USDT_RATE: Invalid rate ...</code></td>
+<td>A positive decimal such as <code>0.28</code>, or leave it empty</td>
+</tr>
+</tbody></table>
+</div>
+<p>The full list of variables is in <a href="/docs/configuration">Configuration</a>.</p>
+<h2 id="health-returns-503"><a class="anchor" href="#health-returns-503" aria-hidden="true" tabindex="-1">#</a><code>/health</code> returns 503</h2>
+<p>The chain watcher has been failing for more than 5 poll intervals (at least 2 minutes). Look at <code>watcher.last_error</code> in the response:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -s https://pay.example.com/health</code></pre></div>
+<ul>
+<li><strong>HTTP 429 or &quot;rate limit&quot;</strong> from TronGrid: set <code>TRONGRID_API_KEY</code> (free at <a href="https://www.trongrid.io" rel="noopener noreferrer">https://www.trongrid.io</a>). On mainnet this is nearly always the cause.</li>
+<li><strong>Network errors</strong>: the server cannot reach <code>api.trongrid.io</code> (or the Nile/Shasta endpoints). Check DNS, the firewall and outbound HTTPS.</li>
+<li><strong>A custom <code>TRONGRID_API_URL</code></strong> that is down or wrong.</li>
+</ul>
+<p>Payments sent while the watcher was down are not lost. It keeps a cursor and catches up over the next polls (<code>catching_up: true</code> meanwhile).</p>
+<h2 id="a-payment-was-not-detected"><a class="anchor" href="#a-payment-was-not-detected" aria-hidden="true" tabindex="-1">#</a>A payment was not detected</h2>
+<p>Check, in this order:</p>
+<ol>
+<li><strong>The network.</strong> The customer sent USDT on TRON (TRC-20), not on Ethereum or another chain, and on the same network as the project (Nile test USDT does not count on mainnet).</li>
+<li><strong>The token.</strong> USDT, not TRX or another token.</li>
+<li><strong>The address.</strong> Sent to <code>pay_address</code> of the invoice.</li>
+<li><strong>The amount (unique-amount mode).</strong> Exactly <code>amount_due</code>, including all six decimals. Otherwise it appears under <strong>Transfers</strong> as <em>unmatched</em>.</li>
+<li><strong>The time.</strong> Sent before <code>expires_at</code>. Later transfers are not settled automatically.</li>
+<li><strong>The watcher.</strong> <code>/health</code> is <code>200</code>, and the project&#39;s <strong>Live</strong> indicator is green.</li>
+</ol>
+<p>Look the transaction up on Tronscan (<a href="https://tronscan.org" rel="noopener noreferrer">https://tronscan.org</a>, or <a href="https://nile.tronscan.org" rel="noopener noreferrer">https://nile.tronscan.org</a> for Nile) to see what was actually sent.</p>
+<h2 id="the-dashboard-lists-an-unmatched-transfer"><a class="anchor" href="#the-dashboard-lists-an-unmatched-transfer" aria-hidden="true" tabindex="-1">#</a>The dashboard lists an unmatched transfer</h2>
+<p>A confirmed transfer to the project wallet matched no invoice. Usually the customer sent a rounded amount or paid late, or paid an invoice twice. Open <strong>Transfers</strong>, find it, and press <strong>Assign...</strong> to settle the right invoice with it, or refund the customer. Assigning an underpaid or out-of-window transfer asks for confirmation. The store receives <code>invoice.paid</code> with <code>settled_manually: true</code> and the real <code>amount_paid</code>.</p>
+<p>If this happens a lot, your customers probably pay from exchanges. Consider forwarder mode (<a href="/docs/concepts">Concepts</a>).</p>
+<h2 id="an-invoice-stays-in-confirming"><a class="anchor" href="#an-invoice-stays-in-confirming" aria-hidden="true" tabindex="-1">#</a>An invoice stays in &quot;confirming&quot;</h2>
+<p>The transfer is on-chain but not solidified yet. That normally takes about a minute. If it lasts much longer:</p>
+<ul>
+<li>Check <code>/health</code>: the watcher may be failing or catching up.</li>
+<li>Look the transaction up on Tronscan. A failed or reverted transaction never becomes final.</li>
+</ul>
+<h2 id="webhooks-dont-arrive"><a class="anchor" href="#webhooks-dont-arrive" aria-hidden="true" tabindex="-1">#</a>Webhooks don&#39;t arrive</h2>
+<p>Open the project&#39;s <strong>Webhooks</strong> tab. Each event shows its status, attempts and last result.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Last result</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>No webhook URL configured for this project</code></td>
+<td>No URL set</td>
+<td>Set it in Settings, Webhook. Then press <strong>Retry now</strong> on failed events</td>
+</tr>
+<tr>
+<td><code>Webhook URL points to a private or local address</code></td>
+<td>The URL resolves to localhost or a private network, which dashboard projects may not use</td>
+<td>Use a public URL or a tunnel. For local development only, the operator can set <code>ALLOW_PRIVATE_WEBHOOKS=true</code></td>
+</tr>
+<tr>
+<td><code>HTTP 3xx</code></td>
+<td>Redirects are not followed</td>
+<td>Use the final URL (often <code>https://</code> instead of <code>http://</code>, or a trailing slash)</td>
+</tr>
+<tr>
+<td><code>HTTP 401</code> / <code>403</code> / <code>419</code></td>
+<td>Your framework&#39;s auth or CSRF middleware blocked it</td>
+<td>Exclude the webhook route from auth and CSRF</td>
+</tr>
+<tr>
+<td><code>HTTP 400</code></td>
+<td>Usually your own signature check failed (see below)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>HTTP 5xx</code></td>
+<td>Your handler threw</td>
+<td>Check your store&#39;s logs</td>
+</tr>
+<tr>
+<td><code>The operation was aborted due to timeout</code></td>
+<td>Your handler took over 10 seconds</td>
+<td>Answer quickly; do slow work in a background job</td>
+</tr>
+<tr>
+<td><code>fetch failed</code>, DNS errors</td>
+<td>The gateway cannot reach your server</td>
+<td>Check DNS, firewall and TLS certificate from the gateway host</td>
+</tr>
+</tbody></table>
+</div>
+<p>Use <strong>Send test event</strong> to try your endpoint without a payment.</p>
+<h2 id="my-store-says-invalid-signature"><a class="anchor" href="#my-store-says-invalid-signature" aria-hidden="true" tabindex="-1">#</a>My store says &quot;invalid signature&quot;</h2>
+<ul>
+<li><strong>The body was parsed first.</strong> The signature covers the raw bytes. If your framework parsed the JSON and you re-serialized it, the bytes differ. See <a href="/docs/webhooks#getting-the-raw-body">Getting the raw body</a>.</li>
+<li><strong>Wrong secret.</strong> Each project has its own secret, and <strong>Rotate</strong> replaces it. Copy it again from Settings, Webhook.</li>
+<li><strong>Clock skew.</strong> Timestamps more than 300 seconds off are rejected. Run NTP on both servers.</li>
+<li><strong>Header parsing.</strong> The header is <code>t=&lt;unix&gt;,v1=&lt;hex&gt;</code>. Split on the first <code>=</code> of each part.</li>
+</ul>
+<p>Test your code against <a href="/docs/webhooks#a-worked-example">the worked example</a>.</p>
+<h2 id="the-api-answers-401-unauthorized"><a class="anchor" href="#the-api-answers-401-unauthorized" aria-hidden="true" tabindex="-1">#</a>The API answers 401 unauthorized</h2>
+<ul>
+<li>The <code>Authorization</code> header must be <code>Bearer &lt;key&gt;</code>, with one space.</li>
+<li>The key was revoked, or belongs to another gateway or project. Keys are shown only once when created. Make a new one under Settings, API keys.</li>
+<li>The project is disabled. An admin can re-enable it.</li>
+<li>In single-store mode the key is <code>API_SECRET_KEY</code> from the gateway&#39;s <code>.env</code>.</li>
+</ul>
+<h2 id="the-api-answers-409-order_conflict"><a class="anchor" href="#the-api-answers-409-order_conflict" aria-hidden="true" tabindex="-1">#</a>The API answers 409 order_conflict</h2>
+<p>The <code>order_id</code> already has an open invoice for a different amount, usually because the cart changed after checkout started. Either use a new <code>order_id</code> for the new total (for example <code>ORDER-1001-2</code>), or wait until the old invoice expires; after that the same <code>order_id</code> gets a new invoice at any amount.</p>
+<h2 id="the-api-answers-400-amount_too_small"><a class="anchor" href="#the-api-answers-400-amount_too_small" aria-hidden="true" tabindex="-1">#</a>The API answers 400 amount_too_small</h2>
+<p>Forwarder projects only. The amount is below <code>SWEEP_MIN_AMOUNT</code> (default 1 USDT), or the project&#39;s network fee is paid by the merchant and less than <code>SWEEP_MIN_AMOUNT</code> would be left after it. The message names the smallest amount, for example &quot;Amount must be at least 2.5 USDT for this project (it includes a 1.5 USDT network fee)&quot;. Raise the order total, take small orders in a unique-amount project, or ask the operator to lower the fee or let the customer pay it.</p>
+<h2 id="the-api-answers-503-forwarder_unavailable"><a class="anchor" href="#the-api-answers-503-forwarder_unavailable" aria-hidden="true" tabindex="-1">#</a>The API answers 503 forwarder_unavailable</h2>
+<p>Forwarder projects only. The gateway cannot derive deposit addresses for this project right now:</p>
+<ul>
+<li>The project&#39;s factory is not verified on this server. After an upgrade from forwarder contracts v1 this is expected until a v2 factory is deployed (<code>deploy-factory --network &lt;n&gt; --force</code>) and <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> points at it. See <a href="/docs/operator-guide#upgrading-from-forwarder-contracts-v1">Upgrading from forwarder contracts v1</a>.</li>
+<li>TronGrid was unreachable when the factory was checked. Retry in a minute.</li>
+<li>The fee collector is the project&#39;s wallet or the fee wallet. Fix <code>FEE_COLLECTOR_ADDRESS</code> and restart.</li>
+</ul>
+<p>The store should retry later and tell the operator if it persists.</p>
+<h2 id="the-api-answers-503-amount_slots_exhausted"><a class="anchor" href="#the-api-answers-503-amount_slots_exhausted" aria-hidden="true" tabindex="-1">#</a>The API answers 503 amount_slots_exhausted</h2>
+<p>Unique-amount mode: every unique amount near this price is held by an open invoice on the same wallet. This happens with many open invoices at the same price. Retry shortly. If it persists, shorten the invoice lifetime, raise <code>UNIQUE_AMOUNT_SLOTS</code> (default 9999), or use forwarder mode for that project.</p>
+<h2 id="forwarder-mode-the-requirements-are-not-green"><a class="anchor" href="#forwarder-mode-the-requirements-are-not-green" aria-hidden="true" tabindex="-1">#</a>Forwarder mode: the requirements are not green</h2>
+<p>The <strong>How customers pay</strong> card lists checks. Each failing one names its cause:</p>
+<ul>
+<li><strong>Fee payer</strong>: no <code>FEE_PAYER_PRIVATE_KEY</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE</code> on the server.</li>
+<li><strong>Factory configured</strong>: no <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> for the project&#39;s network.</li>
+<li><strong>Factory verified</strong>: the factory failed on-chain verification, or TronGrid could not be reached to check it. See below.</li>
+<li><strong>Fee wallet</strong>: the fee wallet has too little TRX on this network.</li>
+<li><strong>Destination</strong>: the project wallet is not usable (for example it is the fee wallet, or a deposit address of this gateway), or on-chain and local address derivation disagree.</li>
+<li><strong>Token</strong>: the token contract could not be read on this network.</li>
+<li><strong>Fee collector</strong>: the collector is the fee wallet, a contract of this gateway or one of its deposit addresses. Set <code>FEE_COLLECTOR_ADDRESS</code> to a separate wallet. With no collector this check passes and the project pays no fee.</li>
+</ul>
+<p>Saving with a failing check answers <code>409 forwarder_requirements</code>.</p>
+<h2 id="forwarder-mode-sweeps-fail-wait-or-are-held"><a class="anchor" href="#forwarder-mode-sweeps-fail-wait-or-are-held" aria-hidden="true" tabindex="-1">#</a>Forwarder mode: sweeps fail, wait or are held</h2>
+<p>Hover the Sweep badge for the error, or call <code>GET /api/v1/invoices/{id}/sweeps</code>. <code>/health</code> shows the counts under <code>sweeper</code>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>held</code></td>
+<td>The balance is below the automatic minimum (<code>SWEEP_MIN_AMOUNT</code> for a payment, <code>SWEEP_STRAY_MIN_AMOUNT</code> for partial, late or extra funds)</td>
+<td>Press <strong>Sweep now</strong>. Below <code>SWEEP_MIN_AMOUNT</code> an admin must force it</td>
+</tr>
+<tr>
+<td><code>held</code> with &quot;the balance does not exceed the network fee&quot;</td>
+<td>The address still owes its network fee and holds no more than the fee. A sweep would take no fee, so the operator would pay TRX for nothing</td>
+<td>Wait for more funds (the next larger balance pays the fee), or an admin forces it. <em>Sweep now</em> without force answers <code>409 below_minimum</code></td>
+</tr>
+<tr>
+<td><code>held</code> with &quot;belongs to the previous contract version&quot;</td>
+<td>A v1 deposit address from before network fees (<code>forwarder.version: 1</code>)</td>
+<td>Flush it by hand through the v1 factory, see <a href="https://github.com/AQaddora/qirsh/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>. <em>Sweep now</em> answers <code>409 legacy_forwarder</code></td>
+</tr>
+<tr>
+<td>&quot;fee wallet ... needs about ...&quot;</td>
+<td>The fee wallet is low or empty</td>
+<td>Send TRX to the fee wallet. Sweeps resume by themselves</td>
+</tr>
+<tr>
+<td>&quot;daily sweep budget reached&quot; and a banner</td>
+<td><code>SWEEP_PROJECT_DAILY_BUDGET_TRX</code> was reached for this project</td>
+<td>Wait for the 24 h window, or raise the budget</td>
+</tr>
+<tr>
+<td>Banner &quot;No fee wallet key is configured&quot;</td>
+<td>No fee key on the server</td>
+<td>Set <code>FEE_PAYER_PRIVATE_KEY_FILE</code> and restart</td>
+</tr>
+<tr>
+<td><code>failed</code> with &quot;fee exceeds&quot;</td>
+<td>The estimate is above <code>SWEEP_FEE_LIMIT_TRX</code></td>
+<td>Raise the limit carefully, or wait for lower energy prices</td>
+</tr>
+<tr>
+<td><code>failed</code> with a broadcast error</td>
+<td>TronGrid refused the transaction</td>
+<td>Check the message; retry with <strong>Sweep now</strong> or <code>npm run admin -- sweep &lt;invoice&gt;</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>While a sweep waits, the funds stay at the deposit address, which can only pay your wallet. The invoice is already <code>paid</code> if the payment was complete.</p>
+<h2 id="sweep-now-answers-409-below_minimum"><a class="anchor" href="#sweep-now-answers-409-below_minimum" aria-hidden="true" tabindex="-1">#</a>Sweep now answers 409 below_minimum</h2>
+<p>Without force, <em>Sweep now</em> refuses a balance below <code>SWEEP_MIN_AMOUNT</code>, and a balance that does not exceed the invoice&#39;s unpaid network fee. Either sweep would cost the fee wallet more TRX than it is worth. The funds are safe at the address, which can only pay the project wallet. An admin can force the sweep in the dashboard or with <code>npm run admin -- sweep &lt;invoice&gt; --force</code>. API keys cannot force (<code>403 forbidden</code>).</p>
+<h2 id="sweep-now-or-recover-answers-409-legacy_forwarder"><a class="anchor" href="#sweep-now-or-recover-answers-409-legacy_forwarder" aria-hidden="true" tabindex="-1">#</a>Sweep now or Recover answers 409 legacy_forwarder</h2>
+<p>The invoice&#39;s deposit address was created by a v1 factory, before network fees. This version signs no v1 transactions. Payments to the address are still detected and settled, and its funds can only go to the project wallet. Move them with the v1 factory&#39;s <code>flush(destination, salt, token)</code> on Tronscan, as described in <a href="https://github.com/AQaddora/qirsh/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>. Anyone can send that transaction; it pays the TRX itself.</p>
+<h2 id="forwarder-mode-factory-verification-failed"><a class="anchor" href="#forwarder-mode-factory-verification-failed" aria-hidden="true" tabindex="-1">#</a>Forwarder mode: factory verification failed</h2>
+<p><code>verify-factory</code> or the startup check compares the on-chain code with <code>contracts/artifacts/forwarders.json</code>. It fails when:</p>
+<ul>
+<li>The address is wrong, or on another network than <code>--network</code>.</li>
+<li>The contract was built from different sources or settings. Only a factory built from this repo&#39;s committed artifact passes.</li>
+<li>TronGrid was unreachable. Retry, and set <code>TRONGRID_API_KEY</code> on mainnet.</li>
+</ul>
+<p>Never point <code>FORWARDER_FACTORY_*</code> at a factory that has not passed verification. The server refuses to derive addresses from it anyway.</p>
+<h2 id="log-warning-the-fee-payer-key-signs-for-mainnet-and-nile"><a class="anchor" href="#log-warning-the-fee-payer-key-signs-for-mainnet-and-nile" aria-hidden="true" tabindex="-1">#</a>Log warning: &quot;The fee payer key signs for mainnet and nile&quot;</h2>
+<p>One server has factories for mainnet and a testnet with the same fee key. TRON transactions carry no chain id, so a malicious testnet node could get signatures that are valid on mainnet and burn the fee wallet&#39;s mainnet TRX. Run testnets on a separate instance with its own fee key, or remove the testnet <code>FORWARDER_FACTORY_*</code> lines.</p>
+<h2 id="the-fee-wallet-tab-shows-no-recommended-fee"><a class="anchor" href="#the-fee-wallet-tab-shows-no-recommended-fee" aria-hidden="true" tabindex="-1">#</a>The Fee wallet tab shows no recommended fee</h2>
+<p>The recommendation needs at least one confirmed sweep on that network and a TRX price. Enter the price on the tab (what one TRX costs in USDT, for example <code>0.28</code>) or set <code>TRX_USDT_RATE</code>. Without a fee collector the tab says sweeps are free; set <code>FEE_COLLECTOR_ADDRESS</code> and restart.</p>
+<h2 id="the-dashboard-says-confirm-your-password-to-continue-403-reauth_required"><a class="anchor" href="#the-dashboard-says-confirm-your-password-to-continue-403-reauth_required" aria-hidden="true" tabindex="-1">#</a>The dashboard says &quot;Confirm your password to continue&quot; (403 reauth_required)</h2>
+<p>The action needs a fresh password: wallet, network or deposit mode changes, disabling a project, rotating a webhook secret, revoking the last API key, and changing a user&#39;s role, access or password. Enter your password in the <em>Confirm it&#39;s you</em> dialog; you are not asked again for 5 minutes in that session. Signing out or changing your password ends the window. A script that calls the dashboard API must call <code>POST /dashboard/api/me/reauth</code> with the password first. Too many wrong attempts hit the limit of 10 a minute (HTTP 429). Every wrong password is recorded in the activity log.</p>
+<h2 id="saving-a-project-answers-409-wallet_is_fee_collector"><a class="anchor" href="#saving-a-project-answers-409-wallet_is_fee_collector" aria-hidden="true" tabindex="-1">#</a>Saving a project answers 409 wallet_is_fee_collector</h2>
+<p>The wallet you entered is the operator&#39;s fee collector (<code>FEE_COLLECTOR_ADDRESS</code> or <code>FEE_COLLECTOR_ADDRESS_&lt;NETWORK&gt;</code>). Fees and payments must go to different wallets. Use the store&#39;s own wallet.</p>
+<h2 id="changing-the-wallet-answers-400-confirmation_mismatch-or-409-unchanged"><a class="anchor" href="#changing-the-wallet-answers-400-confirmation_mismatch-or-409-unchanged" aria-hidden="true" tabindex="-1">#</a>Changing the wallet answers 400 confirmation_mismatch or 409 unchanged</h2>
+<ul>
+<li><code>confirmation_mismatch</code>: the 4 characters you typed are not the last 4 characters of the <strong>new</strong> address. They are case sensitive.</li>
+<li><code>unchanged</code>: the address is already the project&#39;s wallet.</li>
+<li><code>env_managed</code>: the single-store project&#39;s wallet is <code>MERCHANT_ADDRESS</code>. Change it in the environment and restart.</li>
+</ul>
+<h2 id="a-generated-wallet-shows-a-different-address-in-my-wallet-app"><a class="anchor" href="#a-generated-wallet-shows-a-different-address-in-my-wallet-app" aria-hidden="true" tabindex="-1">#</a>A generated wallet shows a different address in my wallet app</h2>
+<p>The dashboard derives the wallet at <code>m/44&#39;/195&#39;/0&#39;/0/0</code>, the path TronLink and Trust Wallet use for the first account. A wallet app that uses another path or another account index shows a different address. Import the private key from the downloaded file instead, or pick the first account. Check that the words are in the right order: a typo gives an invalid phrase or a different wallet. Never send funds to a wallet until the app shows the exact address the dashboard showed.</p>
+<h2 id="i-cant-sign-in-to-the-dashboard"><a class="anchor" href="#i-cant-sign-in-to-the-dashboard" aria-hidden="true" tabindex="-1">#</a>I can&#39;t sign in to the dashboard</h2>
+<ul>
+<li><strong>Lost password.</strong> On the server: <code>npm run admin -- reset-password you@example.com</code> (in Docker: <code>docker compose exec qirsh node dist/cli.js reset-password you@example.com</code>). It prints a new password and signs the user out everywhere.</li>
+<li><strong>No admin yet.</strong> Set <code>ADMIN_EMAIL</code> and <code>ADMIN_PASSWORD</code> and restart, or run <code>npm run admin -- create-admin you@example.com</code>.</li>
+<li><strong>Sign-in seems to work, then you are signed out at once.</strong> <code>PUBLIC_URL</code> starts with <code>https://</code>, so the session cookie is marked <code>Secure</code>, but you opened the dashboard over plain <code>http://</code>. Use the HTTPS address, or set <code>PUBLIC_URL=http://localhost:8080</code> for local use.</li>
+<li><strong>&quot;Rate limit exceeded&quot; (HTTP 429).</strong> Sign-in allows 10 attempts per minute per IP. Behind a proxy without <code>TRUST_PROXY=true</code>, every user shares the proxy&#39;s IP. Set <code>TRUST_PROXY=true</code> when (and only when) a proxy you control sits in front.</li>
+<li><strong>Disabled user.</strong> An admin can re-enable them under Admin, Users.</li>
+</ul>
+<h2 id="docker-unable-to-open-database-file-or-permission-denied"><a class="anchor" href="#docker-unable-to-open-database-file-or-permission-denied" aria-hidden="true" tabindex="-1">#</a>Docker: &quot;unable to open database file&quot; or permission denied</h2>
+<p>The container runs as the <code>node</code> user (uid 1000) and writes to <code>/data</code>. If you mount a host directory instead of the named volume, give it to that user:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">sudo chown -R 1000:1000 ./data</code></pre></div>
+<p>The same applies to a fee key file mounted into the container: <code>chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</code>.</p>
+<h2 id="npm-ci-fails-while-building-better-sqlite3"><a class="anchor" href="#npm-ci-fails-while-building-better-sqlite3" aria-hidden="true" tabindex="-1">#</a><code>npm ci</code> fails while building better-sqlite3</h2>
+<p><code>better-sqlite3</code> downloads a prebuilt binary for your platform and Node version. When none exists, it compiles from source and needs Python 3, <code>make</code> and a C++ compiler:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">sudo apt-get install -y python3 make g++     # Debian, Ubuntu</code></pre></div>
+<p>Use Node 22 or later. After switching Node versions, run <code>npm rebuild better-sqlite3</code>. The Docker image already includes the build tools.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/faq"><span>Previous</span>FAQ</a>
+      <a class="pager-next" href="/docs/design-forwarders"><span>Next</span>Forwarder design</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/troubleshooting.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#the-server-exits-at-boot-with-invalid-configuration">The server exits at boot with &quot;Invalid configuration&quot;</a></li><li><a href="#health-returns-503">/health returns 503</a></li><li><a href="#a-payment-was-not-detected">A payment was not detected</a></li><li><a href="#the-dashboard-lists-an-unmatched-transfer">The dashboard lists an unmatched transfer</a></li><li><a href="#an-invoice-stays-in-confirming">An invoice stays in &quot;confirming&quot;</a></li><li><a href="#webhooks-dont-arrive">Webhooks don&#39;t arrive</a></li><li><a href="#my-store-says-invalid-signature">My store says &quot;invalid signature&quot;</a></li><li><a href="#the-api-answers-401-unauthorized">The API answers 401 unauthorized</a></li><li><a href="#the-api-answers-409-order_conflict">The API answers 409 order_conflict</a></li><li><a href="#the-api-answers-400-amount_too_small">The API answers 400 amount_too_small</a></li><li><a href="#the-api-answers-503-forwarder_unavailable">The API answers 503 forwarder_unavailable</a></li><li><a href="#the-api-answers-503-amount_slots_exhausted">The API answers 503 amount_slots_exhausted</a></li><li><a href="#forwarder-mode-the-requirements-are-not-green">Forwarder mode: the requirements are not green</a></li><li><a href="#forwarder-mode-sweeps-fail-wait-or-are-held">Forwarder mode: sweeps fail, wait or are held</a></li><li><a href="#sweep-now-answers-409-below_minimum">Sweep now answers 409 below_minimum</a></li><li><a href="#sweep-now-or-recover-answers-409-legacy_forwarder">Sweep now or Recover answers 409 legacy_forwarder</a></li><li><a href="#forwarder-mode-factory-verification-failed">Forwarder mode: factory verification failed</a></li><li><a href="#log-warning-the-fee-payer-key-signs-for-mainnet-and-nile">Log warning: &quot;The fee payer key signs for mainnet and nile&quot;</a></li><li><a href="#the-fee-wallet-tab-shows-no-recommended-fee">The Fee wallet tab shows no recommended fee</a></li><li><a href="#the-dashboard-says-confirm-your-password-to-continue-403-reauth_required">The dashboard says &quot;Confirm your password to continue&quot; (403 reauth_required)</a></li><li><a href="#saving-a-project-answers-409-wallet_is_fee_collector">Saving a project answers 409 wallet_is_fee_collector</a></li><li><a href="#changing-the-wallet-answers-400-confirmation_mismatch-or-409-unchanged">Changing the wallet answers 400 confirmation_mismatch or 409 unchanged</a></li><li><a href="#a-generated-wallet-shows-a-different-address-in-my-wallet-app">A generated wallet shows a different address in my wallet app</a></li><li><a href="#i-cant-sign-in-to-the-dashboard">I can&#39;t sign in to the dashboard</a></li><li><a href="#docker-unable-to-open-database-file-or-permission-denied">Docker: &quot;unable to open database file&quot; or permission denied</a></li><li><a href="#npm-ci-fails-while-building-better-sqlite3">npm ci fails while building better-sqlite3</a></li></ul></aside>
+</div>
+</body>
+</html>

@@ -1,0 +1,76 @@
+<h1 id="terms-of-service">Terms of Service</h1>
+<p>Effective date: {{EFFECTIVE_DATE}}</p>
+<p>These terms govern your use of the payment gateway that {{OPERATOR_NAME}} (&quot;we&quot;, &quot;us&quot;) runs at {{SERVICE_URL}} (the &quot;Service&quot;). They apply to every merchant, store or organisation that has a project on the Service (&quot;you&quot;), and to every person who signs in to the dashboard on your behalf. By creating invoices or signing in, you accept these terms.</p>
+<h2 id="who-is-responsible-for-what"><a class="anchor" href="#who-is-responsible-for-what" aria-hidden="true" tabindex="-1">#</a>Who is responsible for what</h2>
+<p>Qirsh, the software, is open-source code published by its author, an individual, under the MIT license. It is provided &quot;as is&quot;, with no warranty and no liability. In that role the author runs no instance, sees no instance&#39;s data, and has no service relationship with anyone who uses an instance of Qirsh or pays through one. Whoever runs {{SERVICE_URL}} does so as its operator, even if they also wrote the software. The author, as author, is not a party to these terms.</p>
+<p>This instance is run by {{OPERATOR_NAME}}, the operator. The operator alone is responsible for it: its server, configuration, fees, security and support, the merchants and users it accepts, and the operator&#39;s own legal compliance, including anti-money-laundering and know-your-customer checks, sanctions screening and tax.</p>
+<p>Each merchant is responsible for their own business and their own compliance, as set out in section 3.</p>
+<h2 id="1-what-the-service-does"><a class="anchor" href="#1-what-the-service-does" aria-hidden="true" tabindex="-1">#</a>1. What the Service does</h2>
+<p>The Service lets your systems create invoices for payments in USDT (or another TRC-20 token we enable) on the TRON network, shows your customers a hosted checkout page, watches the blockchain for their payments, and notifies your systems through signed webhooks.</p>
+<p>The Service does not hold your money. In the default &quot;unique amount&quot; mode, customers pay straight to the wallet address you give us, and we hold no keys at all. In the optional &quot;forwarder&quot; mode, each invoice gets its own deposit address. Funds at that address can only be moved to your project&#39;s wallet (and, if a network fee applies, the fee to our fee collector address). We hold one key, for a fee wallet that pays TRX network costs. That key cannot send your funds anywhere else.</p>
+<p>We are not a bank, a money transmitter, an exchange or an escrow agent. We do not convert currencies, hold balances for you, or pay out funds.</p>
+<h2 id="2-projects-and-accounts"><a class="anchor" href="#2-projects-and-accounts" aria-hidden="true" tabindex="-1">#</a>2. Projects and accounts</h2>
+<p>Each store or app is a &quot;project&quot; with its own wallet address, network, API keys, webhook endpoint and users. Our administrators create projects, set their wallet and network, choose the deposit mode, set any network fee, and can enable, disable or change them. Changes to a project&#39;s wallet, network, deposit mode, status and network fee are recorded in an activity log that your project&#39;s users can see in the dashboard.</p>
+<p>You must:</p>
+<ul>
+<li>give us a TRON wallet address that you control, and keep its keys safe. We never ask for them, and you must never send them to us;</li>
+<li>if our administrator generates a wallet for your project in the dashboard, keep its 12-word recovery phrase and private key safe. They are created in the administrator&#39;s browser and only the wallet address reaches our server. We do not store them and cannot show them again or recover them. Whoever holds them controls the funds in that wallet. For large amounts, use a wallet you create yourself, for example in TronLink or on a hardware wallet;</li>
+<li>keep your API keys and webhook signing secret on your servers only, and rotate them if you think they leaked;</li>
+<li>keep the sign-in details of your dashboard users private, and tell us when someone should lose access;</li>
+<li>give accurate information when you sign up and keep it current.</li>
+</ul>
+<p>You are responsible for everything done with your API keys and your users&#39; accounts.</p>
+<h2 id="3-your-responsibilities-as-a-merchant"><a class="anchor" href="#3-your-responsibilities-as-a-merchant" aria-hidden="true" tabindex="-1">#</a>3. Your responsibilities as a merchant</h2>
+<p>You sell to your customers, not us. You are responsible for:</p>
+<ul>
+<li>your own terms of sale, refund policy, delivery and customer support;</li>
+<li>refunds. The Service cannot reverse or refund a blockchain payment. If a refund is due, you send it from your wallet;</li>
+<li>the risk that the token issuer freezes funds. Tether, the issuer of USDT, can freeze addresses and the tokens held at them. Neither the operator nor the software can prevent or undo that;</li>
+<li>checking that the amount received covers the order before you deliver, and fulfilling orders only on the <code>invoice.paid</code> event;</li>
+<li>identifying your customers where the law requires it (KYC), anti-money-laundering checks, sanctions screening, and record keeping;</li>
+<li>taxes, invoicing and accounting for your sales;</li>
+<li>following consumer protection, data protection and any other laws that apply to your business;</li>
+<li>the content of the data you send us, including descriptions and metadata. Do not put more personal data in invoices than you need.</li>
+</ul>
+<h2 id="4-acceptable-use"><a class="anchor" href="#4-acceptable-use" aria-hidden="true" tabindex="-1">#</a>4. Acceptable use</h2>
+<p>You must follow our <a href="/legal/acceptable-use">Acceptable Use Policy</a>. We may refuse, suspend or close a project that breaks it.</p>
+<h2 id="5-fees"><a class="anchor" href="#5-fees" aria-hidden="true" tabindex="-1">#</a>5. Fees</h2>
+<p>We may charge a fee for the Service. If we do, we tell you the amount and how it is collected before it applies to you.</p>
+<p>In forwarder mode, we may set a network fee per invoice to cover the TRX we spend moving funds from deposit addresses to your wallet. The fee is collected in USDT (or the token of the invoice) by us, the operator, at our fee collector address. It is set per project (<code>sweep_fee</code>, an amount per invoice) and is paid either by you, by deducting it from what your wallet receives (the default), or by your customer, by adding it to the amount they pay, in which case the checkout shows it to them before they pay (<code>sweep_fee_payer</code>). We will tell you the fee and who pays it before it applies to your project.</p>
+<p>The fee and our fee collector address are fixed into each deposit address when the invoice is created, together with your wallet. As a result:</p>
+<ul>
+<li>over the life of a deposit address, the fee taken from it is either nothing or exactly the fee fixed into it, once, however many payments arrive or however often it is swept;</li>
+<li>the fee can only go to that collector address, and everything else at the address can only go to your wallet;</li>
+<li>no fee is taken from a balance that is not larger than the fee still owed; such a balance goes entirely to your wallet, and the fee stays owed by that address;</li>
+<li>if our collector address cannot receive the token, the fee is skipped and your wallet receives the full balance.</li>
+</ul>
+<p>Each invoice shows the fee in its <code>network_fee</code> field and what your wallet receives in its <code>amount_net</code> field. A change to the fee, to who pays it, or to our collector address applies only to invoices created after the change. When you pay the fee, an invoice must be large enough to leave a minimum amount after the fee.</p>
+<p>Customers and you also pay ordinary TRON network costs for the transfers you each send. Those go to the network, not to us.</p>
+<h2 id="6-availability-and-changes-to-the-service"><a class="anchor" href="#6-availability-and-changes-to-the-service" aria-hidden="true" tabindex="-1">#</a>6. Availability and changes to the Service</h2>
+<p>We try to keep the Service running, but we do not promise that it will be available at all times or free of errors. It depends on the TRON network, on TronGrid (the blockchain data provider we query), on our hosting provider and on the token issuer. Any of these can fail or change.</p>
+<p>If the Service is down, payments still reach your wallet or deposit address on-chain. They are detected when the Service catches up. Deposit addresses can also be emptied to your wallet without the Service, as described in the Qirsh documentation.</p>
+<p>We may change, update or stop features. We will give reasonable notice of changes that reduce what the Service does for you, unless we need to act at once for security or legal reasons.</p>
+<h2 id="7-test-networks"><a class="anchor" href="#7-test-networks" aria-hidden="true" tabindex="-1">#</a>7. Test networks</h2>
+<p>Projects on test networks (Nile, Shasta) use tokens with no value. Simulated payments exist only on test networks. Do not deliver real goods for testnet payments.</p>
+<h2 id="8-no-warranty"><a class="anchor" href="#8-no-warranty" aria-hidden="true" tabindex="-1">#</a>8. No warranty</h2>
+<p>The Service is provided &quot;as is&quot; and &quot;as available&quot;. To the extent the law allows, we make no warranties, express or implied, including warranties of merchantability, fitness for a particular purpose and non-infringement. Read the <a href="/legal/disclaimer">Risk and Non-custodial Disclaimer</a> before you use the Service on mainnet.</p>
+<h2 id="9-limitation-of-liability"><a class="anchor" href="#9-limitation-of-liability" aria-hidden="true" tabindex="-1">#</a>9. Limitation of liability</h2>
+<p>To the extent the law allows:</p>
+<ul>
+<li>we are not liable for indirect, incidental, special or consequential losses, or for lost profits, revenue, data or goodwill;</li>
+<li>we are not liable for losses caused by the blockchain, the token issuer, TronGrid, your wallet, your customers&#39; mistakes (such as a wrong network, token or amount), or your own systems;</li>
+<li>our total liability to you for all claims about the Service is limited to the fees you paid us in the three months before the claim arose.</li>
+</ul>
+<p>Nothing in these terms limits liability that cannot be limited by law.</p>
+<h2 id="10-indemnity"><a class="anchor" href="#10-indemnity" aria-hidden="true" tabindex="-1">#</a>10. Indemnity</h2>
+<p>You will cover our reasonable costs and losses from claims by third parties, including your customers and authorities, that arise from your business, your breach of these terms, or your breach of the law.</p>
+<h2 id="11-suspension-and-termination"><a class="anchor" href="#11-suspension-and-termination" aria-hidden="true" tabindex="-1">#</a>11. Suspension and termination</h2>
+<p>You can stop using the Service at any time. Ask us to close your project and we will disable it.</p>
+<p>We may suspend or close a project, or remove a user, if you break these terms or the Acceptable Use Policy, if the law or an authority requires it, or if we believe your use puts the Service, other merchants or customers at risk. Where we can, we will tell you first and give you a chance to fix the problem.</p>
+<p>Closing a project stops new invoices. It does not touch funds already in your wallet. Funds waiting at forwarder deposit addresses can still only be moved to your wallet, and we will sweep them or help you recover them. We may keep records after closure as described in the <a href="/legal/privacy">Privacy Policy</a>.</p>
+<h2 id="12-changes-to-these-terms"><a class="anchor" href="#12-changes-to-these-terms" aria-hidden="true" tabindex="-1">#</a>12. Changes to these terms</h2>
+<p>We may update these terms. We will post the new version here with a new effective date and, for material changes, tell you by email or in the dashboard at least 14 days before they apply. If you keep using the Service after that, the new terms apply.</p>
+<h2 id="13-governing-law"><a class="anchor" href="#13-governing-law" aria-hidden="true" tabindex="-1">#</a>13. Governing law</h2>
+<p>These terms are governed by the laws of {{OPERATOR_JURISDICTION}}. The courts of {{OPERATOR_JURISDICTION}} have jurisdiction over disputes about them, unless the law where you are based gives you a right to bring proceedings elsewhere.</p>
+<h2 id="14-contact"><a class="anchor" href="#14-contact" aria-hidden="true" tabindex="-1">#</a>14. Contact</h2>
+<p>Contact {{OPERATOR_CONTACT}}.</p>

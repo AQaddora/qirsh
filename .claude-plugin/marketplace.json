@@ -1,0 +1,11 @@
+{
+  "name": "qirsh",
+  "owner": { "name": "Qirsh contributors" },
+  "plugins": [
+    {
+      "name": "qirsh",
+      "source": "./",
+      "description": "Integrate, deploy and test the Qirsh USDT (TRC-20) payment gateway."
+    }
+  ]
+}

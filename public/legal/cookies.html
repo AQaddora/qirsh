@@ -1,0 +1,39 @@
+<h1 id="cookie-notice">Cookie Notice</h1>
+<p>Effective date: {{EFFECTIVE_DATE}}</p>
+<p>The gateway that {{OPERATOR_NAME}} runs at {{SERVICE_URL}} uses one cookie, and only for people who sign in to the dashboard.</p>
+<h2 id="the-one-cookie"><a class="anchor" href="#the-one-cookie" aria-hidden="true" tabindex="-1">#</a>The one cookie</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Purpose</th>
+<th>Set when</th>
+<th>Lifetime</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>tg_session</code></td>
+<td>Keeps a dashboard user signed in</td>
+<td>You sign in to the dashboard</td>
+<td>12 hours by default, or until you sign out</td>
+</tr>
+</tbody></table>
+</div>
+<p>Details:</p>
+<ul>
+<li>It holds a random session token. The server stores only a hash of it.</li>
+<li>It is <code>HttpOnly</code>, so scripts on the page cannot read it.</li>
+<li>It is <code>SameSite=Strict</code>, so your browser does not send it with requests from other sites.</li>
+<li>It is <code>Secure</code> when the gateway runs over HTTPS, so it is never sent over plain HTTP.</li>
+<li>Signing out deletes it. Changing your password or being removed by an administrator ends the session on the server.</li>
+</ul>
+<p>The operator can change the lifetime with the <code>SESSION_TTL_HOURS</code> setting.</p>
+<h2 id="pages-without-cookies"><a class="anchor" href="#pages-without-cookies" aria-hidden="true" tabindex="-1">#</a>Pages without cookies</h2>
+<p>The checkout page, the home page, the documentation and these legal pages set no cookies. Customers who pay an invoice get no cookie at all.</p>
+<h2 id="no-analytics-or-tracking"><a class="anchor" href="#no-analytics-or-tracking" aria-hidden="true" tabindex="-1">#</a>No analytics or tracking</h2>
+<p>There are no analytics, advertising or tracking cookies, and no third-party scripts that could set them.</p>
+<p>The dashboard keeps one value in your browser&#39;s local storage: the id of the project you opened last, so it can open it again next time. It never leaves your browser and is not used to track you.</p>
+<h2 id="consent"><a class="anchor" href="#consent" aria-hidden="true" tabindex="-1">#</a>Consent</h2>
+<p>This cookie is strictly necessary for signing in. In many jurisdictions such cookies do not need a consent banner, but rules differ, so the operator should check the laws of {{OPERATOR_JURISDICTION}}.</p>
+<h2 id="contact"><a class="anchor" href="#contact" aria-hidden="true" tabindex="-1">#</a>Contact</h2>
+<p>For questions about this notice, contact {{OPERATOR_CONTACT}}. See also the <a href="/legal/privacy">Privacy Policy</a>.</p>

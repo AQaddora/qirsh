@@ -1,0 +1,12 @@
+{
+  "name": "qirsh-sdk",
+  "version": "0.1.0",
+  "description": "Zero-dependency Node.js client for the Qirsh USDT (TRC-20) payment gateway.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "engines": { "node": ">=18" },
+  "scripts": { "build": "tsc -p tsconfig.json" }
+}

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Webhooks · Qirsh docs</title>
+<meta name="description" content="Qirsh tells your store about payments by POSTing signed JSON to the project&#39;s webhook URL. Set the URL under the project&#39;s Settings, Webhook in the…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks" aria-current="page">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks" aria-current="page">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="webhooks">Webhooks</h1>
+<p>Qirsh tells your store about payments by POSTing signed JSON to the project&#39;s webhook URL. Set the URL under the project&#39;s <strong>Settings, Webhook</strong> in the dashboard (or <code>WEBHOOK_URL</code> in single-store mode). The signing secret is on the same card (<code>WEBHOOK_SECRET</code> in single-store mode).</p>
+<h2 id="events"><a class="anchor" href="#events" aria-hidden="true" tabindex="-1">#</a>Events</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Event</th>
+<th>When</th>
+<th>What your store does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>invoice.confirming</code></td>
+<td>A matching transfer is on-chain but not yet solidified</td>
+<td>Nothing, or show &quot;confirming&quot;. Don&#39;t ship</td>
+</tr>
+<tr>
+<td><code>invoice.paid</code></td>
+<td>The payment is final (solidified), or a person settled the invoice in the dashboard</td>
+<td>Check the amount, then fulfil once</td>
+</tr>
+<tr>
+<td><code>invoice.expired</code></td>
+<td>The invoice reached <code>expires_at</code> unpaid</td>
+<td>Release stock or cancel the order</td>
+</tr>
+<tr>
+<td><code>invoice.swept</code></td>
+<td>Forwarder mode: the funds moved from the deposit address to the project wallet</td>
+<td>Accounting only. Never fulfil on it</td>
+</tr>
+<tr>
+<td><code>ping</code></td>
+<td>Someone pressed <strong>Send test event</strong>, or called <code>POST /api/v1/webhooks/test</code></td>
+<td>Verify the signature and answer <code>2xx</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>An <code>invoice.paid</code> can follow an <code>invoice.expired</code> for the same invoice: a transfer sent before the deadline but detected after it still settles the invoice. A simulated payment also sends a real <code>invoice.paid</code>.</p>
+<p>Answer <code>2xx</code> to event types you don&#39;t know. New types may be added.</p>
+<h2 id="payload"><a class="anchor" href="#payload" aria-hidden="true" tabindex="-1">#</a>Payload</h2>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;evt_8wKq0b1Lr2mN3pQ4sT5uV6&quot;,
+  &quot;type&quot;: &quot;invoice.paid&quot;,
+  &quot;created_at&quot;: &quot;2026-12-04T07:04:10.150Z&quot;,
+  &quot;data&quot;: {
+    &quot;invoice&quot;: {
+      &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+      &quot;object&quot;: &quot;invoice&quot;,
+      &quot;status&quot;: &quot;paid&quot;,
+      &quot;order_id&quot;: &quot;ORDER-1001&quot;,
+      &quot;amount&quot;: &quot;49.9&quot;,
+      &quot;amount_due&quot;: &quot;49.907423&quot;,
+      &quot;amount_paid&quot;: &quot;49.907423&quot;,
+      &quot;settled_manually&quot;: false,
+      &quot;tx_id&quot;: &quot;7c2d0b5e4f1a...&quot;,
+      &quot;tx_url&quot;: &quot;https://tronscan.org/#/transaction/7c2d0b5e4f1a...&quot;,
+      &quot;metadata&quot;: { &quot;customer_id&quot;: 42 }
+    }
+  }
+}</code></pre></div>
+<p><code>data.invoice</code> is the full <a href="/docs/api#the-invoice-object">invoice object</a> at the time of the event, shortened here. A <code>ping</code> carries <code>data: { &quot;project_id&quot;: &quot;prj_...&quot; }</code> instead.</p>
+<h3 id="forwarder-invoices-with-a-network-fee"><a class="anchor" href="#forwarder-invoices-with-a-network-fee" aria-hidden="true" tabindex="-1">#</a>Forwarder invoices with a network fee</h3>
+<p>When the operator charges a <a href="/docs/network-fees">network fee</a> on a forwarder project, the invoice in every event carries it:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+  &quot;status&quot;: &quot;paid&quot;,
+  &quot;order_id&quot;: &quot;ORDER-1001&quot;,
+  &quot;amount&quot;: &quot;49.9&quot;,
+  &quot;amount_due&quot;: &quot;51.4&quot;,
+  &quot;amount_paid&quot;: &quot;51.4&quot;,
+  &quot;network_fee&quot;: { &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;customer&quot;, &quot;collector&quot;: &quot;TCo11ector...&quot; },
+  &quot;amount_net&quot;: &quot;49.9&quot;,
+  &quot;deposit_mode&quot;: &quot;forwarder&quot;
+}</code></pre></div>
+<p>The rules do not change. Fulfil on <code>invoice.paid</code> only, and compare <code>amount_paid</code> with <strong>your own price</strong> for the order (here 49.90), not with <code>amount_due</code>: when the customer pays the fee, <code>amount_due</code> includes it. <code>amount_net</code> is what reached the project wallet, for your books. The later <code>invoice.swept</code> event adds <code>sweep.amount_swept</code> (to the wallet) and <code>sweep.fee_paid</code> (to the collector). It is for accounting and never triggers fulfilment. In unique-amount mode and without a fee, <code>network_fee</code> is <code>null</code>.</p>
+<h2 id="headers"><a class="anchor" href="#headers" aria-hidden="true" tabindex="-1">#</a>Headers</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Header</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Content-Type</code></td>
+<td><code>application/json</code></td>
+</tr>
+<tr>
+<td><code>User-Agent</code></td>
+<td><code>Qirsh-Webhooks/1.0</code></td>
+</tr>
+<tr>
+<td><code>Qirsh-Signature</code></td>
+<td><code>t=&lt;unix seconds&gt;,v1=&lt;hex signature&gt;</code></td>
+</tr>
+<tr>
+<td><code>Qirsh-Event-Id</code></td>
+<td>The event id, same as <code>id</code> in the body</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="verifying-signatures"><a class="anchor" href="#verifying-signatures" aria-hidden="true" tabindex="-1">#</a>Verifying signatures</h2>
+<div class="code" data-lang="text"><pre><code class="language-text">v1 = hex( HMAC_SHA256( webhook_secret, &quot;&lt;t&gt;.&lt;raw request body&gt;&quot; ) )</code></pre></div>
+<p>To verify:</p>
+<ol>
+<li>Read the raw request body as bytes, before any JSON parsing.</li>
+<li>Split the header on <code>,</code> and each part on the first <code>=</code>. Take <code>t</code> and <code>v1</code>.</li>
+<li>Reject the request if <code>t</code> is more than 300 seconds away from your clock. This stops replays.</li>
+<li>Compute the HMAC over <code>t</code>, a <code>.</code>, and the raw body, with the project&#39;s webhook secret.</li>
+<li>Compare it with <code>v1</code> in constant time. Reject on mismatch with <code>400</code>.</li>
+<li>Only then parse the JSON.</li>
+</ol>
+<h3 id="nodejs"><a class="anchor" href="#nodejs" aria-hidden="true" tabindex="-1">#</a>Node.js</h3>
+<div class="code" data-lang="js"><pre><code class="language-js">import { createHmac, timingSafeEqual } from &quot;node:crypto&quot;;
+
+export function verifyQirsh(rawBody, header, secret, toleranceSeconds = 300) {
+  if (!header) return false;
+  const parts = Object.fromEntries(header.split(&quot;,&quot;).map((kv) =&gt; kv.trim().split(&quot;=&quot;, 2)));
+  const t = Number(parts.t);
+  if (!Number.isInteger(t) || !parts.v1) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - t) &gt; toleranceSeconds) return false;
+  const expected = createHmac(&quot;sha256&quot;, secret).update(`${t}.${rawBody}`).digest();
+  const given = Buffer.from(parts.v1, &quot;hex&quot;);
+  return given.length === expected.length &amp;&amp; timingSafeEqual(given, expected);
+}</code></pre></div>
+<p>With the <a href="/docs/sdk">SDK</a>:</p>
+<div class="code" data-lang="ts"><pre><code class="language-ts">import { constructWebhookEvent } from &quot;qirsh-sdk&quot;;
+
+// Throws QirshError (code &quot;invalid_signature&quot;) on a bad or stale signature.
+const event = constructWebhookEvent(rawBody, req.headers[&quot;qirsh-signature&quot;], process.env.QIRSH_WEBHOOK_SECRET!);</code></pre></div>
+<h3 id="php"><a class="anchor" href="#php" aria-hidden="true" tabindex="-1">#</a>PHP</h3>
+<div class="code" data-lang="php"><pre><code class="language-php">function qirsh_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
+    if (!$header) return false;
+    parse_str(str_replace(&#39;,&#39;, &#39;&amp;&#39;, $header), $p);
+    if (!isset($p[&#39;t&#39;], $p[&#39;v1&#39;]) || !ctype_digit($p[&#39;t&#39;])) return false;
+    if (abs(time() - (int)$p[&#39;t&#39;]) &gt; $tolerance) return false;
+    $expected = hash_hmac(&#39;sha256&#39;, $p[&#39;t&#39;] . &#39;.&#39; . $raw, $secret);
+    return hash_equals($expected, $p[&#39;v1&#39;]);
+}
+
+$raw = file_get_contents(&#39;php://input&#39;);
+$ok = qirsh_verify($raw, $_SERVER[&#39;HTTP_QIRSH_SIGNATURE&#39;] ?? null, getenv(&#39;QIRSH_WEBHOOK_SECRET&#39;));</code></pre></div>
+<h3 id="python"><a class="anchor" href="#python" aria-hidden="true" tabindex="-1">#</a>Python</h3>
+<div class="code" data-lang="python"><pre><code class="language-python">import hashlib, hmac, time
+
+def verify_qirsh(raw: bytes, header: str | None, secret: str, tolerance: int = 300) -&gt; bool:
+    if not header:
+        return False
+    try:
+        parts = dict(p.strip().split(&quot;=&quot;, 1) for p in header.split(&quot;,&quot;))
+        t = int(parts[&quot;t&quot;])
+    except (KeyError, ValueError):
+        return False
+    if abs(time.time() - t) &gt; tolerance:
+        return False
+    expected = hmac.new(secret.encode(), f&quot;{t}.&quot;.encode() + raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, parts.get(&quot;v1&quot;, &quot;&quot;))</code></pre></div>
+<h3 id="a-worked-example"><a class="anchor" href="#a-worked-example" aria-hidden="true" tabindex="-1">#</a>A worked example</h3>
+<p>Use this to test your code. With the tolerance check turned off (the timestamp is in the past), your function must accept it.</p>
+<p>Secret:</p>
+<div class="code" data-lang="text"><pre><code class="language-text">whsec_test_0123456789abcdef0123456789</code></pre></div>
+<p>Body (exact bytes, no trailing newline):</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{&quot;id&quot;:&quot;evt_test&quot;,&quot;type&quot;:&quot;ping&quot;,&quot;created_at&quot;:&quot;2026-01-01T00:00:00.000Z&quot;,&quot;data&quot;:{&quot;project_id&quot;:&quot;prj_test&quot;}}</code></pre></div>
+<p>Header:</p>
+<div class="code" data-lang="text"><pre><code class="language-text">Qirsh-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc</code></pre></div>
+<p>Check it from a shell:</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">printf &#39;%s&#39; &#39;1767225600.{&quot;id&quot;:&quot;evt_test&quot;,&quot;type&quot;:&quot;ping&quot;,&quot;created_at&quot;:&quot;2026-01-01T00:00:00.000Z&quot;,&quot;data&quot;:{&quot;project_id&quot;:&quot;prj_test&quot;}}&#39; \
+  | openssl dgst -sha256 -hmac &#39;whsec_test_0123456789abcdef0123456789&#39;
+# SHA2-256(stdin)= eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc</code></pre></div>
+<p>If one space or key order differs, the signature differs. That is why you must verify the raw bytes.</p>
+<h2 id="getting-the-raw-body"><a class="anchor" href="#getting-the-raw-body" aria-hidden="true" tabindex="-1">#</a>Getting the raw body</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Framework</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Express</td>
+<td><code>express.raw({ type: &quot;application/json&quot; })</code> on the webhook route, registered before <code>app.use(express.json())</code>. <code>req.body</code> is a <code>Buffer</code></td>
+</tr>
+<tr>
+<td>Next.js (App Router)</td>
+<td><code>const raw = await req.text()</code> in the route handler. Don&#39;t call <code>req.json()</code> first</td>
+</tr>
+<tr>
+<td>Next.js (Pages Router)</td>
+<td><code>export const config = { api: { bodyParser: false } }</code> and read the stream</td>
+</tr>
+<tr>
+<td>Laravel</td>
+<td><code>$request-&gt;getContent()</code>, header <code>$request-&gt;header(&#39;Qirsh-Signature&#39;)</code>. Put the route in <code>routes/api.php</code> or exclude it from CSRF</td>
+</tr>
+<tr>
+<td>Django</td>
+<td><code>request.body</code>, header <code>request.headers.get(&quot;Qirsh-Signature&quot;)</code>. Mark the view <code>@csrf_exempt</code></td>
+</tr>
+<tr>
+<td>Flask</td>
+<td><code>request.get_data()</code></td>
+</tr>
+<tr>
+<td>FastAPI</td>
+<td><code>await request.body()</code>. Take <code>request: Request</code>, not a Pydantic model</td>
+</tr>
+</tbody></table>
+</div>
+<p>Exclude the webhook route from CSRF protection, session auth and any middleware that rewrites the body.</p>
+<h2 id="delivery-and-retries"><a class="anchor" href="#delivery-and-retries" aria-hidden="true" tabindex="-1">#</a>Delivery and retries</h2>
+<ul>
+<li>A <code>2xx</code> response within 10 seconds counts as delivered. Anything else (another status, a timeout, a connection error) is a failure.</li>
+<li>Redirects are not followed. A <code>301</code> or <code>302</code> counts as a failure, so use the final URL.</li>
+<li>Failed deliveries are retried after 10 s, 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h and 24 h (about 47 hours in all). After the last attempt the event is marked <code>failed</code>.</li>
+<li>Retries use the project&#39;s current webhook URL and secret. If you fix the endpoint or rotate the secret, queued retries pick up the change.</li>
+<li>Events sit in an outbox in the database, so they survive restarts.</li>
+<li><code>ping</code> test events are sent once and not stored or retried.</li>
+</ul>
+<p>Answer quickly. If fulfilment is slow, record the event and do the work in a background job.</p>
+<h3 id="duplicates-and-ordering"><a class="anchor" href="#duplicates-and-ordering" aria-hidden="true" tabindex="-1">#</a>Duplicates and ordering</h3>
+<p>The same event can arrive more than once, for example when your server processed it but the response was lost, or someone retried it from the dashboard or the API. Events can also arrive out of order after retries. So:</p>
+<ul>
+<li>Make the handler idempotent. Use conditional updates (<code>... WHERE status &lt;&gt; &#39;paid&#39;</code>), or store processed event ids (<code>id</code>, also in <code>Qirsh-Event-Id</code>) and skip repeats.</li>
+<li>Decide from the invoice in the payload (<code>data.invoice.status</code>, <code>amount_paid</code>), not from the order in which events arrive. A late <code>invoice.confirming</code> must not move a paid order back.</li>
+<li>If in doubt, fetch the invoice with <code>GET /api/v1/invoices/{id}</code> from your server.</li>
+</ul>
+<h2 id="webhook-url-rules"><a class="anchor" href="#webhook-url-rules" aria-hidden="true" tabindex="-1">#</a>Webhook URL rules</h2>
+<p>For projects managed in the dashboard, the gateway refuses webhook URLs that resolve to localhost, private networks (10/8, 172.16/12, 192.168/16, 100.64/10), link-local or other non-public addresses. The check runs at each delivery, after DNS resolution. This stops project users from pointing the gateway at services on its own network.</p>
+<p>For local development the operator can set <code>ALLOW_PRIVATE_WEBHOOKS=true</code>. The single-store project from <code>.env</code> is trusted and may use any URL. Otherwise, expose your local store through a tunnel (see <a href="/docs/testing#testing-your-webhook-handler-locally">Testing</a>).</p>
+<p>Webhook URLs must be <code>http(s)</code>. Use HTTPS in production.</p>
+<h2 id="the-dashboard-webhook-log"><a class="anchor" href="#the-dashboard-webhook-log" aria-hidden="true" tabindex="-1">#</a>The dashboard webhook log</h2>
+<p>The project&#39;s <strong>Webhooks</strong> tab lists recent events with their status, attempts and last result (HTTP status or error). From there you can:</p>
+<ul>
+<li><strong>Retry now</strong> on an event that is pending or failed. It is queued for delivery right away. To redeliver an event that was already delivered (for example to test idempotency), call <code>POST /api/v1/webhooks/:id/retry</code>, which accepts any event.</li>
+<li><strong>Send test event</strong>, which sends a signed <code>ping</code> and shows the result right away.</li>
+</ul>
+<p>The same is available through the API: <code>GET /api/v1/webhooks</code>, <code>POST /api/v1/webhooks/:id/retry</code>, <code>POST /api/v1/webhooks/test</code>.</p>
+<h2 id="rotating-the-secret"><a class="anchor" href="#rotating-the-secret" aria-hidden="true" tabindex="-1">#</a>Rotating the secret</h2>
+<p>In <strong>Settings, Webhook</strong>, press <strong>Rotate</strong>. The new secret takes effect at once for new deliveries and queued retries, and the old one stops working. Update your store&#39;s <code>QIRSH_WEBHOOK_SECRET</code> at the same time. Deliveries that fail in between are retried, so a short gap loses nothing.</p>
+<p>In single-store mode, change <code>WEBHOOK_SECRET</code> in <code>.env</code> (24 characters or more, for example <code>openssl rand -hex 32</code>) and restart the gateway.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/api"><span>Previous</span>API reference</a>
+      <a class="pager-next" href="/docs/sdk"><span>Next</span>Node SDK</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/webhooks.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#events">Events</a></li><li><a href="#payload">Payload</a></li><li><a href="#headers">Headers</a></li><li><a href="#verifying-signatures">Verifying signatures</a></li><li><a href="#getting-the-raw-body">Getting the raw body</a></li><li><a href="#delivery-and-retries">Delivery and retries</a></li><li><a href="#webhook-url-rules">Webhook URL rules</a></li><li><a href="#the-dashboard-webhook-log">The dashboard webhook log</a></li><li><a href="#rotating-the-secret">Rotating the secret</a></li></ul></aside>
+</div>
+</body>
+</html>

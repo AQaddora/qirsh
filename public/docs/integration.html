@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Integration guide · Qirsh docs</title>
+<meta name="description" content="This page is for developers who connect a store or app to a Qirsh gateway. The store never talks to the blockchain. It makes one API call per order and…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration" aria-current="page">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration" aria-current="page">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="integration-guide">Integration guide</h1>
+<p>This page is for developers who connect a store or app to a Qirsh gateway. The store never talks to the blockchain. It makes one API call per order and handles one signed webhook.</p>
+<p>You need three values from the gateway operator (or from the project&#39;s <strong>Settings</strong> page in the dashboard):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Where it comes from</th>
+<th>Where it lives</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>QIRSH_URL</code></td>
+<td>The gateway&#39;s public URL, for example <code>https://pay.example.com</code></td>
+<td>Store config</td>
+</tr>
+<tr>
+<td><code>QIRSH_API_KEY</code></td>
+<td>Settings, API keys (<code>tg_live_...</code> or <code>tg_test_...</code>), or <code>API_SECRET_KEY</code> in single-store mode</td>
+<td>Server-side secret</td>
+</tr>
+<tr>
+<td><code>QIRSH_WEBHOOK_SECRET</code></td>
+<td>Settings, Webhook, Signing secret (<code>whsec_...</code>), or <code>WEBHOOK_SECRET</code> in single-store mode</td>
+<td>Server-side secret</td>
+</tr>
+</tbody></table>
+</div>
+<p>Each store should be its own project, with its own key and secret. Check that the gateway is up with <code>curl https://pay.example.com/health</code>.</p>
+<h2 id="the-fastest-path"><a class="anchor" href="#the-fastest-path" aria-hidden="true" tabindex="-1">#</a>The fastest path</h2>
+<div class="code" data-lang="text"><pre><code class="language-text">Store backend                         Qirsh                         TRON
+POST /api/v1/invoices  ───────────▶   invoice + checkout_url
+redirect shopper (303) ───────────▶   /pay/inv_...  (QR, TronLink)  ─▶ shopper pays
+                                       watches the chain           ◀── transfer
+POST your webhook URL  ◀───────────   invoice.paid (signed)
+fulfil the order                       sends shopper to success_url</code></pre></div>
+<p>Four steps:</p>
+<ol>
+<li>Create the invoice from your server, with the amount taken from your own order record.</li>
+<li>Redirect the shopper to <code>checkout_url</code>.</li>
+<li>Verify the webhook signature on the raw request body.</li>
+<li>Fulfil the order on <code>invoice.paid</code> only, once, after checking that the amount received covers the order.</li>
+</ol>
+<h3 id="1-create-the-invoice"><a class="anchor" href="#1-create-the-invoice" aria-hidden="true" tabindex="-1">#</a>1. Create the invoice</h3>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{
+    &quot;amount&quot;: &quot;49.90&quot;,
+    &quot;order_id&quot;: &quot;ORDER-1001&quot;,
+    &quot;description&quot;: &quot;2x Hoodie&quot;,
+    &quot;success_url&quot;: &quot;https://shop.example/orders/ORDER-1001&quot;,
+    &quot;cancel_url&quot;: &quot;https://shop.example/cart&quot;,
+    &quot;metadata&quot;: { &quot;customer_id&quot;: 42 }
+  }&#39;</code></pre></div>
+<p>The response (<code>201 Created</code>, or <code>200</code> when the same <code>order_id</code> already has an open invoice):</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+  &quot;object&quot;: &quot;invoice&quot;,
+  &quot;status&quot;: &quot;pending&quot;,
+  &quot;order_id&quot;: &quot;ORDER-1001&quot;,
+  &quot;amount&quot;: &quot;49.9&quot;,
+  &quot;amount_due&quot;: &quot;49.907423&quot;,
+  &quot;currency&quot;: &quot;USDT&quot;,
+  &quot;network&quot;: &quot;tron&quot;,
+  &quot;pay_address&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+  &quot;checkout_url&quot;: &quot;https://pay.example.com/pay/inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+  &quot;expires_at&quot;: &quot;2026-12-04T07:30:52.554Z&quot;,
+  &quot;deposit_mode&quot;: &quot;amount&quot;
+}</code></pre></div>
+<p>The full object has more fields. See <a href="/docs/api#the-invoice-object">the invoice object</a>.</p>
+<p>Store <code>id</code> on your order. You can also look invoices up later by your <code>order_id</code>.</p>
+<h3 id="2-redirect-the-shopper"><a class="anchor" href="#2-redirect-the-shopper" aria-hidden="true" tabindex="-1">#</a>2. Redirect the shopper</h3>
+<p>Send a <code>303</code> redirect to <code>checkout_url</code>. The hosted page shows the amount, a QR code, the address, a countdown, a <strong>Pay with TronLink</strong> button and live status. When the invoice is paid it sends the shopper to your <code>success_url</code>.</p>
+<p>Don&#39;t build your own payment page from <code>amount_due</code> and <code>pay_address</code> unless you have to. The checkout handles both deposit modes, partial payments and expiry for you.</p>
+<h3 id="3-verify-the-webhook"><a class="anchor" href="#3-verify-the-webhook" aria-hidden="true" tabindex="-1">#</a>3. Verify the webhook</h3>
+<p>Qirsh POSTs JSON to the project&#39;s webhook URL with a <code>Qirsh-Signature</code> header:</p>
+<div class="code" data-lang="text"><pre><code class="language-text">Qirsh-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc</code></pre></div>
+<p><code>v1</code> is the hex HMAC-SHA256 of <code>&quot;&lt;t&gt;.&lt;raw body&gt;&quot;</code> with the webhook secret. Compute it over the exact bytes you received, compare in constant time, and reject timestamps more than 300 seconds from now. Details and code for more languages are in <a href="/docs/webhooks">Webhooks</a>.</p>
+<h3 id="4-fulfil-on-invoicepaid"><a class="anchor" href="#4-fulfil-on-invoicepaid" aria-hidden="true" tabindex="-1">#</a>4. Fulfil on <code>invoice.paid</code></h3>
+<div class="code" data-lang="text"><pre><code class="language-text">if event.type == &quot;invoice.paid&quot;:
+    order = find order by invoice.order_id
+    received = invoice.amount_paid ?? invoice.amount
+    if cents(received) &gt;= cents(order.total):  mark paid (only if not already paid), fulfil
+    else:                                      hold for review
+respond 200</code></pre></div>
+<p>Compare amounts as integers (cents or base units), never as strings or floats. <code>&quot;49.9&quot;</code> and <code>&quot;49.90&quot;</code> are the same price. Compare with your own order total, not with <code>amount_due</code>: in forwarder mode the customer may pay a network fee on top, which is part of <code>amount_due</code> but not of your price. Webhooks can arrive more than once, so the update must be idempotent, for example <code>UPDATE orders SET status=&#39;paid&#39; WHERE id=? AND status &lt;&gt; &#39;paid&#39;</code>.</p>
+<h2 id="complete-examples"><a class="anchor" href="#complete-examples" aria-hidden="true" tabindex="-1">#</a>Complete examples</h2>
+<h3 id="nodejs-with-express"><a class="anchor" href="#nodejs-with-express" aria-hidden="true" tabindex="-1">#</a>Node.js with Express</h3>
+<div class="code" data-lang="js"><pre><code class="language-js">import express from &quot;express&quot;;
+import { createHmac, timingSafeEqual } from &quot;node:crypto&quot;;
+
+const app = express();
+const { QIRSH_URL, QIRSH_API_KEY, QIRSH_WEBHOOK_SECRET, STORE_URL } = process.env;
+
+// The webhook route needs the raw body, so register it before express.json().
+app.post(&quot;/webhooks/qirsh&quot;, express.raw({ type: &quot;application/json&quot; }), async (req, res) =&gt; {
+  const raw = req.body.toString(&quot;utf8&quot;);
+  if (!verify(raw, req.get(&quot;qirsh-signature&quot;), QIRSH_WEBHOOK_SECRET)) {
+    return res.status(400).send(&quot;invalid signature&quot;);
+  }
+  const event = JSON.parse(raw);
+  if (event.type === &quot;invoice.paid&quot;) {
+    const inv = event.data.invoice;
+    const order = await db.orders.findById(inv.order_id);
+    if (order &amp;&amp; order.status !== &quot;paid&quot;) {
+      const covered = cents(inv.amount_paid ?? inv.amount) &gt;= cents(order.total);
+      // Conditional update: a second delivery changes nothing.
+      await db.orders.updateWhere(
+        { id: order.id, status: { not: &quot;paid&quot; } },
+        { status: covered ? &quot;paid&quot; : &quot;needs_review&quot;, txId: inv.tx_id },
+      );
+    }
+  } else if (event.type === &quot;invoice.expired&quot;) {
+    await db.orders.updateWhere({ id: event.data.invoice.order_id, status: &quot;awaiting_payment&quot; }, { status: &quot;expired&quot; });
+  }
+  res.sendStatus(200);
+});
+
+app.use(express.json());
+
+app.post(&quot;/checkout/:orderId&quot;, async (req, res, next) =&gt; {
+  try {
+    const order = await db.orders.findById(req.params.orderId); // check it belongs to the signed-in user
+    const r = await fetch(`${QIRSH_URL}/api/v1/invoices`, {
+      method: &quot;POST&quot;,
+      headers: { authorization: `Bearer ${QIRSH_API_KEY}`, &quot;content-type&quot;: &quot;application/json&quot; },
+      body: JSON.stringify({
+        amount: order.total, // a decimal string from your database, e.g. &quot;49.90&quot;
+        order_id: order.id,
+        success_url: `${STORE_URL}/orders/${order.id}`,
+        cancel_url: `${STORE_URL}/cart`,
+      }),
+    });
+    const invoice = await r.json();
+    if (!r.ok) throw new Error(invoice.error?.message ?? `Qirsh HTTP ${r.status}`);
+    await db.orders.update(order.id, { qirshInvoiceId: invoice.id, status: &quot;awaiting_payment&quot; });
+    res.redirect(303, invoice.checkout_url);
+  } catch (err) {
+    next(err);
+  }
+});
+
+function verify(raw, header, secret, tolerance = 300) {
+  if (!header) return false;
+  const parts = Object.fromEntries(header.split(&quot;,&quot;).map((kv) =&gt; kv.trim().split(&quot;=&quot;, 2)));
+  const t = Number(parts.t);
+  if (!Number.isInteger(t) || !parts.v1 || Math.abs(Date.now() / 1000 - t) &gt; tolerance) return false;
+  const expected = createHmac(&quot;sha256&quot;, secret).update(`${t}.${raw}`).digest();
+  const given = Buffer.from(parts.v1, &quot;hex&quot;);
+  return given.length === expected.length &amp;&amp; timingSafeEqual(given, expected);
+}
+
+/** &quot;49.9&quot; -&gt; 4990. Extra decimals (the unique digits) are dropped. */
+function cents(amount) {
+  const [whole, frac = &quot;&quot;] = String(amount).split(&quot;.&quot;);
+  return Number(whole) * 100 + Number(frac.padEnd(2, &quot;0&quot;).slice(0, 2));
+}
+
+app.listen(3000);</code></pre></div>
+<p>With the <a href="/docs/sdk">Node SDK</a> the signature check is one call to <code>constructWebhookEvent()</code>, and <code>coversOrderTotal()</code> does the amount check. A runnable store in about 100 lines is in <a href="https://github.com/AQaddora/qirsh/blob/main/examples/node-store/server.mjs" rel="noopener noreferrer"><code>examples/node-store</code></a>.</p>
+<h3 id="php"><a class="anchor" href="#php" aria-hidden="true" tabindex="-1">#</a>PHP</h3>
+<div class="code" data-lang="php"><pre><code class="language-php">&lt;?php
+// checkout.php
+function qirsh_create_invoice(array $params): array {
+    $ch = curl_init(rtrim(getenv(&#39;QIRSH_URL&#39;), &#39;/&#39;) . &#39;/api/v1/invoices&#39;);
+    curl_setopt_array($ch, [
+        CURLOPT_POST =&gt; true,
+        CURLOPT_RETURNTRANSFER =&gt; true,
+        CURLOPT_TIMEOUT =&gt; 15,
+        CURLOPT_HTTPHEADER =&gt; [
+            &#39;Authorization: Bearer &#39; . getenv(&#39;QIRSH_API_KEY&#39;),
+            &#39;Content-Type: application/json&#39;,
+        ],
+        CURLOPT_POSTFIELDS =&gt; json_encode($params),
+    ]);
+    $body = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    $data = json_decode($body, true);
+    if ($status &gt;= 400) throw new RuntimeException($data[&#39;error&#39;][&#39;message&#39;] ?? &quot;Qirsh HTTP $status&quot;);
+    return $data;
+}
+
+$order = load_order_for_current_user($_POST[&#39;order_id&#39;]);   // your code
+$invoice = qirsh_create_invoice([
+    &#39;amount&#39; =&gt; (string)$order[&#39;total&#39;],                    // from the database, never from the form
+    &#39;order_id&#39; =&gt; (string)$order[&#39;id&#39;],
+    &#39;success_url&#39; =&gt; &quot;https://shop.example/orders/{$order[&#39;id&#39;]}&quot;,
+    &#39;cancel_url&#39; =&gt; &#39;https://shop.example/cart&#39;,
+]);
+save_invoice_id($order[&#39;id&#39;], $invoice[&#39;id&#39;]);
+header(&#39;Location: &#39; . $invoice[&#39;checkout_url&#39;], true, 303);</code></pre></div>
+<div class="code" data-lang="php"><pre><code class="language-php">&lt;?php
+// webhook.php
+function qirsh_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
+    if (!$header) return false;
+    parse_str(str_replace(&#39;,&#39;, &#39;&amp;&#39;, $header), $p);
+    if (!isset($p[&#39;t&#39;], $p[&#39;v1&#39;]) || !ctype_digit($p[&#39;t&#39;]) || abs(time() - (int)$p[&#39;t&#39;]) &gt; $tolerance) return false;
+    $expected = hash_hmac(&#39;sha256&#39;, $p[&#39;t&#39;] . &#39;.&#39; . $raw, $secret);
+    return hash_equals($expected, $p[&#39;v1&#39;]);
+}
+
+function qirsh_cents(string $amount): int {
+    [$whole, $frac] = array_pad(explode(&#39;.&#39;, $amount, 2), 2, &#39;&#39;);
+    return (int)$whole * 100 + (int)substr(str_pad($frac, 2, &#39;0&#39;), 0, 2);
+}
+
+$raw = file_get_contents(&#39;php://input&#39;);
+if (!qirsh_verify($raw, $_SERVER[&#39;HTTP_QIRSH_SIGNATURE&#39;] ?? null, getenv(&#39;QIRSH_WEBHOOK_SECRET&#39;))) {
+    http_response_code(400);
+    exit(&#39;invalid signature&#39;);
+}
+$event = json_decode($raw, true);
+$inv = $event[&#39;data&#39;][&#39;invoice&#39;] ?? null;
+if ($event[&#39;type&#39;] === &#39;invoice.paid&#39; &amp;&amp; $inv[&#39;order_id&#39;] !== null) {
+    $q = $pdo-&gt;prepare(&#39;SELECT total FROM orders WHERE id = ?&#39;);
+    $q-&gt;execute([$inv[&#39;order_id&#39;]]);
+    $total = $q-&gt;fetchColumn();
+    if ($total !== false) {
+        $covered = qirsh_cents($inv[&#39;amount_paid&#39;] ?? $inv[&#39;amount&#39;]) &gt;= qirsh_cents((string)$total);
+        $u = $pdo-&gt;prepare(&quot;UPDATE orders SET status = ?, tx_id = ? WHERE id = ? AND status NOT IN (&#39;paid&#39;, &#39;needs_review&#39;)&quot;);
+        $u-&gt;execute([$covered ? &#39;paid&#39; : &#39;needs_review&#39;, $inv[&#39;tx_id&#39;], $inv[&#39;order_id&#39;]]);
+    }
+}
+http_response_code(200);</code></pre></div>
+<h3 id="python-with-flask"><a class="anchor" href="#python-with-flask" aria-hidden="true" tabindex="-1">#</a>Python with Flask</h3>
+<div class="code" data-lang="python"><pre><code class="language-python">import hashlib, hmac, json, os, time
+from decimal import Decimal
+
+import requests
+from flask import Flask, abort, redirect, request
+
+app = Flask(__name__)
+QIRSH_URL = os.environ[&quot;QIRSH_URL&quot;].rstrip(&quot;/&quot;)
+API_KEY = os.environ[&quot;QIRSH_API_KEY&quot;]
+WEBHOOK_SECRET = os.environ[&quot;QIRSH_WEBHOOK_SECRET&quot;]
+
+
+@app.post(&quot;/checkout/&lt;order_id&gt;&quot;)
+def checkout(order_id):
+    order = load_order_for_current_user(order_id)  # your code
+    r = requests.post(
+        f&quot;{QIRSH_URL}/api/v1/invoices&quot;,
+        json={
+            &quot;amount&quot;: str(order.total),  # Decimal -&gt; str, never float
+            &quot;order_id&quot;: str(order.id),
+            &quot;success_url&quot;: f&quot;https://shop.example/orders/{order.id}&quot;,
+            &quot;cancel_url&quot;: &quot;https://shop.example/cart&quot;,
+        },
+        headers={&quot;Authorization&quot;: f&quot;Bearer {API_KEY}&quot;},
+        timeout=15,
+    )
+    invoice = r.json()
+    if r.status_code &gt;= 400:
+        raise RuntimeError(invoice.get(&quot;error&quot;, {}).get(&quot;message&quot;, f&quot;HTTP {r.status_code}&quot;))
+    save_invoice_id(order.id, invoice[&quot;id&quot;])
+    return redirect(invoice[&quot;checkout_url&quot;], code=303)
+
+
+def verify(raw: bytes, header: str | None, secret: str, tolerance: int = 300) -&gt; bool:
+    if not header:
+        return False
+    try:
+        parts = dict(p.strip().split(&quot;=&quot;, 1) for p in header.split(&quot;,&quot;))
+        t = int(parts[&quot;t&quot;])
+    except (KeyError, ValueError):
+        return False
+    if abs(time.time() - t) &gt; tolerance:
+        return False
+    expected = hmac.new(secret.encode(), f&quot;{t}.&quot;.encode() + raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, parts.get(&quot;v1&quot;, &quot;&quot;))
+
+
+@app.post(&quot;/webhooks/qirsh&quot;)
+def webhook():
+    raw = request.get_data()  # raw bytes, before any JSON parsing
+    if not verify(raw, request.headers.get(&quot;Qirsh-Signature&quot;), WEBHOOK_SECRET):
+        abort(400)
+    event = json.loads(raw)
+    if event[&quot;type&quot;] == &quot;invoice.paid&quot;:
+        inv = event[&quot;data&quot;][&quot;invoice&quot;]
+        order = find_order(inv[&quot;order_id&quot;])
+        if order and order.status != &quot;paid&quot;:
+            received = Decimal(inv[&quot;amount_paid&quot;] or inv[&quot;amount&quot;])
+            mark_order(order.id, &quot;paid&quot; if received &gt;= order.total else &quot;needs_review&quot;, inv[&quot;tx_id&quot;])  # conditional update
+    return &quot;&quot;, 200</code></pre></div>
+<p>For FastAPI read the body with <code>await request.body()</code>. For Django use <code>request.body</code> and mark the view <code>@csrf_exempt</code>.</p>
+<h2 id="rules-you-must-follow"><a class="anchor" href="#rules-you-must-follow" aria-hidden="true" tabindex="-1">#</a>Rules you must follow</h2>
+<p>These are the same for every stack and both deposit modes.</p>
+<ul>
+<li><strong>The amount comes from your server-side order.</strong> Never take it from the request body, a hidden form field or a query string.</li>
+<li><strong>Verify the webhook on the raw body.</strong> If a framework parses and re-serializes the JSON first, the signature will not match. Reject a missing or bad signature with <code>400</code>.</li>
+<li><strong>Fulfil only on <code>invoice.paid</code>.</strong> <code>invoice.confirming</code> means the transfer is on-chain but not final. <code>invoice.swept</code> (forwarder mode) is for accounting. Neither should ship anything.</li>
+<li><strong>Make fulfilment idempotent.</strong> The same event can arrive twice, and an <code>invoice.paid</code> can follow an <code>invoice.expired</code> for the same invoice.</li>
+<li><strong>Check the amount.</strong> Compare <code>amount_paid ?? amount</code> with your own order total as integers. Not with <code>amount_due</code>, which can include a customer-paid network fee, and not with <code>amount_net</code>, which excludes a merchant-paid one. A manually settled invoice (<code>settled_manually: true</code>) can carry less than the order total.</li>
+<li><strong>Keep secrets on the server.</strong> The API key and webhook secret never go into browser code, mobile apps, git or logs.</li>
+<li><strong><code>success_url</code> is not proof of payment.</strong> Anyone can open it. Show the order status from your database there. If the webhook has not arrived yet, show &quot;confirming&quot; and, if you like, poll <code>GET /api/v1/invoices/{id}</code> from your server.</li>
+<li><strong>Use HTTPS</strong> to reach the gateway in production. The API key travels in the <code>Authorization</code> header.</li>
+</ul>
+<h2 id="details"><a class="anchor" href="#details" aria-hidden="true" tabindex="-1">#</a>Details</h2>
+<h3 id="order_id-and-retries"><a class="anchor" href="#order_id-and-retries" aria-hidden="true" tabindex="-1">#</a><code>order_id</code> and retries</h3>
+<p><code>order_id</code> makes creation idempotent:</p>
+<ul>
+<li>The same <code>order_id</code> and amount while the invoice is open (<code>pending</code>, <code>confirming</code> or <code>paid</code>) returns the existing invoice with <code>200</code>. A double-clicked &quot;Pay&quot; button gets the same checkout.</li>
+<li>The same <code>order_id</code> with a different amount while the invoice is open returns <code>409 order_conflict</code>.</li>
+<li>Once the old invoice has <code>expired</code>, the same <code>order_id</code> creates a new invoice, at any amount. The old invoice keeps a reference to the order. If the shopper paid the old one in time, its <code>invoice.paid</code> webhook still carries your <code>order_id</code>, and paying one closes the other.</li>
+</ul>
+<p><code>GET /api/v1/invoices/{id}</code> accepts either the invoice id or your <code>order_id</code>. With an <code>order_id</code> it returns the current invoice for that order.</p>
+<h3 id="expiry"><a class="anchor" href="#expiry" aria-hidden="true" tabindex="-1">#</a>Expiry</h3>
+<p>Invoices expire after the project&#39;s invoice lifetime (default <code>INVOICE_TTL_MINUTES</code>, 30 minutes), or after <code>ttl_minutes</code> (5 to 1440) if you pass it. On expiry you get <code>invoice.expired</code>. Release stock or cancel the order then.</p>
+<p>A transfer that was sent before the deadline but detected after it still settles the invoice: the status goes from <code>expired</code> to <code>paid</code> and you get <code>invoice.paid</code>. Your handler must accept that order of events.</p>
+<h3 id="language"><a class="anchor" href="#language" aria-hidden="true" tabindex="-1">#</a>Language</h3>
+<p>Pass <code>locale</code> (<code>&quot;en&quot;</code> or <code>&quot;ar&quot;</code>) to match the store&#39;s language. Arabic renders right to left, with the amount and address kept left to right. The checkout picks the language from <code>?lang=</code> on the URL first, then the invoice&#39;s <code>locale</code>, then the browser&#39;s <code>Accept-Language</code>.</p>
+<h3 id="metadata-and-description"><a class="anchor" href="#metadata-and-description" aria-hidden="true" tabindex="-1">#</a>Metadata and description</h3>
+<p><code>description</code> (up to 500 characters) is shown to the shopper on the checkout. <code>metadata</code> (a JSON object, up to 4 KB serialized) is never shown to the shopper. It comes back in API responses and webhooks, so you can carry your own ids through.</p>
+<h3 id="redirect-urls"><a class="anchor" href="#redirect-urls" aria-hidden="true" tabindex="-1">#</a>Redirect URLs</h3>
+<p><code>success_url</code> and <code>cancel_url</code> must be <code>http</code> or <code>https</code> URLs, up to 2048 characters. The checkout sends the shopper to <code>success_url</code> after payment and shows a &quot;Cancel and return to store&quot; link to <code>cancel_url</code>.</p>
+<h3 id="amounts"><a class="anchor" href="#amounts" aria-hidden="true" tabindex="-1">#</a>Amounts</h3>
+<p>Send <code>amount</code> as a decimal string, for example <code>&quot;49.90&quot;</code>. It may have at most as many decimals as the token (6 for USDT). Amounts in responses are normalized: <code>&quot;49.90&quot;</code> comes back as <code>&quot;49.9&quot;</code>. Always compare as integers.</p>
+<p>In unique-amount mode <code>amount_due</code> is <code>amount</code> plus a small offset (at most <code>0.009999</code> USDT) that identifies the payment. The shopper pays <code>amount_due</code>. Treat the offset as noise when you compare totals: the <code>cents()</code> helpers above drop it.</p>
+<h2 id="forwarder-mode-from-the-stores-side"><a class="anchor" href="#forwarder-mode-from-the-stores-side" aria-hidden="true" tabindex="-1">#</a>Forwarder mode, from the store&#39;s side</h2>
+<p>The gateway operator can switch a project to forwarder mode: each invoice gets its own deposit address and the shopper pays the round amount. Your integration stays the same. The differences:</p>
+<ul>
+<li><code>deposit_mode</code> is <code>&quot;forwarder&quot;</code> and <code>amount_due</code> equals <code>amount</code>, unless the customer pays a network fee (below).</li>
+<li><code>pay_address</code> is the invoice&#39;s deposit address, not the merchant wallet. Never hard-code the wallet address in your UI or emails.</li>
+<li>The invoice has a <code>forwarder</code> object (<code>factory</code>, <code>destination</code>, <code>salt</code>, <code>version</code>, and the fee terms <code>collector</code>, <code>fee_token</code>, <code>fee_units</code>). Save it with the order, or at least the invoice id. With it, the funds can be recovered to the wallet even without the gateway.</li>
+<li>A partial payment leaves the invoice <code>pending</code> and the checkout asks for the rest. Partial-at-expiry, late and duplicate payments are not settled automatically. The merchant settles them in the dashboard with <strong>Accept</strong>, which sends <code>invoice.paid</code> with <code>settled_manually: true</code> and the real <code>amount_paid</code>. Your amount check handles this.</li>
+<li>After <code>invoice.paid</code> the gateway sweeps the funds to the wallet and sends <code>invoice.swept</code>. It changes nothing for fulfilment.</li>
+<li>Creation can fail with <code>400 amount_too_small</code> (below the gateway&#39;s <code>SWEEP_MIN_AMOUNT</code>, default 1 USDT, or too little left after a merchant-paid network fee), <code>503 too_many_open_invoices</code> or <code>503 forwarder_unavailable</code>. Retry the 503s later and tell the operator if they persist.</li>
+</ul>
+<h3 id="network-fees"><a class="anchor" href="#network-fees" aria-hidden="true" tabindex="-1">#</a>Network fees</h3>
+<p>The operator can charge a fee per forwarder invoice to cover the TRX spent sweeping it. The fee is set per project, fixed into each invoice when it is created, and charged once per invoice. When it applies, the invoice carries:</p>
+<ul>
+<li><code>network_fee</code>: <code>{ &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;merchant&quot; | &quot;customer&quot;, &quot;collector&quot;: &quot;T...&quot; }</code>. <code>null</code> when no fee applies.</li>
+<li><code>amount_net</code>: what the project wallet receives, <code>amount_paid</code> (or <code>amount_due</code> before payment) minus the fee.</li>
+<li><code>sweep.fee_paid</code> after the sweep: what reached the operator&#39;s collector.</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th><code>payer: &quot;merchant&quot;</code></th>
+<th><code>payer: &quot;customer&quot;</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Order of 49.90, fee 1.5: the shopper pays (<code>amount_due</code>)</td>
+<td><code>49.9</code></td>
+<td><code>51.4</code>, and the checkout shows the fee as a separate line</td>
+</tr>
+<tr>
+<td><code>amount_paid</code> when paid in full</td>
+<td><code>49.9</code></td>
+<td><code>51.4</code></td>
+</tr>
+<tr>
+<td><code>amount_net</code></td>
+<td><code>48.4</code></td>
+<td><code>49.9</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>What to do:</p>
+<ul>
+<li>Fulfil on <code>invoice.paid</code> only, as before. <code>invoice.swept</code> is for accounting.</li>
+<li>Check <code>amount_paid ?? amount</code> against <strong>your own price</strong> (49.90 here). Do not check against <code>amount_due</code>: with <code>payer: &quot;customer&quot;</code> it includes the fee. Do not check against <code>amount_net</code>: with <code>payer: &quot;merchant&quot;</code> it is lower than your price by the fee, and that is not an underpayment.</li>
+<li>Book <code>amount_net</code> as what reached the wallet and <code>network_fee.amount</code> as the operator&#39;s fee.</li>
+<li>If a fee would surprise you, check <code>network_fee</code> on the invoice you just created before redirecting the shopper.</li>
+</ul>
+<p>The SDK&#39;s <code>coversOrderTotal(invoice, order.total)</code> already compares <code>amount_paid ?? amount</code> with your total. Details and edge cases: <a href="/docs/network-fees">Network fees</a>.</p>
+<h2 id="go-live-checklist"><a class="anchor" href="#go-live-checklist" aria-hidden="true" tabindex="-1">#</a>Go-live checklist</h2>
+<ul>
+<li><input disabled="" type="checkbox"> The API key and webhook secret are server-side only, loaded from env or a secret store.</li>
+<li><input disabled="" type="checkbox"> The amount comes from the order in your database.</li>
+<li><input disabled="" type="checkbox"> The webhook handler reads the raw body and verifies <code>Qirsh-Signature</code> with a constant-time compare and the 300 s window.</li>
+<li><input disabled="" type="checkbox"> Fulfilment happens only on <code>invoice.paid</code>, once, and checks <code>amount_paid ?? amount</code> against your own order total as integers (not <code>amount_due</code>).</li>
+<li><input disabled="" type="checkbox"> <code>invoice.expired</code> releases the order, and a later <code>invoice.paid</code> for the same order is still handled.</li>
+<li><input disabled="" type="checkbox"> The <code>success_url</code> page does not mark orders paid.</li>
+<li><input disabled="" type="checkbox"> The webhook route is excluded from CSRF and session middleware, and answers <code>2xx</code> within 10 seconds.</li>
+<li><input disabled="" type="checkbox"> You ran the checklist in <a href="/docs/testing">Testing</a> on a Nile project.</li>
+<li><input disabled="" type="checkbox"> Production uses a separate mainnet project, with its own API key and webhook secret, over HTTPS.</li>
+</ul>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/network-fees"><span>Previous</span>Network fees</a>
+      <a class="pager-next" href="/docs/api"><span>Next</span>API reference</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/integration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#the-fastest-path">The fastest path</a></li><li><a href="#complete-examples">Complete examples</a></li><li><a href="#rules-you-must-follow">Rules you must follow</a></li><li><a href="#details">Details</a></li><li><a href="#forwarder-mode-from-the-stores-side">Forwarder mode, from the store&#39;s side</a></li><li><a href="#go-live-checklist">Go-live checklist</a></li></ul></aside>
+</div>
+</body>
+</html>

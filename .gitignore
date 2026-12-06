@@ -1,0 +1,11 @@
+node_modules/
+dist/
+sdk/dist/
+data/
+*.db
+*.db-*
+.env
+.env.*
+!.env.example
+coverage/
+.claude/

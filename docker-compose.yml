@@ -1,0 +1,16 @@
+services:
+  qirsh:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/qirsh.db
+    ports:
+      # Localhost only: put an HTTPS reverse proxy (Caddy, nginx) in front. The API key must never travel over
+      # plain HTTP, and with TRUST_PROXY=true a publicly reachable port would let clients spoof X-Forwarded-For.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - qirsh-data:/data
+
+volumes:
+  qirsh-data:

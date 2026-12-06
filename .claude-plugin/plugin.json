@@ -1,0 +1,7 @@
+{
+  "name": "qirsh",
+  "description": "Skills for integrating, deploying and testing the Qirsh USDT (TRC-20) payment gateway.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "keywords": ["tron", "usdt", "trc20", "payments"]
+}

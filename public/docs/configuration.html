@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration · Qirsh docs</title>
+<meta name="description" content="Qirsh is configured with environment variables, read from .env (Node) or env_file (Docker). This page lists every variable that src/config.ts accepts, and a…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="configuration">Configuration</h1>
+<p>Qirsh is configured with environment variables, read from <code>.env</code> (Node) or <code>env_file</code> (Docker). This page lists every variable that <code>src/config.ts</code> accepts, and a test checks that it stays complete. <a href="https://github.com/AQaddora/qirsh/blob/main/.env.example" rel="noopener noreferrer"><code>.env.example</code></a> has the same variables with comments.</p>
+<p>The server validates everything at start and exits with a message naming each bad variable, for example <code>API_SECRET_KEY: must be at least 24 characters</code>. Booleans accept <code>true</code>, <code>false</code>, <code>1</code>, <code>0</code> or empty (false).</p>
+<h2 id="server"><a class="anchor" href="#server" aria-hidden="true" tabindex="-1">#</a>Server</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>PORT</code></td>
+<td><code>8080</code></td>
+<td>Port to listen on</td>
+</tr>
+<tr>
+<td><code>HOST</code></td>
+<td><code>0.0.0.0</code></td>
+<td>Address to bind. Use <code>127.0.0.1</code> on a bare-metal install behind a proxy. Docker publishes the port on localhost only</td>
+</tr>
+<tr>
+<td><code>PUBLIC_URL</code></td>
+<td><code>http://localhost:8080</code></td>
+<td>The public base URL. Used for <code>checkout_url</code>; an <code>https://</code> URL also makes the session cookie <code>Secure</code></td>
+</tr>
+<tr>
+<td><code>DATABASE_PATH</code></td>
+<td><code>./data/qirsh.db</code></td>
+<td>SQLite file. Docker sets <code>/data/qirsh.db</code></td>
+</tr>
+<tr>
+<td><code>TRUST_PROXY</code></td>
+<td><code>false</code></td>
+<td>Trust <code>X-Forwarded-For</code> from a reverse proxy. Only behind a proxy you control</td>
+</tr>
+<tr>
+<td><code>LOG_LEVEL</code></td>
+<td><code>info</code></td>
+<td><code>fatal</code>, <code>error</code>, <code>warn</code>, <code>info</code>, <code>debug</code>, <code>trace</code> or <code>silent</code></td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="dashboard"><a class="anchor" href="#dashboard" aria-hidden="true" tabindex="-1">#</a>Dashboard</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ADMIN_EMAIL</code></td>
+<td></td>
+<td>Email of the first admin, created at start if no admin exists. Set together with <code>ADMIN_PASSWORD</code></td>
+</tr>
+<tr>
+<td><code>ADMIN_PASSWORD</code></td>
+<td></td>
+<td>Password of that admin, 12 characters or more</td>
+</tr>
+<tr>
+<td><code>SESSION_TTL_HOURS</code></td>
+<td><code>12</code></td>
+<td>Dashboard sign-in lifetime, 1 to 720 hours</td>
+</tr>
+<tr>
+<td><code>BRAND_NAME</code></td>
+<td><code>Qirsh</code></td>
+<td>Gateway name on the dashboard, landing page and legal pages. Checkouts show each project&#39;s own name</td>
+</tr>
+<tr>
+<td><code>BRAND_COLOR</code></td>
+<td><code>#007a3d</code></td>
+<td>Gateway colour, <code>#rrggbb</code> (the default is Palestinian green). Checkouts use each project&#39;s own colour</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="projects-and-invoices"><a class="anchor" href="#projects-and-invoices" aria-hidden="true" tabindex="-1">#</a>Projects and invoices</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>NETWORK</code></td>
+<td><code>nile</code></td>
+<td>Default network for new projects and the network of the single-store project: <code>mainnet</code>, <code>nile</code> or <code>shasta</code></td>
+</tr>
+<tr>
+<td><code>INVOICE_TTL_MINUTES</code></td>
+<td><code>30</code></td>
+<td>Default invoice lifetime, 5 to 1440. Projects and single invoices can override it</td>
+</tr>
+<tr>
+<td><code>UNIQUE_AMOUNT_SLOTS</code></td>
+<td><code>9999</code></td>
+<td>How many distinct unique-amount offsets exist per base amount and wallet, 10 to 999999. The default adds at most 0.009999 USDT</td>
+</tr>
+<tr>
+<td><code>ALLOW_PRIVATE_WEBHOOKS</code></td>
+<td><code>false</code></td>
+<td>Allow dashboard projects to use webhook URLs on localhost or private networks. Development only. The env project is always allowed</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="single-store-project"><a class="anchor" href="#single-store-project" aria-hidden="true" tabindex="-1">#</a>Single-store project</h2>
+<p>Setting <code>MERCHANT_ADDRESS</code> creates a project called <em>Default</em> from these variables and keeps it in sync on every start. See <a href="/docs/concepts#the-single-store-project-from-env">Concepts</a>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>MERCHANT_ADDRESS</code></td>
+<td></td>
+<td>Wallet that receives payments: a TRON address you control, not an exchange deposit address</td>
+</tr>
+<tr>
+<td><code>API_SECRET_KEY</code></td>
+<td></td>
+<td>The project&#39;s API key, 24 characters or more (<code>openssl rand -hex 32</code>). Requires <code>MERCHANT_ADDRESS</code></td>
+</tr>
+<tr>
+<td><code>WEBHOOK_URL</code></td>
+<td></td>
+<td>Where the project&#39;s webhooks go</td>
+</tr>
+<tr>
+<td><code>WEBHOOK_SECRET</code></td>
+<td></td>
+<td>Signing secret, 24 characters or more. Required when <code>WEBHOOK_URL</code> is set</td>
+</tr>
+<tr>
+<td><code>ALLOW_SIMULATION</code></td>
+<td><code>false</code></td>
+<td>Allow <code>simulate-payment</code> for this project. Refused when <code>NETWORK=mainnet</code></td>
+</tr>
+<tr>
+<td><code>DEPOSIT_MODE</code></td>
+<td><code>amount</code></td>
+<td><code>amount</code> or <code>forwarder</code>. Forwarder needs a fee key and a factory for <code>NETWORK</code>. Applies to the single-store project. Dashboard projects start in forwarder mode when their network supports it, else unique amount, and can be switched in their settings</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="chain-access-and-token"><a class="anchor" href="#chain-access-and-token" aria-hidden="true" tabindex="-1">#</a>Chain access and token</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>TRONGRID_API_KEY</code></td>
+<td></td>
+<td>TronGrid API key. Used for mainnet only; strongly recommended there</td>
+</tr>
+<tr>
+<td><code>TRONGRID_API_URL</code></td>
+<td>TronGrid URL of <code>NETWORK</code></td>
+<td>Use another TronGrid-compatible endpoint for the default network</td>
+</tr>
+<tr>
+<td><code>POLL_INTERVAL_SECONDS</code></td>
+<td><code>10</code></td>
+<td>How often the watcher polls, 3 to 300</td>
+</tr>
+<tr>
+<td><code>TOKEN_CONTRACT</code></td>
+<td>USDT of <code>NETWORK</code></td>
+<td>Accept another TRC-20 token on the default network</td>
+</tr>
+<tr>
+<td><code>TOKEN_SYMBOL</code></td>
+<td><code>USDT</code></td>
+<td>Symbol shown for that token</td>
+</tr>
+<tr>
+<td><code>TOKEN_DECIMALS</code></td>
+<td><code>6</code></td>
+<td>Decimals of that token, 0 to 18</td>
+</tr>
+</tbody></table>
+</div>
+<p>The token variables apply to <code>NETWORK</code> only. Projects on other networks always use USDT.</p>
+<h2 id="forwarder-mode"><a class="anchor" href="#forwarder-mode" aria-hidden="true" tabindex="-1">#</a>Forwarder mode</h2>
+<p>All optional. Unique-amount mode needs none of them. See the <a href="/docs/operator-guide#forwarder-mode-setup">operator guide</a> for the setup.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE</code></td>
+<td></td>
+<td>Path to a file with the fee wallet&#39;s private key (64 hex characters). Preferred</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY</code></td>
+<td></td>
+<td>The key itself. Set this or the <code>_FILE</code> form, never both. Never a merchant wallet&#39;s key</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE_MAINNET</code></td>
+<td></td>
+<td>Key file used only for mainnet. Overrides the general key there</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE_NILE</code></td>
+<td></td>
+<td>Key file used only for Nile. Overrides the general key there</td>
+</tr>
+<tr>
+<td><code>FEE_PAYER_PRIVATE_KEY_FILE_SHASTA</code></td>
+<td></td>
+<td>Key file used only for Shasta. Overrides the general key there</td>
+</tr>
+<tr>
+<td><code>FORWARDER_FACTORY_MAINNET</code></td>
+<td></td>
+<td>Factory contract on mainnet. Verified on-chain before any address is derived from it</td>
+</tr>
+<tr>
+<td><code>FORWARDER_FACTORY_NILE</code></td>
+<td></td>
+<td>Factory contract on Nile</td>
+</tr>
+<tr>
+<td><code>FORWARDER_FACTORY_SHASTA</code></td>
+<td></td>
+<td>Factory contract on Shasta</td>
+</tr>
+<tr>
+<td><code>SWEEP_FEE_LIMIT_TRX</code></td>
+<td><code>50</code></td>
+<td>Hard cap on the fee of one sweep transaction, 1 to 1000 TRX</td>
+</tr>
+<tr>
+<td><code>SWEEP_MIN_AMOUNT</code></td>
+<td><code>1</code></td>
+<td>In token units. Smallest balance swept without an admin&#39;s <em>force</em>, and the smallest forwarder invoice (<code>400 amount_too_small</code> below it)</td>
+</tr>
+<tr>
+<td><code>SWEEP_STRAY_MIN_AMOUNT</code></td>
+<td><code>10</code></td>
+<td>Balances that did not pay an invoice (partial, late, extra) are swept automatically only from this amount. Must be at least <code>SWEEP_MIN_AMOUNT</code></td>
+</tr>
+<tr>
+<td><code>SWEEP_PROJECT_DAILY_BUDGET_TRX</code></td>
+<td><code>1000</code></td>
+<td>Rolling 24-hour cap on sweep fees per project. <code>0</code> means no cap</td>
+</tr>
+<tr>
+<td><code>FORWARDER_MAX_OPEN_INVOICES</code></td>
+<td><code>2000</code></td>
+<td>Open forwarder invoices per project, 1 to 1000000. Above it, creation answers <code>503 too_many_open_invoices</code></td>
+</tr>
+<tr>
+<td><code>FEE_WALLET_MIN_TRX</code></td>
+<td><code>100</code></td>
+<td>The dashboard and logs warn when the fee wallet holds less</td>
+</tr>
+</tbody></table>
+</div>
+<p>Each network signs with its own key file when <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code> is set, and with the general key (<code>FEE_PAYER_PRIVATE_KEY</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE</code>) otherwise. TRON transactions carry no chain id, so a key that signs for a testnet can be tricked into signing transactions that are valid on mainnet. With one key file per network, one instance can serve mainnet and Nile without sharing a key. Separate instances per network are still the simplest setup.</p>
+<h3 id="network-fees"><a class="anchor" href="#network-fees" aria-hidden="true" tabindex="-1">#</a>Network fees</h3>
+<p>All optional. With no collector, no fee is charged. See <a href="/docs/network-fees">Network fees</a>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>FEE_COLLECTOR_ADDRESS</code></td>
+<td></td>
+<td>The operator&#39;s wallet that receives sweep fees (USDT), on every network. Its key must not be on the server. Unset means no fees</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS_MAINNET</code></td>
+<td></td>
+<td>Collector for mainnet. Overrides <code>FEE_COLLECTOR_ADDRESS</code> there</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS_NILE</code></td>
+<td></td>
+<td>Collector for Nile</td>
+</tr>
+<tr>
+<td><code>FEE_COLLECTOR_ADDRESS_SHASTA</code></td>
+<td></td>
+<td>Collector for Shasta</td>
+</tr>
+<tr>
+<td><code>SWEEP_FEE_DEFAULT</code></td>
+<td><code>0</code></td>
+<td>Fee per forwarder invoice, in token units (for example <code>1.5</code>), for projects that have not set their own <code>sweep_fee</code>. <code>0</code> charges nothing</td>
+</tr>
+<tr>
+<td><code>TRX_USDT_RATE</code></td>
+<td></td>
+<td>What one TRX costs in the token, for example <code>0.28</code>. Only used by the dashboard to recommend a fee and to compare fees collected with TRX spent. An admin can override it on the <em>Fee wallet</em> tab</td>
+</tr>
+</tbody></table>
+</div>
+<p>Changing any of these affects new invoices only. Each invoice keeps the fee and collector it was created with.</p>
+<h3 id="rules-checked-at-start"><a class="anchor" href="#rules-checked-at-start" aria-hidden="true" tabindex="-1">#</a>Rules checked at start</h3>
+<ul>
+<li><code>DEPOSIT_MODE=forwarder</code> needs a fee key for <code>NETWORK</code> (general or per-network) and <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code>.</li>
+<li>TRX amounts take at most 6 decimals. <code>SWEEP_MIN_AMOUNT</code>, <code>SWEEP_STRAY_MIN_AMOUNT</code> and <code>SWEEP_FEE_DEFAULT</code> take at most the token&#39;s decimals. <code>TRX_USDT_RATE</code> must be a positive decimal.</li>
+<li>A fee collector must not be a fee wallet, the token contract, the forwarder factory or <code>MERCHANT_ADDRESS</code>.</li>
+<li>If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning naming the <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code> variables to set.</li>
+</ul>
+<h2 id="landing-and-legal-pages"><a class="anchor" href="#landing-and-legal-pages" aria-hidden="true" tabindex="-1">#</a>Landing and legal pages</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>LANDING_PAGE</code></td>
+<td><code>true</code></td>
+<td>Serve the landing page at <code>/</code>. <code>false</code> redirects <code>/</code> to <code>/admin</code>, as older versions did</td>
+</tr>
+<tr>
+<td><code>LEGAL_PAGES</code></td>
+<td><code>true</code></td>
+<td>Serve the legal pages at <code>/legal/terms</code>, <code>/legal/privacy</code>, <code>/legal/acceptable-use</code>, <code>/legal/disclaimer</code>, <code>/legal/cookies</code> and <code>/legal/payer-notice</code>, with an index at <code>/legal</code>. <code>false</code> answers 404 there and removes the links from the checkout, the sign-in page and the landing page</td>
+</tr>
+<tr>
+<td><code>OPERATOR_NAME</code></td>
+<td>value of <code>BRAND_NAME</code></td>
+<td>Who runs this instance, as named in the legal pages. A person&#39;s name works; no company is needed</td>
+</tr>
+<tr>
+<td><code>OPERATOR_CONTACT</code></td>
+<td></td>
+<td>Email address or URL for legal and privacy requests. While empty, the pages tell people to contact the operator through the dashboard or the project&#39;s GitHub repository</td>
+</tr>
+<tr>
+<td><code>OPERATOR_JURISDICTION</code></td>
+<td></td>
+<td>Whose laws apply. The pages say &quot;the laws of&quot; followed by this value, so give a place name such as <code>Palestine</code>. While empty, the legal pages show a banner saying the operator has not finished them</td>
+</tr>
+<tr>
+<td><code>LEGAL_EFFECTIVE_DATE</code></td>
+<td></td>
+<td>Free text shown as the effective date, for example <code>1 January 2027</code>. While empty, the same banner shows</td>
+</tr>
+</tbody></table>
+</div>
+<p>The legal pages are templates. Have a lawyer review them before you rely on them. The source is in <a href="https://github.com/AQaddora/qirsh/tree/main/legal" rel="noopener noreferrer"><code>legal/</code></a>.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/hosting"><span>Previous</span>Hosting</a>
+      <a class="pager-next" href="/docs/operator-guide"><span>Next</span>Operator guide</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/configuration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li></ul></aside>
+</div>
+</body>
+</html>

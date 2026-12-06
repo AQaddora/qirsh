@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API reference · Qirsh docs</title>
+<meta name="description" content="All project endpoints live under /api/v1 on your gateway, for example https://pay.example.com/api/v1. They take and return JSON unless noted. The request…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="api-reference">API reference</h1>
+<p>All project endpoints live under <code>/api/v1</code> on your gateway, for example <code>https://pay.example.com/api/v1</code>. They take and return JSON unless noted. The request body limit is 64 KB.</p>
+<h2 id="authentication"><a class="anchor" href="#authentication" aria-hidden="true" tabindex="-1">#</a>Authentication</h2>
+<p>Send the project&#39;s API key as a bearer token:</p>
+<div class="code" data-lang="http"><pre><code class="language-http">Authorization: Bearer tg_live_9pQ2wXz...</code></pre></div>
+<p>Keys are created under the project&#39;s <strong>Settings, API keys</strong> in the dashboard. Mainnet projects get <code>tg_live_...</code> keys and testnet projects <code>tg_test_...</code> keys. In single-store mode the key is <code>API_SECRET_KEY</code> from the server environment. A key belongs to exactly one project and only sees that project&#39;s invoices, transfers and webhooks. The server stores only a SHA-256 hash of each key.</p>
+<p>A missing, revoked or unknown key, or a key whose project is disabled, gets:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;error&quot;: { &quot;code&quot;: &quot;unauthorized&quot;, &quot;message&quot;: &quot;Missing or invalid API key.&quot; } }</code></pre></div>
+<p>with status <code>401</code>.</p>
+<p>Use API keys from your server only. Never put one in browser or mobile code.</p>
+<h2 id="errors"><a class="anchor" href="#errors" aria-hidden="true" tabindex="-1">#</a>Errors</h2>
+<p>Every error has the same shape:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;error&quot;: { &quot;code&quot;: &quot;order_conflict&quot;, &quot;message&quot;: &quot;Order \&quot;ORDER-1001\&quot; already has an open invoice for a different amount.&quot; } }</code></pre></div>
+<p>Match on <code>code</code>, not on <code>message</code>. The codes:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Code</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>400</td>
+<td><code>invalid_request</code></td>
+<td>The body or query failed validation. The message names the field, for example <code>ttl_minutes: Too big: expected number to be &lt;=1440</code></td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>invalid_amount</code></td>
+<td><code>amount</code> is not a positive decimal, or has more decimals than the token (6 for USDT)</td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>amount_too_small</code></td>
+<td>Forwarder projects: below <code>SWEEP_MIN_AMOUNT</code> (default 1 USDT), or, when the merchant pays a <a href="/docs/network-fees">network fee</a>, less than <code>SWEEP_MIN_AMOUNT</code> would be left after the fee. The message names the smallest amount</td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>unauthorized</code></td>
+<td>Missing or invalid API key</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>simulation_disabled</code></td>
+<td><code>simulate-payment</code> on a mainnet project, or on a testnet project without simulation enabled</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>forbidden</code></td>
+<td><code>sweep</code> with <code>force: true</code> from an API key (only a dashboard admin may force)</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>project_disabled</code></td>
+<td>The project is disabled (seen from the dashboard; API keys of a disabled project get <code>401</code>)</td>
+</tr>
+<tr>
+<td>404</td>
+<td><code>not_found</code></td>
+<td>Unknown invoice, transfer or webhook event, or one that belongs to another project</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>order_conflict</code></td>
+<td>The <code>order_id</code> has an open invoice for a different amount</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>invalid_state</code></td>
+<td>The action does not fit the invoice&#39;s state, for example simulating a paid invoice, assigning an already assigned transfer, or accepting an invoice that has no deposit address</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>needs_confirmation</code></td>
+<td><code>accept</code> or <code>assign</code> found something to check (underpaid, outside the payment window, order already paid). Send <code>force: true</code> to go ahead</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>nothing_to_sweep</code></td>
+<td><code>sweep</code> on a deposit address with nothing waiting</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>below_minimum</code></td>
+<td><code>sweep</code> without <code>force</code> on a balance below <code>SWEEP_MIN_AMOUNT</code>, or on a balance that does not exceed the invoice&#39;s unpaid network fee</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>legacy_forwarder</code></td>
+<td><code>sweep</code> on an invoice whose deposit address belongs to the previous contract version (<code>forwarder.version: 1</code>). Flush it by hand, see <a href="/docs/network-fees#invoices-from-before-sweep-fees-v1">Network fees</a></td>
+</tr>
+<tr>
+<td>429</td>
+<td></td>
+<td>Rate limit reached (see below)</td>
+</tr>
+<tr>
+<td>500</td>
+<td><code>internal_error</code></td>
+<td>A bug or an unexpected failure. Details are in the server log</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>amount_slots_exhausted</code></td>
+<td>Unique-amount projects: every unique amount near this price is taken by an open invoice. Retry shortly</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>too_many_open_invoices</code></td>
+<td>Forwarder projects: more than <code>FORWARDER_MAX_OPEN_INVOICES</code> open invoices</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>forwarder_unavailable</code></td>
+<td>Forwarder projects: the project&#39;s factory is not verified on this server right now (for example a v1 factory after an upgrade), or the fee collector is misconfigured. Retry later and tell the operator if it persists</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="rate-limits"><a class="anchor" href="#rate-limits" aria-hidden="true" tabindex="-1">#</a>Rate limits</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Scope</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Every route, per client IP</td>
+<td>300 requests per minute</td>
+</tr>
+<tr>
+<td><code>GET /pay/:id/status</code></td>
+<td>120 per minute</td>
+</tr>
+<tr>
+<td>Dashboard sign-in</td>
+<td>10 per minute</td>
+</tr>
+</tbody></table>
+</div>
+<p>Behind a reverse proxy, set <code>TRUST_PROXY=true</code> so limits apply per real client IP instead of per proxy.</p>
+<h2 id="the-invoice-object"><a class="anchor" href="#the-invoice-object" aria-hidden="true" tabindex="-1">#</a>The invoice object</h2>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+  &quot;object&quot;: &quot;invoice&quot;,
+  &quot;project_id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;,
+  &quot;status&quot;: &quot;paid&quot;,
+  &quot;order_id&quot;: &quot;ORDER-1001&quot;,
+  &quot;amount&quot;: &quot;49.9&quot;,
+  &quot;amount_due&quot;: &quot;49.907423&quot;,
+  &quot;network_fee&quot;: null,
+  &quot;amount_net&quot;: &quot;49.907423&quot;,
+  &quot;currency&quot;: &quot;USDT&quot;,
+  &quot;network&quot;: &quot;tron&quot;,
+  &quot;token_contract&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
+  &quot;pay_address&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+  &quot;checkout_url&quot;: &quot;https://pay.example.com/pay/inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+  &quot;description&quot;: &quot;2x Hoodie&quot;,
+  &quot;metadata&quot;: { &quot;customer_id&quot;: 42 },
+  &quot;success_url&quot;: &quot;https://shop.example/orders/ORDER-1001&quot;,
+  &quot;cancel_url&quot;: &quot;https://shop.example/cart&quot;,
+  &quot;tx_id&quot;: &quot;7c2d0b5e4f1a...&quot;,
+  &quot;tx_url&quot;: &quot;https://tronscan.org/#/transaction/7c2d0b5e4f1a...&quot;,
+  &quot;from_address&quot;: &quot;TPyjyZfsYaXStgz2NmAraF1uZcMtkgNan5&quot;,
+  &quot;amount_paid&quot;: &quot;49.907423&quot;,
+  &quot;settled_manually&quot;: false,
+  &quot;locale&quot;: &quot;en&quot;,
+  &quot;created_at&quot;: &quot;2026-12-04T07:00:52.554Z&quot;,
+  &quot;expires_at&quot;: &quot;2026-12-04T07:30:52.554Z&quot;,
+  &quot;paid_at&quot;: &quot;2026-12-04T07:04:10.120Z&quot;,
+  &quot;deposit_mode&quot;: &quot;amount&quot;,
+  &quot;amount_received&quot;: &quot;49.907423&quot;,
+  &quot;sweep&quot;: null,
+  &quot;forwarder&quot;: null
+}</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>id</code></td>
+<td>string</td>
+<td><code>inv_</code> plus 22 random characters. Hard to guess, so the checkout URL can be shared</td>
+</tr>
+<tr>
+<td><code>object</code></td>
+<td>string</td>
+<td>Always <code>&quot;invoice&quot;</code></td>
+</tr>
+<tr>
+<td><code>project_id</code></td>
+<td>string</td>
+<td>The project the invoice belongs to</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>string</td>
+<td><code>pending</code>, <code>confirming</code>, <code>paid</code> or <code>expired</code></td>
+</tr>
+<tr>
+<td><code>order_id</code></td>
+<td>string or null</td>
+<td>Your order id, as sent</td>
+</tr>
+<tr>
+<td><code>amount</code></td>
+<td>string</td>
+<td>The price you asked for, normalized (<code>&quot;49.90&quot;</code> becomes <code>&quot;49.9&quot;</code>)</td>
+</tr>
+<tr>
+<td><code>amount_due</code></td>
+<td>string</td>
+<td>What the customer must send. Unique-amount mode: <code>amount</code> plus a small unique offset. Forwarder mode: equal to <code>amount</code>, plus the network fee when the customer pays it</td>
+</tr>
+<tr>
+<td><code>network_fee</code></td>
+<td>object or null</td>
+<td>Forwarder mode with a fee: <code>{ &quot;amount&quot;, &quot;payer&quot;, &quot;collector&quot; }</code>, see below. <code>null</code> in unique-amount mode and when no fee applies</td>
+</tr>
+<tr>
+<td><code>amount_net</code></td>
+<td>string</td>
+<td>What the project wallet receives for this invoice: <code>amount_paid</code> (or <code>amount_due</code> before payment) minus the network fee. Equal to <code>amount_paid</code> or <code>amount_due</code> when <code>network_fee</code> is <code>null</code>. For accounting, never for the fulfilment check</td>
+</tr>
+<tr>
+<td><code>currency</code></td>
+<td>string</td>
+<td>Token symbol, usually <code>USDT</code></td>
+</tr>
+<tr>
+<td><code>network</code></td>
+<td>string</td>
+<td><code>tron</code> for mainnet, <code>tron-nile</code> or <code>tron-shasta</code> for testnets</td>
+</tr>
+<tr>
+<td><code>token_contract</code></td>
+<td>string</td>
+<td>The TRC-20 contract being watched</td>
+</tr>
+<tr>
+<td><code>pay_address</code></td>
+<td>string</td>
+<td>Where the customer pays: the project wallet (unique-amount mode) or the invoice&#39;s deposit address (forwarder mode)</td>
+</tr>
+<tr>
+<td><code>checkout_url</code></td>
+<td>string</td>
+<td>The hosted checkout page</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>string or null</td>
+<td>Shown to the customer</td>
+</tr>
+<tr>
+<td><code>metadata</code></td>
+<td>object or null</td>
+<td>Your data, never shown to the customer</td>
+</tr>
+<tr>
+<td><code>success_url</code>, <code>cancel_url</code></td>
+<td>string or null</td>
+<td>Redirect targets</td>
+</tr>
+<tr>
+<td><code>tx_id</code>, <code>tx_url</code></td>
+<td>string or null</td>
+<td>The transaction that settled the invoice and its explorer link</td>
+</tr>
+<tr>
+<td><code>from_address</code></td>
+<td>string or null</td>
+<td>The sender of that transaction</td>
+</tr>
+<tr>
+<td><code>amount_paid</code></td>
+<td>string or null</td>
+<td>What was actually received once paid. Can differ from <code>amount_due</code> after a manual settlement or an overpayment</td>
+</tr>
+<tr>
+<td><code>settled_manually</code></td>
+<td>boolean</td>
+<td><code>true</code> when a person settled it from the dashboard (assigning a transfer, or <strong>Accept</strong> in forwarder mode)</td>
+</tr>
+<tr>
+<td><code>locale</code></td>
+<td>string or null</td>
+<td><code>en</code>, <code>ar</code>, or null for &quot;use the browser&#39;s language&quot;</td>
+</tr>
+<tr>
+<td><code>created_at</code>, <code>expires_at</code>, <code>paid_at</code></td>
+<td>string or null</td>
+<td>ISO 8601 timestamps</td>
+</tr>
+<tr>
+<td><code>deposit_mode</code></td>
+<td>string</td>
+<td><code>amount</code> or <code>forwarder</code></td>
+</tr>
+<tr>
+<td><code>amount_received</code></td>
+<td>string</td>
+<td>Forwarder mode: the confirmed total sent to <code>pay_address</code> so far, which can be below (partial) or above (overpaid) <code>amount_due</code>. Unique-amount mode: mirrors <code>amount_paid</code>, or <code>&quot;0&quot;</code></td>
+</tr>
+<tr>
+<td><code>sweep</code></td>
+<td>object or null</td>
+<td>Forwarder mode only, see below</td>
+</tr>
+<tr>
+<td><code>forwarder</code></td>
+<td>object or null</td>
+<td>Forwarder mode only, see below</td>
+</tr>
+</tbody></table>
+</div>
+<p>Status flow: <code>pending</code> becomes <code>confirming</code> when a matching transfer appears on-chain, then <code>paid</code> once it is solidified (irreversible, usually under a minute). <code>pending</code> becomes <code>expired</code> at <code>expires_at</code>. A transfer sent before the deadline but seen after it still moves <code>expired</code> to <code>paid</code>.</p>
+<h3 id="sweep-forwarder-mode"><a class="anchor" href="#sweep-forwarder-mode" aria-hidden="true" tabindex="-1">#</a><code>sweep</code> (forwarder mode)</h3>
+<p><code>null</code> until anything was queued or swept. Then:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;status&quot;: &quot;swept&quot;,
+  &quot;tx_id&quot;: &quot;a41c...&quot;,
+  &quot;tx_url&quot;: &quot;https://tronscan.org/#/transaction/a41c...&quot;,
+  &quot;amount_swept&quot;: &quot;48.4&quot;,
+  &quot;fee_paid&quot;: &quot;1.5&quot;,
+  &quot;swept_at&quot;: &quot;2026-12-04T07:06:30.000Z&quot;,
+  &quot;attempts&quot;: 0,
+  &quot;error&quot;: null
+}</code></pre></div>
+<p><code>status</code> is <code>queued</code>, <code>broadcast</code> (sent, waiting for the result), <code>swept</code>, <code>failed</code> or <code>skipped</code>. <code>skipped</code> is shown as <em>held</em> in the dashboard: a small balance below the automatic minimum, a balance that does not exceed the unpaid network fee, or a v1 address the gateway does not sweep; <code>error</code> says which. <code>amount_swept</code> is what reached the project wallet and <code>fee_paid</code> what reached the operator&#39;s fee collector (<code>&quot;0&quot;</code> or the full fee). <code>tx_id</code> is <code>null</code> when someone other than the gateway flushed the address. The sweep is for accounting. Never fulfil on it.</p>
+<h3 id="forwarder-forwarder-mode"><a class="anchor" href="#forwarder-forwarder-mode" aria-hidden="true" tabindex="-1">#</a><code>forwarder</code> (forwarder mode)</h3>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;factory&quot;: &quot;TQx8...&quot;,
+  &quot;destination&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+  &quot;salt&quot;: &quot;0x5f1e...&quot;,
+  &quot;version&quot;: 2,
+  &quot;collector&quot;: &quot;TCo11ector...&quot;,
+  &quot;fee_token&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
+  &quot;fee_units&quot;: &quot;1500000&quot;
+}</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>factory</code>, <code>destination</code>, <code>salt</code></td>
+<td>The factory, the project wallet the address pays out to, and the salt derived from the invoice id</td>
+</tr>
+<tr>
+<td><code>version</code></td>
+<td>Contract generation. <code>2</code> for current invoices; <code>1</code> for invoices created before sweep fees, which the gateway no longer sweeps (<code>409 legacy_forwarder</code>)</td>
+</tr>
+<tr>
+<td><code>collector</code>, <code>fee_token</code>, <code>fee_units</code></td>
+<td>The fee terms bound into the address: the collector, the token the fee is taken in, and the fee in base units as the factory takes it. <code>null</code>, <code>null</code> and <code>&quot;0&quot;</code> for an address without a fee</td>
+</tr>
+</tbody></table>
+</div>
+<p>With these values anyone can recompute <code>pay_address</code> and flush it, even without Qirsh: the funds can only reach <code>destination</code>, plus at most <code>fee_units</code> of <code>fee_token</code> to <code>collector</code>, once. Keep them with the order.</p>
+<h3 id="network_fee-forwarder-mode"><a class="anchor" href="#network_fee-forwarder-mode" aria-hidden="true" tabindex="-1">#</a><code>network_fee</code> (forwarder mode)</h3>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;merchant&quot;, &quot;collector&quot;: &quot;TCo11ector...&quot; }</code></pre></div>
+<p>The fee the gateway operator charges for sweeping this invoice&#39;s deposit address, fixed when the invoice was created. With <code>payer: &quot;customer&quot;</code> it is included in <code>amount_due</code> and shown on the checkout. With <code>payer: &quot;merchant&quot;</code> the customer pays <code>amount</code> and the fee comes out of what the project wallet receives. It is charged once per invoice, however many payments arrive. See <a href="/docs/network-fees">Network fees</a> for the rules and worked examples.</p>
+<p>For the fulfilment check, compare <code>amount_paid ?? amount</code> with your own price for the order. Do not compare with <code>amount_due</code> (it includes a customer-paid fee) or with <code>amount_net</code> (it excludes a merchant-paid fee).</p>
+<h2 id="invoices"><a class="anchor" href="#invoices" aria-hidden="true" tabindex="-1">#</a>Invoices</h2>
+<h3 id="create-an-invoice"><a class="anchor" href="#create-an-invoice" aria-hidden="true" tabindex="-1">#</a>Create an invoice</h3>
+<p><code>POST /api/v1/invoices</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Rules</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>amount</code></td>
+<td>string (or number)</td>
+<td>Required. A positive decimal with at most 6 decimals for USDT. Send a string</td>
+</tr>
+<tr>
+<td><code>order_id</code></td>
+<td>string</td>
+<td>1 to 128 characters, trimmed. Makes the call idempotent</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>string</td>
+<td>Up to 500 characters. Shown on the checkout</td>
+</tr>
+<tr>
+<td><code>metadata</code></td>
+<td>object</td>
+<td>Up to 4096 bytes as JSON. Never shown to the customer</td>
+</tr>
+<tr>
+<td><code>success_url</code></td>
+<td>string</td>
+<td><code>http(s)</code> URL, up to 2048 characters</td>
+</tr>
+<tr>
+<td><code>cancel_url</code></td>
+<td>string</td>
+<td><code>http(s)</code> URL, up to 2048 characters</td>
+</tr>
+<tr>
+<td><code>ttl_minutes</code></td>
+<td>integer</td>
+<td>5 to 1440. Default: the project&#39;s invoice lifetime, else <code>INVOICE_TTL_MINUTES</code> (30)</td>
+</tr>
+<tr>
+<td><code>locale</code></td>
+<td>string</td>
+<td><code>en</code> or <code>ar</code></td>
+</tr>
+</tbody></table>
+</div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{&quot;amount&quot;:&quot;49.90&quot;,&quot;order_id&quot;:&quot;ORDER-1001&quot;,&quot;success_url&quot;:&quot;https://shop.example/orders/ORDER-1001&quot;,&quot;cancel_url&quot;:&quot;https://shop.example/cart&quot;}&#39;</code></pre></div>
+<p>Returns <code>201</code> with the new invoice. When <code>order_id</code> already has an invoice that is not <code>expired</code> and has the same amount, returns <code>200</code> with that invoice. A different amount gets <code>409 order_conflict</code>. When the earlier invoice has expired, a new one is created.</p>
+<h3 id="list-invoices"><a class="anchor" href="#list-invoices" aria-hidden="true" tabindex="-1">#</a>List invoices</h3>
+<p><code>GET /api/v1/invoices</code></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Query</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>status</code></td>
+<td><code>pending</code>, <code>confirming</code>, <code>paid</code> or <code>expired</code></td>
+</tr>
+<tr>
+<td><code>sweep_status</code></td>
+<td><code>queued</code>, <code>broadcast</code>, <code>swept</code>, <code>failed</code> or <code>skipped</code></td>
+</tr>
+<tr>
+<td><code>limit</code></td>
+<td>1 to 200, default 50</td>
+</tr>
+<tr>
+<td><code>before</code></td>
+<td>ISO 8601 datetime. Only invoices created before it, for paging</td>
+</tr>
+</tbody></table>
+</div>
+<p>Newest first.</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl &quot;https://pay.example.com/api/v1/invoices?status=paid&amp;limit=20&quot; \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;object&quot;: &quot;list&quot;, &quot;data&quot;: [ { &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;, &quot;object&quot;: &quot;invoice&quot;, &quot;status&quot;: &quot;paid&quot; } ] }</code></pre></div>
+<p>To page, pass the <code>created_at</code> of the last invoice you got as <code>before</code>.</p>
+<h3 id="get-an-invoice"><a class="anchor" href="#get-an-invoice" aria-hidden="true" tabindex="-1">#</a>Get an invoice</h3>
+<p><code>GET /api/v1/invoices/:id</code></p>
+<p><code>:id</code> is an invoice id or your <code>order_id</code>. For an <code>order_id</code> you get the order&#39;s current invoice.</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl https://pay.example.com/api/v1/invoices/ORDER-1001 -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
+<p>Returns the invoice, or <code>404 not_found</code>.</p>
+<h3 id="simulate-a-payment"><a class="anchor" href="#simulate-a-payment" aria-hidden="true" tabindex="-1">#</a>Simulate a payment</h3>
+<p><code>POST /api/v1/invoices/:id/simulate-payment</code></p>
+<p>Testing only. Marks the invoice paid with a fake transaction id (<code>simtx_...</code>) and sender <code>T_SIMULATED_SENDER</code>, and sends a real, signed <code>invoice.paid</code> webhook. Works only on testnet projects with <strong>Allow simulated payments</strong> enabled (or <code>ALLOW_SIMULATION=true</code> in single-store mode). Otherwise <code>403 simulation_disabled</code>. On an invoice that is already paid: <code>409 invalid_state</code>.</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/simulate-payment \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
+<p>Returns the paid invoice. In forwarder mode no funds arrive, so nothing is swept.</p>
+<h3 id="accept-a-forwarder-payment"><a class="anchor" href="#accept-a-forwarder-payment" aria-hidden="true" tabindex="-1">#</a>Accept a forwarder payment</h3>
+<p><code>POST /api/v1/invoices/:id/accept</code></p>
+<p>Body: <code>{ &quot;force&quot;: true }</code> (optional).</p>
+<p>Settles a forwarder invoice with what its deposit address received. Use it for partial payments at expiry, late payments, or a second payment for an order that was already paid. It sends <code>invoice.paid</code> with <code>settled_manually: true</code> and <code>amount_paid</code> set to the amount received.</p>
+<p>Without <code>force</code>, these cases answer <code>409 needs_confirmation</code> with a message that lists what to check: &quot;less than the invoice amount was received&quot;, &quot;the payment was completed after the invoice expired&quot;, &quot;this order was already paid through another invoice&quot;. Other refusals are <code>409 invalid_state</code>: no deposit address, already paid, nothing received, or no confirmed transfer yet.</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/accept \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; -H &quot;Content-Type: application/json&quot; -d &#39;{&quot;force&quot;:true}&#39;</code></pre></div>
+<p>Settling is normally a human decision taken in the dashboard. Stores rarely need this route.</p>
+<h3 id="sweep-now"><a class="anchor" href="#sweep-now" aria-hidden="true" tabindex="-1">#</a>Sweep now</h3>
+<p><code>POST /api/v1/invoices/:id/sweep</code></p>
+<p>Body: <code>{ &quot;force&quot;: true }</code> (optional, dashboard admins only).</p>
+<p>Queues a sweep of the invoice&#39;s deposit address to the project wallet. Returns the invoice with <code>sweep.status</code> <code>queued</code> (or unchanged if a sweep is already queued or in flight).</p>
+<ul>
+<li><code>force</code> from an API key: <code>403 forbidden</code>. The fee wallet belongs to the gateway operator.</li>
+<li>Balance below <code>SWEEP_MIN_AMOUNT</code>, or not larger than the invoice&#39;s unpaid network fee, without <code>force</code>: <code>409 below_minimum</code>. Such a sweep would collect no fee, so only an admin may force it.</li>
+<li>An address of the previous contract version (<code>forwarder.version: 1</code>): <code>409 legacy_forwarder</code>, with or without <code>force</code>.</li>
+<li>Nothing waiting: <code>409 nothing_to_sweep</code>.</li>
+<li>Not a forwarder invoice: <code>409 invalid_state</code>.</li>
+</ul>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/sweep \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
+<h3 id="list-an-invoices-sweep-transactions"><a class="anchor" href="#list-an-invoices-sweep-transactions" aria-hidden="true" tabindex="-1">#</a>List an invoice&#39;s sweep transactions</h3>
+<p><code>GET /api/v1/invoices/:id/sweeps</code></p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;object&quot;: &quot;list&quot;,
+  &quot;data&quot;: [
+    {
+      &quot;tx_id&quot;: &quot;a41c...&quot;,
+      &quot;tx_url&quot;: &quot;https://tronscan.org/#/transaction/a41c...&quot;,
+      &quot;asset&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
+      &quot;reason&quot;: &quot;paid&quot;,
+      &quot;status&quot;: &quot;success&quot;,
+      &quot;amount_expected&quot;: &quot;49900000&quot;,
+      &quot;amount_moved&quot;: &quot;49900000&quot;,
+      &quot;fee_taken&quot;: &quot;1500000&quot;,
+      &quot;fee_limit_trx&quot;: &quot;50&quot;,
+      &quot;fee_trx&quot;: &quot;12.3456&quot;,
+      &quot;energy_used&quot;: 118000,
+      &quot;error&quot;: null,
+      &quot;created_at&quot;: &quot;2026-12-04T07:05:12.000Z&quot;,
+      &quot;resolved_at&quot;: &quot;2026-12-04T07:06:30.000Z&quot;
+    }
+  ]
+}</code></pre></div>
+<p><code>asset</code> is the token contract, or <code>TRX</code>. <code>reason</code> is <code>paid</code> (the payment that settled the invoice), <code>stray</code> (a partial, late or extra balance), <code>manual</code> (<strong>Sweep now</strong>) or <code>recover</code> (TRX or another token sent by mistake). <code>status</code> is <code>signed</code>, <code>broadcast</code>, <code>success</code>, <code>failed</code> or <code>dropped</code>. <code>amount_expected</code>, <code>amount_moved</code> and <code>fee_taken</code> are strings in base units (6 decimals for USDT). <code>amount_moved</code> is everything that left the address; <code>fee_taken</code> is the part of it that went to the fee collector (<code>&quot;0&quot;</code> when no fee was taken, <code>null</code> until the transaction is resolved). <code>fee_trx</code> and <code>energy_used</code> are null until the transaction is resolved.</p>
+<h2 id="stats"><a class="anchor" href="#stats" aria-hidden="true" tabindex="-1">#</a>Stats</h2>
+<p><code>GET /api/v1/stats</code></p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;total_invoices&quot;: 120,
+  &quot;paid_count&quot;: 97,
+  &quot;paid_volume&quot;: &quot;4821.53&quot;,
+  &quot;paid_last_24h&quot;: { &quot;count&quot;: 6, &quot;volume&quot;: &quot;301.2&quot; },
+  &quot;open_count&quot;: 3,
+  &quot;expired_count&quot;: 20,
+  &quot;conversion_rate&quot;: 0.8083333333333333,
+  &quot;currency&quot;: &quot;USDT&quot;
+}</code></pre></div>
+<p>Volumes sum <code>amount_paid</code> (or <code>amount_due</code> where it is not set) of paid invoices.</p>
+<h2 id="transfers"><a class="anchor" href="#transfers" aria-hidden="true" tabindex="-1">#</a>Transfers</h2>
+<h3 id="list-transfers"><a class="anchor" href="#list-transfers" aria-hidden="true" tabindex="-1">#</a>List transfers</h3>
+<p><code>GET /api/v1/transfers</code></p>
+<p>The last 100 token transfers seen to the project&#39;s current wallet, plus any transfer that settled one of its invoices. <code>?unmatched=true</code> returns only confirmed transfers that matched no invoice (wrong amount, too late, or a second payment).</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl &quot;https://pay.example.com/api/v1/transfers?unmatched=true&quot; -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;object&quot;: &quot;list&quot;,
+  &quot;data&quot;: [
+    {
+      &quot;id&quot;: &quot;5b9e...c1:TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF:49900000&quot;,
+      &quot;tx_id&quot;: &quot;5b9e...c1&quot;,
+      &quot;tx_url&quot;: &quot;https://tronscan.org/#/transaction/5b9e...c1&quot;,
+      &quot;from_address&quot;: &quot;TPyjyZfsYaXStgz2NmAraF1uZcMtkgNan5&quot;,
+      &quot;to_address&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+      &quot;amount&quot;: &quot;49.9&quot;,
+      &quot;confirmed&quot;: true,
+      &quot;invoice_id&quot;: null,
+      &quot;block_time&quot;: &quot;2026-12-04T07:03:41.000Z&quot;
+    }
+  ]
+}</code></pre></div>
+<h3 id="assign-a-transfer-to-an-invoice"><a class="anchor" href="#assign-a-transfer-to-an-invoice" aria-hidden="true" tabindex="-1">#</a>Assign a transfer to an invoice</h3>
+<p><code>POST /api/v1/transfers/:id/assign</code></p>
+<p>Body: <code>{ &quot;invoice_id&quot;: &quot;&lt;invoice id or order_id&gt;&quot;, &quot;force&quot;: true }</code> (<code>force</code> optional).</p>
+<p>Settles a unique-amount invoice by hand with an unmatched, confirmed transfer, for example when a customer sent <code>49.9</code> instead of <code>49.907423</code>. URL-encode the transfer id (it contains colons). The invoice becomes <code>paid</code> with <code>settled_manually: true</code> and <code>amount_paid</code> set to the transfer amount, and an <code>invoice.paid</code> webhook goes out.</p>
+<p>Without <code>force</code>, an underpayment or a transfer sent outside the invoice&#39;s payment window answers <code>409 needs_confirmation</code>. Other refusals are <code>409 invalid_state</code> (transfer not confirmed, already assigned, invoice already paid, or a forwarder invoice, which uses <strong>Accept</strong> instead) and <code>404 not_found</code>.</p>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST &quot;https://pay.example.com/api/v1/transfers/5b9e...c1%3ATJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF%3A49900000/assign&quot; \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{&quot;invoice_id&quot;:&quot;ORDER-1001&quot;}&#39;</code></pre></div>
+<p>Returns the updated invoice.</p>
+<h2 id="export"><a class="anchor" href="#export" aria-hidden="true" tabindex="-1">#</a>Export</h2>
+<p><code>GET /api/v1/exports/invoices.csv</code></p>
+<p>Optional <code>?status=</code>. Up to 50,000 invoices, newest first, as <code>text/csv</code> with a dated file name. Columns:</p>
+<div class="code" data-lang="text"><pre><code class="language-text">id,order_id,status,amount,amount_due,amount_paid,currency,tx_id,from_address,description,created_at,paid_at,deposit_mode,pay_address,amount_received,sweep_status,sweep_tx_id,network_fee,network_fee_payer,amount_net</code></pre></div>
+<p><code>network_fee</code> and <code>network_fee_payer</code> are empty when no fee applies.</p>
+<p>Cells that start with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, a tab or a carriage return get a leading <code>&#39;</code>, so spreadsheets don&#39;t run them as formulas.</p>
+<h2 id="webhook-log"><a class="anchor" href="#webhook-log" aria-hidden="true" tabindex="-1">#</a>Webhook log</h2>
+<h3 id="list-webhook-events"><a class="anchor" href="#list-webhook-events" aria-hidden="true" tabindex="-1">#</a>List webhook events</h3>
+<p><code>GET /api/v1/webhooks</code></p>
+<p>The project&#39;s last 50 events.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;object&quot;: &quot;list&quot;,
+  &quot;configured&quot;: true,
+  &quot;data&quot;: [
+    {
+      &quot;id&quot;: &quot;evt_8wKq0b1Lr2mN3pQ4sT5uV6&quot;,
+      &quot;invoice_id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+      &quot;project_id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;,
+      &quot;type&quot;: &quot;invoice.paid&quot;,
+      &quot;status&quot;: &quot;delivered&quot;,
+      &quot;attempts&quot;: 1,
+      &quot;next_attempt_at&quot;: &quot;2026-12-04T07:04:10.150Z&quot;,
+      &quot;last_status_code&quot;: 200,
+      &quot;last_error&quot;: null,
+      &quot;created_at&quot;: &quot;2026-12-04T07:04:10.150Z&quot;,
+      &quot;delivered_at&quot;: &quot;2026-12-04T07:04:10.410Z&quot;
+    }
+  ]
+}</code></pre></div>
+<p><code>status</code> is <code>pending</code> (waiting for its next attempt), <code>delivered</code> or <code>failed</code> (gave up). <code>configured</code> is false when the project has no webhook URL.</p>
+<h3 id="retry-an-event"><a class="anchor" href="#retry-an-event" aria-hidden="true" tabindex="-1">#</a>Retry an event</h3>
+<p><code>POST /api/v1/webhooks/:id/retry</code></p>
+<p>Re-queues the event for delivery now, whatever its status. Returns <code>{ &quot;ok&quot;: true }</code>, or <code>404 not_found</code>. The current webhook URL and secret are used.</p>
+<h3 id="send-a-test-event"><a class="anchor" href="#send-a-test-event" aria-hidden="true" tabindex="-1">#</a>Send a test event</h3>
+<p><code>POST /api/v1/webhooks/test</code></p>
+<p>Sends a signed <code>ping</code> event to the project&#39;s webhook URL right away and reports the result. Nothing is stored or retried.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;ok&quot;: true, &quot;status&quot;: 200, &quot;error&quot;: null }</code></pre></div>
+<p>Without a webhook URL: <code>{ &quot;ok&quot;: false, &quot;status&quot;: null, &quot;error&quot;: &quot;No webhook URL configured.&quot; }</code>.</p>
+<h2 id="account"><a class="anchor" href="#account" aria-hidden="true" tabindex="-1">#</a>Account</h2>
+<p><code>GET /api/v1/account</code></p>
+<p>The project the key belongs to.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;,
+  &quot;object&quot;: &quot;project&quot;,
+  &quot;name&quot;: &quot;Shop&quot;,
+  &quot;status&quot;: &quot;active&quot;,
+  &quot;network&quot;: &quot;mainnet&quot;,
+  &quot;pay_address&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+  &quot;token&quot;: { &quot;contract&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;, &quot;symbol&quot;: &quot;USDT&quot;, &quot;decimals&quot;: 6 },
+  &quot;webhook_url&quot;: &quot;https://shop.example/webhooks/qirsh&quot;,
+  &quot;brand_color&quot;: &quot;#007a3d&quot;,
+  &quot;invoice_ttl_minutes&quot;: 30,
+  &quot;simulation_enabled&quot;: false,
+  &quot;env_managed&quot;: false,
+  &quot;created_at&quot;: &quot;2026-11-20T10:00:00.000Z&quot;,
+  &quot;deposit_mode&quot;: &quot;amount&quot;,
+  &quot;forwarder_factory&quot;: null,
+  &quot;sweep_fee&quot;: &quot;0&quot;,
+  &quot;sweep_fee_is_default&quot;: true,
+  &quot;sweep_fee_payer&quot;: &quot;merchant&quot;,
+  &quot;fee_collector&quot;: null
+}</code></pre></div>
+<p><code>sweep_fee</code> is the network fee new forwarder invoices of this project get, <code>sweep_fee_is_default</code> is <code>true</code> while it follows the gateway&#39;s <code>SWEEP_FEE_DEFAULT</code>, and <code>fee_collector</code> is the operator&#39;s collector on this network. The fee is charged only while <code>fee_collector</code> is set and only in forwarder mode. The webhook secret and key hashes are never returned.</p>
+<h2 id="public-routes"><a class="anchor" href="#public-routes" aria-hidden="true" tabindex="-1">#</a>Public routes</h2>
+<p>These need no API key.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GET</code></td>
+<td><code>/pay/:id</code></td>
+<td>The hosted checkout (HTML). <code>?lang=en</code> or <code>?lang=ar</code> picks the language. Unknown ids get a 404 page</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/pay/:id/status</code></td>
+<td>The invoice as the checkout sees it (JSON, below). Rate-limited to 120 per minute</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/pay/:id/qr.svg</code></td>
+<td>QR code of <code>pay_address</code></td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/health</code></td>
+<td>Watcher and sweeper health (below)</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/admin</code></td>
+<td>The dashboard (sign-in page)</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/assets/:file</code></td>
+<td>Static CSS, JS and images from <code>public/</code></td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/</code></td>
+<td>The landing page when <code>LANDING_PAGE=true</code> (default), otherwise a redirect to <code>/admin</code></td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/docs</code>, <code>/docs/:page</code></td>
+<td>This documentation, as HTML</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/legal</code>, <code>/legal/terms</code>, <code>/legal/privacy</code>, <code>/legal/acceptable-use</code>, <code>/legal/disclaimer</code>, <code>/legal/cookies</code>, <code>/legal/payer-notice</code></td>
+<td>The operator&#39;s legal pages, when <code>LEGAL_PAGES=true</code> (default)</td>
+</tr>
+</tbody></table>
+</div>
+<p>HTML pages are served with a strict Content Security Policy (no inline scripts, no third-party origins), <code>X-Content-Type-Options: nosniff</code> and <code>Referrer-Policy: no-referrer</code>.</p>
+<h3 id="get-payidstatus"><a class="anchor" href="#get-payidstatus" aria-hidden="true" tabindex="-1">#</a><code>GET /pay/:id/status</code></h3>
+<p>A subset that is safe to show the payer. It never includes <code>metadata</code>, <code>order_id</code> or <code>project_id</code>.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;,
+  &quot;status&quot;: &quot;pending&quot;,
+  &quot;amount_due&quot;: &quot;49.907423&quot;,
+  &quot;network_fee&quot;: null,
+  &quot;currency&quot;: &quot;USDT&quot;,
+  &quot;network&quot;: &quot;tron&quot;,
+  &quot;pay_address&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
+  &quot;description&quot;: &quot;2x Hoodie&quot;,
+  &quot;expires_at&quot;: &quot;2026-12-04T07:30:52.554Z&quot;,
+  &quot;tx_id&quot;: null,
+  &quot;tx_url&quot;: null,
+  &quot;success_url&quot;: null,
+  &quot;cancel_url&quot;: &quot;https://shop.example/cart&quot;,
+  &quot;deposit_mode&quot;: &quot;amount&quot;,
+  &quot;amount_received&quot;: &quot;0&quot;,
+  &quot;amount_detected&quot;: &quot;0&quot;,
+  &quot;amount_remaining&quot;: &quot;49.907423&quot;,
+  &quot;server_time&quot;: &quot;2026-12-04T07:01:10.000Z&quot;
+}</code></pre></div>
+<p><code>success_url</code> is only filled in once the invoice is paid. In forwarder mode <code>amount_detected</code> includes unconfirmed transfers and <code>amount_remaining</code> is what is still missing. <code>network_fee</code> is <code>{ &quot;amount&quot;: &quot;1.5&quot; }</code> only when the customer pays the fee (it is part of <code>amount_due</code>, and the checkout shows it as a separate line); otherwise <code>null</code>. The collector address is never shown to the payer.</p>
+<h3 id="get-health"><a class="anchor" href="#get-health" aria-hidden="true" tabindex="-1">#</a><code>GET /health</code></h3>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;ok&quot;: true,
+  &quot;watcher&quot;: {
+    &quot;ok&quot;: true,
+    &quot;last_poll_at&quot;: &quot;2026-12-04T07:01:05.000Z&quot;,
+    &quot;last_error&quot;: null,
+    &quot;catching_up&quot;: false,
+    &quot;deposits_unreconciled&quot;: 0
+  },
+  &quot;sweeper&quot;: { &quot;enabled&quot;: false, &quot;ok&quot;: true, &quot;queued&quot;: 0, &quot;in_flight&quot;: 0, &quot;failed&quot;: 0, &quot;held&quot;: 0 }
+}</code></pre></div>
+<p>Status <code>200</code> while the chain watcher works, <code>503</code> when polling has been failing for more than 5 poll intervals (at least 2 minutes). <code>last_error</code> says why. The HTTP status depends on the watcher only. In forwarder mode the <code>sweeper</code> counts show queued, in-flight, failed and held sweeps.</p>
+<h2 id="the-dashboard-api"><a class="anchor" href="#the-dashboard-api" aria-hidden="true" tabindex="-1">#</a>The dashboard API</h2>
+<p><code>/dashboard/api/*</code> is the dashboard&#39;s own API. It uses the <code>tg_session</code> cookie from <code>POST /dashboard/api/login</code>, and every request that changes something must also send the header <code>X-Qirsh-CSRF: 1</code> (else <code>403 csrf</code>). It changes with the dashboard. Don&#39;t build store integrations on it. Use <code>/api/v1</code> with an API key.</p>
+<p>The routes below are documented because operators script them or meet their errors in the dashboard. Paths are relative to <code>/dashboard/api</code>. <code>/admin/*</code> routes answer <code>403</code> to members.</p>
+<h3 id="password-re-entry"><a class="anchor" href="#password-re-entry" aria-hidden="true" tabindex="-1">#</a>Password re-entry</h3>
+<p>Dangerous actions need the signed-in user to have re-entered their password in the last 5 minutes:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Route</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Change a project&#39;s wallet</td>
+<td><code>POST /admin/projects/:pid/wallet</code></td>
+</tr>
+<tr>
+<td>Change a project&#39;s network or deposit mode, or disable it</td>
+<td><code>PATCH /projects/:pid/settings</code> or <code>PATCH /admin/projects/:pid</code></td>
+</tr>
+<tr>
+<td>Rotate the webhook secret</td>
+<td><code>POST /projects/:pid/webhook-secret/rotate</code></td>
+</tr>
+<tr>
+<td>Revoke a project&#39;s last active API key</td>
+<td><code>DELETE /projects/:pid/keys/:kid</code></td>
+</tr>
+<tr>
+<td>Change a user&#39;s role, or disable a user</td>
+<td><code>PATCH /admin/users/:uid</code></td>
+</tr>
+<tr>
+<td>Reset a user&#39;s password</td>
+<td><code>POST /admin/users/:uid/reset-password</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>Without a fresh password these answer:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;error&quot;: { &quot;code&quot;: &quot;reauth_required&quot;, &quot;message&quot;: &quot;Confirm your password to continue.&quot; } }</code></pre></div>
+<p>with status <code>403</code>. The dashboard then asks for the password and retries.</p>
+<p><code>POST /me/reauth</code> opens the window. It is rate-limited to 10 attempts a minute.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;password&quot;: &quot;correct horse battery staple&quot; }</code></pre></div>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;ok&quot;: true, &quot;reauth_until&quot;: &quot;2026-12-05T18:33:10.000Z&quot;, &quot;window_seconds&quot;: 300 }</code></pre></div>
+<p>A wrong password answers <code>401 invalid_credentials</code> and is written to the activity log. The window belongs to the session that opened it and ends at sign-out, session expiry or a password change.</p>
+<p><code>GET /me/reauth</code> tells whether the session is inside the window:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;fresh&quot;: true, &quot;reauth_until&quot;: &quot;2026-12-05T18:33:10.000Z&quot; }</code></pre></div>
+<h3 id="change-a-projects-wallet"><a class="anchor" href="#change-a-projects-wallet" aria-hidden="true" tabindex="-1">#</a>Change a project&#39;s wallet</h3>
+<p><code>POST /admin/projects/:pid/wallet</code> (admins, fresh password)</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{ &quot;merchant_address&quot;: &quot;TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH&quot;, &quot;confirm_suffix&quot;: &quot;WYdH&quot; }</code></pre></div>
+<p><code>confirm_suffix</code> is the last 4 characters of the new address, typed by the admin. Only the public address is sent: when the dashboard generates the wallet, the phrase and the private key stay in the browser. The body takes no other fields.</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;project&quot;: { &quot;id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;, &quot;object&quot;: &quot;project&quot;, &quot;pay_address&quot;: &quot;TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH&quot; },
+  &quot;previous_address&quot;: &quot;TQnuBBKVUiSA6bNfnJvqvmiX2K5U4LP3cn&quot;,
+  &quot;note&quot;: &quot;New invoices pay the new wallet. Invoices created before this change still show the old address.&quot;
+}</code></pre></div>
+<p><code>project</code> is the full project object, shortened here. For a forwarder project the note says that invoices created before the change keep deposit addresses that can only sweep to the old wallet.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Code</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>400</td>
+<td><code>confirmation_mismatch</code></td>
+<td><code>confirm_suffix</code> is not the last 4 characters of <code>merchant_address</code></td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>invalid_request</code></td>
+<td>Not a valid TRON address (the checksum is checked), or an unknown field</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>reauth_required</code></td>
+<td>No password re-entry in the last 5 minutes</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>unchanged</code></td>
+<td>The address is already the project&#39;s wallet</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>env_managed</code></td>
+<td>The single-store project: change <code>MERCHANT_ADDRESS</code> instead</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>wallet_in_use</code></td>
+<td>Another active project uses this wallet on the same network</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>wallet_is_fee_collector</code></td>
+<td>The address is the operator&#39;s fee collector</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>forwarder_requirements</code></td>
+<td>A forwarder project, and the new wallet fails a forwarder check (the failing checks are in <code>error.checks</code>)</td>
+</tr>
+</tbody></table>
+</div>
+<p>The change is recorded in the activity log as <code>project.wallet_changed</code>.</p>
+<h3 id="activity-log"><a class="anchor" href="#activity-log" aria-hidden="true" tabindex="-1">#</a>Activity log</h3>
+<p><code>GET /admin/audit</code> (admins) returns the whole log, newest first. Query: <code>limit</code> (1 to 500, default 100), <code>project_id</code>, and <code>before</code> (an ISO 8601 time, for paging).</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;object&quot;: &quot;list&quot;,
+  &quot;data&quot;: [
+    {
+      &quot;id&quot;: &quot;aud_x2Lr9QpTn4Vb7KcM&quot;,
+      &quot;created_at&quot;: &quot;2026-12-05T18:28:41.000Z&quot;,
+      &quot;actor&quot;: { &quot;id&quot;: &quot;usr_7hQ2mVx9Lb3Rk8Tn&quot;, &quot;email&quot;: &quot;admin@example.com&quot; },
+      &quot;project_id&quot;: &quot;prj_4mJ0c8vQx1Zr2bTn&quot;,
+      &quot;action&quot;: &quot;project.wallet_changed&quot;,
+      &quot;target&quot;: null,
+      &quot;old&quot;: &quot;TQnuBBKVUiSA6bNfnJvqvmiX2K5U4LP3cn&quot;,
+      &quot;new&quot;: &quot;TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH&quot;,
+      &quot;ip&quot;: &quot;203.0.113.7&quot;
+    }
+  ]
+}</code></pre></div>
+<p><code>GET /projects/:pid/audit</code> returns one project&#39;s entries to its members and to admins. <code>limit</code> is 1 to 200, default 50. Members do not see <code>ip</code>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>action</code></th>
+<th>Recorded when</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>project.created</code></td>
+<td>A project is created (<code>new</code> is the network and wallet)</td>
+</tr>
+<tr>
+<td><code>project.wallet_changed</code>, <code>project.network_changed</code>, <code>project.deposit_mode_changed</code>, <code>project.status_changed</code></td>
+<td>One of these settings changes</td>
+</tr>
+<tr>
+<td><code>project.sweep_fee_changed</code>, <code>project.sweep_fee_payer_changed</code></td>
+<td>The project&#39;s network fee or its payer changes. The fee is in base units; <code>null</code> means it follows <code>SWEEP_FEE_DEFAULT</code></td>
+</tr>
+<tr>
+<td><code>project.webhook_secret_rotated</code></td>
+<td>The webhook secret is rotated (the secret itself is never recorded)</td>
+</tr>
+<tr>
+<td><code>project.api_key_revoked</code></td>
+<td>An API key is revoked (<code>target</code> is the key id, <code>old</code> its prefix)</td>
+</tr>
+<tr>
+<td><code>user.role_changed</code>, <code>user.disabled</code>, <code>user.enabled</code>, <code>user.password_reset</code></td>
+<td>A user is changed by an admin (<code>target</code> is their email)</td>
+</tr>
+<tr>
+<td><code>auth.reauth_failed</code></td>
+<td>A wrong password on a password re-entry</td>
+</tr>
+</tbody></table>
+</div>
+<p>The log never stores secrets. It refuses any value shaped like a private key, an API key or a webhook secret. Entries are kept until the operator deletes them from the database.</p>
+<h3 id="network-fee-settings"><a class="anchor" href="#network-fee-settings" aria-hidden="true" tabindex="-1">#</a>Network fee settings</h3>
+<p><code>PATCH /projects/:pid/settings</code> and <code>PATCH /admin/projects/:pid</code> take <code>sweep_fee</code> (a decimal string, or <code>null</code> to follow <code>SWEEP_FEE_DEFAULT</code>) and <code>sweep_fee_payer</code> (<code>merchant</code> or <code>customer</code>) from admins. <code>PUT /admin/settings</code> with <code>{ &quot;trx_usdt_rate&quot;: &quot;0.28&quot; }</code> (or <code>null</code>) sets the TRX price used for the fee recommendation, and <code>GET /admin/forwarder</code> returns the fee wallet status and the per-project fee report. Examples are in <a href="/docs/network-fees#settings">Network fees</a>.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/integration"><span>Previous</span>Integration guide</a>
+      <a class="pager-next" href="/docs/webhooks"><span>Next</span>Webhooks</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/api.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#authentication">Authentication</a></li><li><a href="#errors">Errors</a></li><li><a href="#rate-limits">Rate limits</a></li><li><a href="#the-invoice-object">The invoice object</a></li><li><a href="#invoices">Invoices</a></li><li><a href="#stats">Stats</a></li><li><a href="#transfers">Transfers</a></li><li><a href="#export">Export</a></li><li><a href="#webhook-log">Webhook log</a></li><li><a href="#account">Account</a></li><li><a href="#public-routes">Public routes</a></li><li><a href="#the-dashboard-api">The dashboard API</a></li></ul></aside>
+</div>
+</body>
+</html>
