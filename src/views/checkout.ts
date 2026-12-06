@@ -19,7 +19,9 @@ const BG = `<div class="bg"><div class="orb orb-a"></div><div class="orb orb-b">
 export function checkoutPage(config: CheckoutContext, inv: PublicInvoice, i18n: Translator) {
   const { t } = i18n;
   const forwarder = inv.deposit_mode === "forwarder";
-  const [whole, frac = ""] = inv.amount_due.split(".");
+  const partial = forwarder && inv.status === "pending" && inv.amount_detected !== "0";
+  // After a partial payment the big number is what is still due, since that is what the customer sends next.
+  const [whole, frac = ""] = (partial ? inv.amount_remaining : inv.amount_due).split(".");
   // Amount mode: highlight the trailing "fingerprint" digits that identify this payment.
   // Forwarder mode: the address identifies the payment, so the amount is shown round (at least two decimals).
   const fracShown = forwarder ? frac.padEnd(Math.min(config.token.decimals, 2), "0") : frac.padEnd(Math.min(config.token.decimals, 6), "0");
@@ -29,7 +31,6 @@ export function checkoutPage(config: CheckoutContext, inv: PublicInvoice, i18n: 
   const roundAmount = forwarder ? `${whole}${fracShown ? `.${fracShown}` : ""}` : inv.amount_due;
   const isTestnet = config.network !== "mainnet";
   const symbol = inv.currency;
-  const partial = forwarder && inv.status === "pending" && inv.amount_detected !== "0";
 
   const body = `
 ${BG}
@@ -44,7 +45,7 @@ ${BG}
 
     <div class="view view-pay">
       ${inv.description ? `<p class="desc">${esc(inv.description)}</p>` : ""}
-      <div class="amount-label">${esc(t(forwarder ? "sendAmount" : "sendExactly"))}</div>
+      <div class="amount-label" id="amount-label">${esc(t(partial ? "sendRemaining" : forwarder ? "sendAmount" : "sendExactly"))}</div>
       <button class="amount" id="amount-btn" dir="ltr" data-copy="${esc(partial ? inv.amount_remaining : inv.amount_due)}" title="${esc(t("copyAmount"))}">
         <span class="num">${esc(whole)}${fracShown ? `.<span>${esc(head)}</span>${tail ? `<mark>${esc(tail)}</mark>` : ""}` : ""}</span>
         <span class="ccy">${esc(symbol)}</span>
@@ -56,7 +57,7 @@ ${BG}
       </div>
       ${inv.network_fee ? `<p class="fee-line">${esc(t("networkFee", { amount: inv.network_fee.amount, symbol }))}</p>` : ""}
       <p class="partial" id="partial" role="status"${partial ? "" : " hidden"}>${
-        partial ? esc(t("partialReceived", { received: inv.amount_detected, amount: roundAmount, symbol, remaining: inv.amount_remaining })) : ""
+        partial ? esc(t("partialReceived", { received: inv.amount_detected, amount: inv.amount_due, symbol, remaining: inv.amount_remaining })) : ""
       }</p>
       <p class="hint">${esc(forwarder ? t("hintForwarder", { amount: roundAmount, symbol }) : t("hint"))}</p>
 

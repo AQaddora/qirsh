@@ -221,6 +221,11 @@ describe("forwarder mode: payments", () => {
     expect(t.invoices.get(inv.id)).toMatchObject({ status: "pending", amount_received: 40_000_000 });
     const pub = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}/status` })).json();
     expect(pub).toMatchObject({ amount_received: "40", amount_remaining: "10" });
+    // The checkout's big number is what is still due, and the banner keeps the total.
+    const page = (await t.app.inject({ method: "GET", url: `/pay/${inv.id}` })).body;
+    expect(page).toContain("Still to send");
+    expect(page).toMatch(/<span class="num">10\.<span>00<\/span><\/span>/);
+    expect(page).toContain("Received 40 of 50");
     await t.sweeper.tick();
     expect(t.chain.estimates).toHaveLength(0); // an open invoice waits for its top-up
 

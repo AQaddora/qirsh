@@ -71,7 +71,14 @@
     banner.hidden = !show;
     if (show) {
       banner.textContent = t("partialReceived", { received: data.amount_detected, amount: data.amount_due, symbol: data.currency, remaining });
-      document.getElementById("amount-btn").dataset.copy = remaining;
+      const btn = document.getElementById("amount-btn");
+      btn.dataset.copy = remaining;
+      // The big number becomes what is still due; at least two decimals, like the server renders it.
+      const [w, f = ""] = remaining.split(".");
+      const num = btn.querySelector(".num");
+      num.textContent = "";
+      num.append(`${w}.`, Object.assign(document.createElement("span"), { textContent: f.padEnd(2, "0") }));
+      document.getElementById("amount-label").textContent = t("sendRemaining");
     }
   };
   const render = (data) => {
