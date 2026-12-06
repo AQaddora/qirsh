@@ -1,4 +1,4 @@
-# TronGate forwarder contracts
+# Qirsh forwarder contracts
 
 Two small contracts behind forwarder mode (one deposit address per invoice). The design and its reasoning are in
 `docs/design/forwarders.md`: section 1 for the basics and section 11 for this version (v2), which adds an optional
@@ -71,7 +71,7 @@ There are two links to check: the sources to the artifact, and the artifact to t
 1. **Sources to artifact.** `node scripts/compile-contracts.mjs --check` compiles the `.sol` files with the fixed
    settings and compares the result with `artifacts/forwarders.json`.
 2. **Artifact to chain.** `npm run admin -- verify-factory --network <mainnet|nile|shasta> <factory address>`
-   (in Docker: `docker compose exec trongate node dist/cli.js verify-factory …`). It asks a solidity (final) node and
+   (in Docker: `docker compose exec qirsh node dist/cli.js verify-factory …`). It asks a solidity (final) node and
    requires all of the following, then records the factory in the database:
    - the factory's runtime code equals the artifact's `deployedBytecode` once the bytes listed in `immutableRanges` are
      zeroed in both (solc leaves immutables as zeros in its output; the chain has the real values there);
@@ -110,7 +110,7 @@ Tronscan before you enable a project with it.
 
 ## Deploying the factory
 
-The factory is ownerless and stateless, so one deployment per network can serve any number of TronGate installs, and
+The factory is ownerless and stateless, so one deployment per network can serve any number of Qirsh installs, and
 whoever deploys it gains no control over it. No canonical address is built into `src/config.ts` yet, so for now each
 operator deploys their own or verifies one they trust.
 
@@ -123,7 +123,7 @@ operator deploys their own or verifies one they trust.
    final, and runs the verification above. `--force` is needed when a factory is already configured for that
    network.
 3. Add the printed line (for example `FORWARDER_FACTORY_NILE=T…`) to the environment and restart.
-4. Before mainnet, go through the Nile checks in `skills/trongate-test-payments/SKILL.md`.
+4. Before mainnet, go through the Nile checks in `skills/qirsh-test-payments/SKILL.md`.
 
 ## Flushing by hand on Tronscan
 

@@ -1,21 +1,21 @@
 # Node.js / Express
 
 ```bash
-npm i express   # SDK: copy sdk/src/index.ts from the TronGate repo, or `npm i <path-to-repo>/sdk`
+npm i express   # SDK: copy sdk/src/index.ts from the Qirsh repo, or `npm i <path-to-repo>/sdk`
 ```
 
 ```js
 import express from "express";
-import { TronGate, constructWebhookEvent } from "trongate-sdk";
+import { Qirsh, constructWebhookEvent } from "qirsh-sdk";
 
 const app = express();
-const tg = new TronGate({ baseUrl: process.env.TRONGATE_URL, apiKey: process.env.TRONGATE_API_KEY });
+const tg = new Qirsh({ baseUrl: process.env.QIRSH_URL, apiKey: process.env.QIRSH_API_KEY });
 
 // 1) Webhook FIRST, with a raw body parser, BEFORE app.use(express.json())
-app.post("/webhooks/trongate", express.raw({ type: "application/json" }), async (req, res) => {
+app.post("/webhooks/qirsh", express.raw({ type: "application/json" }), async (req, res) => {
   let event;
   try {
-    event = constructWebhookEvent(req.body, req.headers["trongate-signature"], process.env.TRONGATE_WEBHOOK_SECRET);
+    event = constructWebhookEvent(req.body, req.headers["qirsh-signature"], process.env.QIRSH_WEBHOOK_SECRET);
   } catch {
     return res.status(400).send("invalid signature");
   }
@@ -55,7 +55,7 @@ app.post("/checkout/:orderId/usdt", async (req, res, next) => {
       success_url: `${process.env.STORE_URL}/orders/${order.id}`,
       cancel_url: `${process.env.STORE_URL}/cart`,
     });
-    await db.orders.update(order.id, { trongateInvoiceId: invoice.id, status: "awaiting_payment" });
+    await db.orders.update(order.id, { qirshInvoiceId: invoice.id, status: "awaiting_payment" });
     res.redirect(303, invoice.checkout_url);
   } catch (err) { next(err); }
 });
@@ -63,4 +63,4 @@ app.post("/checkout/:orderId/usdt", async (req, res, next) => {
 
 Note: amounts in webhooks are normalised decimal strings (`"49.90"` arrives as `"49.9"`). Always compare as integer cents, as above.
 
-A complete runnable example lives in `examples/node-store/server.mjs` in the TronGate repo.
+A complete runnable example lives in `examples/node-store/server.mjs` in the Qirsh repo.

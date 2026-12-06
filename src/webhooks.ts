@@ -7,7 +7,7 @@ import type { InvoiceEventType, InvoiceRow } from "./invoices.js";
 import type { ProjectService } from "./projects.js";
 import { invoiceToJson } from "./serialize.js";
 
-export const SIGNATURE_HEADER = "TronGate-Signature";
+export const SIGNATURE_HEADER = "Qirsh-Signature";
 const BACKOFF_SECONDS = [10, 30, 120, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 24 * 3600];
 const DELIVERED_EVENTS: InvoiceEventType[] = ["invoice.confirming", "invoice.paid", "invoice.expired", "invoice.swept"];
 
@@ -138,9 +138,9 @@ export class WebhookDispatcher {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "user-agent": "TronGate-Webhooks/1.0",
+          "user-agent": "Qirsh-Webhooks/1.0",
           [SIGNATURE_HEADER]: signPayload(payload, project.webhook_secret),
-          "TronGate-Event-Id": id,
+          "Qirsh-Event-Id": id,
         },
         body: payload,
         redirect: "manual",
@@ -170,9 +170,9 @@ export class WebhookDispatcher {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "user-agent": "TronGate-Webhooks/1.0",
+          "user-agent": "Qirsh-Webhooks/1.0",
           [SIGNATURE_HEADER]: signPayload(evt.payload, project.webhook_secret),
-          "TronGate-Event-Id": evt.id,
+          "Qirsh-Event-Id": evt.id,
         },
         body: evt.payload,
         redirect: "manual",

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Each section gives the symptom, the usual causes and the fix. Logs come from `docker compose logs -f trongate`, or from your process manager (`journalctl -u trongate -f` under systemd).
+Each section gives the symptom, the usual causes and the fix. Logs come from `docker compose logs -f qirsh`, or from your process manager (`journalctl -u qirsh -f` under systemd).
 
 ## The server exits at boot with "Invalid configuration"
 
@@ -205,7 +205,7 @@ The dashboard derives the wallet at `m/44'/195'/0'/0/0`, the path TronLink and T
 
 ## I can't sign in to the dashboard
 
-- **Lost password.** On the server: `npm run admin -- reset-password you@example.com` (in Docker: `docker compose exec trongate node dist/cli.js reset-password you@example.com`). It prints a new password and signs the user out everywhere.
+- **Lost password.** On the server: `npm run admin -- reset-password you@example.com` (in Docker: `docker compose exec qirsh node dist/cli.js reset-password you@example.com`). It prints a new password and signs the user out everywhere.
 - **No admin yet.** Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` and restart, or run `npm run admin -- create-admin you@example.com`.
 - **Sign-in seems to work, then you are signed out at once.** `PUBLIC_URL` starts with `https://`, so the session cookie is marked `Secure`, but you opened the dashboard over plain `http://`. Use the HTTPS address, or set `PUBLIC_URL=http://localhost:8080` for local use.
 - **"Rate limit exceeded" (HTTP 429).** Sign-in allows 10 attempts per minute per IP. Behind a proxy without `TRUST_PROXY=true`, every user shares the proxy's IP. Set `TRUST_PROXY=true` when (and only when) a proxy you control sits in front.

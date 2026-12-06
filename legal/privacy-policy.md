@@ -1,5 +1,5 @@
 <!-- template-note:start -->
-> **Template, not legal advice.** This is a starting point for operators of a TronGate instance. It was not written by a lawyer: have it reviewed by a lawyer in your jurisdiction (in particular for data protection law), check that it matches how you run your server, and fill in every placeholder.
+> **Template, not legal advice.** This is a starting point for operators of a Qirsh instance. It was not written by a lawyer: have it reviewed by a lawyer in your jurisdiction (in particular for data protection law), check that it matches how you run your server, and fill in every placeholder.
 <!-- template-note:end -->
 
 # Privacy Policy
@@ -10,7 +10,7 @@ This policy explains what data the payment gateway that {{OPERATOR_NAME}} ("we")
 
 ## Who is responsible for what
 
-TronGate, the software, is open-source code published by its author, an individual, under the MIT license. It is provided "as is", with no warranty and no liability. In that role the author runs no instance, sees no instance's data, and has no service relationship with anyone who uses an instance of TronGate or pays through one. Whoever runs {{SERVICE_URL}} does so as its operator, even if they also wrote the software. As author, they receive none of the data described here.
+Qirsh, the software, is open-source code published by its author, an individual, under the MIT license. It is provided "as is", with no warranty and no liability. In that role the author runs no instance, sees no instance's data, and has no service relationship with anyone who uses an instance of Qirsh or pays through one. Whoever runs {{SERVICE_URL}} does so as its operator, even if they also wrote the software. As author, they receive none of the data described here.
 
 This instance is run by {{OPERATOR_NAME}}, the operator. The operator alone is responsible for it: its server, configuration, fees, security and support, the merchants and users it accepts, and the operator's own legal compliance, including anti-money-laundering and know-your-customer checks, sanctions screening and tax. The operator is the "we" in this policy.
 

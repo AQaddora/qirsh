@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Network fees (forwarder mode) · TronGate docs</title>
+<title>Network fees (forwarder mode) · Qirsh docs</title>
 <meta name="description" content="In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. That is an estimated 11 to 13 TRX per sweep at…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -96,7 +96,7 @@
 </tbody></table>
 </div>
 <p>In the dashboard: Project → <em>Settings</em> → <em>How customers pay</em> → <em>Network fee</em>. Enter the fee (leave it empty to follow the default), choose who pays, and press <strong>Save fee</strong>. Members see the fee and who pays it on the same card, read-only.</p>
-<p>Through the <a href="/docs/api#the-dashboard-api">dashboard API</a> (an admin&#39;s session cookie and the header <code>X-TronGate-CSRF: 1</code>):</p>
+<p>Through the <a href="/docs/api#the-dashboard-api">dashboard API</a> (an admin&#39;s session cookie and the header <code>X-Qirsh-CSRF: 1</code>):</p>
 <div class="code" data-lang="http"><pre><code class="language-http">PATCH /dashboard/api/projects/prj_4mJ0c8vQx1Zr2bTn/settings
 Content-Type: application/json
 
@@ -251,7 +251,7 @@ Content-Type: application/json
 <li>a <strong>recommended fee</strong>: that average at your TRX price, rounded up. It needs at least one confirmed sweep and a TRX price;</li>
 <li>per project: the fee, who pays it, the number of sweeps, the fees collected, the TRX spent on its sweeps (including failed ones) and what that TRX is worth at your price, marked <em>covered</em> or <em>below cost</em>.</li>
 </ul>
-<p>TronGate asks no price service. Enter the TRX price on that tab (for example <code>0.28</code> USDT per TRX), or set <code>TRX_USDT_RATE</code>. The value from the tab wins; clearing it falls back to <code>TRX_USDT_RATE</code>. The recommendation is the bare average cost: add your own margin for energy price changes.</p>
+<p>Qirsh asks no price service. Enter the TRX price on that tab (for example <code>0.28</code> USDT per TRX), or set <code>TRX_USDT_RATE</code>. The value from the tab wins; clearing it falls back to <code>TRX_USDT_RATE</code>. The recommendation is the bare average cost: add your own margin for energy price changes.</p>
 <p>The same data is available to admins as JSON:</p>
 <div class="code" data-lang="http"><pre><code class="language-http">PUT /dashboard/api/admin/settings
 Content-Type: application/json
@@ -289,9 +289,9 @@ Content-Type: application/json
 }</code></pre></div>
 <p>Measure the real cost on Nile before you choose a mainnet fee.</p>
 <h2 id="invoices-from-before-sweep-fees-v1"><a class="anchor" href="#invoices-from-before-sweep-fees-v1" aria-hidden="true" tabindex="-1">#</a>Invoices from before sweep fees (v1)</h2>
-<p>Sweep fees need version 2 of the forwarder contracts. A v1 factory and its addresses use a different salt scheme, and this version of TronGate signs no v1 call.</p>
+<p>Sweep fees need version 2 of the forwarder contracts. A v1 factory and its addresses use a different salt scheme, and this version of Qirsh signs no v1 call.</p>
 <ul>
-<li><p>Forwarder invoices created before the upgrade have <code>forwarder.version: 1</code>. Payments to them are still detected and settled. The gateway never sweeps them: they are held with &quot;this deposit address belongs to the previous contract version; flush it by hand through its factory&quot;. <strong>Sweep now</strong>, <strong>force</strong> and <strong>Recover</strong> answer <code>409 legacy_forwarder</code>. Their funds stay safe at the address. Anyone can move them to the project wallet with the v1 factory&#39;s <code>flush(destination, salt, token)</code> on Tronscan, as described in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>.</p>
+<li><p>Forwarder invoices created before the upgrade have <code>forwarder.version: 1</code>. Payments to them are still detected and settled. The gateway never sweeps them: they are held with &quot;this deposit address belongs to the previous contract version; flush it by hand through its factory&quot;. <strong>Sweep now</strong>, <strong>force</strong> and <strong>Recover</strong> answer <code>409 legacy_forwarder</code>. Their funds stay safe at the address. Anyone can move them to the project wallet with the v1 factory&#39;s <code>flush(destination, salt, token)</code> on Tronscan, as described in <a href="https://github.com/AQaddora/qirsh/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>.</p>
 </li>
 <li><p>A v1 factory fails verification, so no new address is derived from it. After upgrading, deploy a v2 factory and point the environment at it:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- deploy-factory --network nile --force
@@ -319,7 +319,7 @@ Content-Type: application/json
       <a class="pager-prev" href="/docs/operator-guide"><span>Previous</span>Operator guide</a>
       <a class="pager-next" href="/docs/integration"><span>Next</span>Integration guide</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/network-fees.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/network-fees.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#how-it-works-in-one-paragraph">How it works in one paragraph</a></li><li><a href="#settings">Settings</a></li><li><a href="#fees-apply-to-new-invoices-only">Fees apply to new invoices only</a></li><li><a href="#invoice-fields">Invoice fields</a></li><li><a href="#worked-examples">Worked examples</a></li><li><a href="#rules-and-limits">Rules and limits</a></li><li><a href="#choosing-a-fee-the-fee-wallet-tab">Choosing a fee: the Fee wallet tab</a></li><li><a href="#invoices-from-before-sweep-fees-v1">Invoices from before sweep fees (v1)</a></li><li><a href="#recovering-an-address-with-a-fee">Recovering an address with a fee</a></li><li><a href="#what-the-store-checks">What the store checks</a></li><li><a href="#who-charges-this-fee">Who charges this fee</a></li></ul></aside>
 </div>

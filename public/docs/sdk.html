@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Node SDK · TronGate docs</title>
+<title>Node SDK · Qirsh docs</title>
 <meta name="description" content="The repo ships a small client for Node.js in sdk/. It is one TypeScript file with no dependencies and runs on Node 18 or later. It wraps the invoice…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -36,21 +36,21 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="node-sdk">Node SDK</h1>
-<p>The repo ships a small client for Node.js in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/sdk/src/index.ts" rel="noopener noreferrer"><code>sdk/</code></a>. It is one TypeScript file with no dependencies and runs on Node 18 or later. It wraps the invoice endpoints and the webhook signature check.</p>
+<p>The repo ships a small client for Node.js in <a href="https://github.com/AQaddora/qirsh/blob/main/sdk/src/index.ts" rel="noopener noreferrer"><code>sdk/</code></a>. It is one TypeScript file with no dependencies and runs on Node 18 or later. It wraps the invoice endpoints and the webhook signature check.</p>
 <p>It is not published to npm yet. Use it in one of two ways:</p>
 <ul>
-<li><strong>Vendor it.</strong> Copy <code>sdk/src/index.ts</code> into your project (for example <code>src/lib/trongate.ts</code>). It is about 200 lines.</li>
+<li><strong>Vendor it.</strong> Copy <code>sdk/src/index.ts</code> into your project (for example <code>src/lib/qirsh.ts</code>). It is about 200 lines.</li>
 <li><strong>Build it</strong> from a checkout of the repo and install it by path:</li>
 </ul>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run build --prefix sdk          # writes sdk/dist/index.js and index.d.ts
-npm install /path/to/trongate/sdk   # the package name is trongate-sdk</code></pre></div>
-<p>The examples below import from <code>trongate-sdk</code>. Adjust the path if you vendored the file.</p>
+npm install /path/to/qirsh/sdk   # the package name is qirsh-sdk</code></pre></div>
+<p>The examples below import from <code>qirsh-sdk</code>. Adjust the path if you vendored the file.</p>
 <h2 id="client"><a class="anchor" href="#client" aria-hidden="true" tabindex="-1">#</a>Client</h2>
-<div class="code" data-lang="ts"><pre><code class="language-ts">import { TronGate } from &quot;trongate-sdk&quot;;
+<div class="code" data-lang="ts"><pre><code class="language-ts">import { Qirsh } from &quot;qirsh-sdk&quot;;
 
-const tg = new TronGate({
-  baseUrl: process.env.TRONGATE_URL!,   // e.g. &quot;https://pay.example.com&quot;
-  apiKey: process.env.TRONGATE_API_KEY!, // the project&#39;s API key; server-side only
+const tg = new Qirsh({
+  baseUrl: process.env.QIRSH_URL!,   // e.g. &quot;https://pay.example.com&quot;
+  apiKey: process.env.QIRSH_API_KEY!, // the project&#39;s API key; server-side only
   timeoutMs: 15_000,                     // optional, default 15 s
   // fetch: customFetch,                 // optional, defaults to the global fetch
 });</code></pre></div>
@@ -84,23 +84,23 @@ const tg = new TronGate({
 <p><code>createInvoice</code> takes the same fields as the API: <code>amount</code> (a decimal string is safest), <code>order_id</code>, <code>description</code>, <code>metadata</code>, <code>success_url</code>, <code>cancel_url</code>, <code>ttl_minutes</code> and <code>locale</code> (<code>&quot;en&quot;</code> or <code>&quot;ar&quot;</code>). See <a href="/docs/api#create-an-invoice">Create an invoice</a>.</p>
 <p>For other endpoints (transfers, sweeps, exports) call the <a href="/docs/api">API</a> with <code>fetch</code> directly.</p>
 <h3 id="errors"><a class="anchor" href="#errors" aria-hidden="true" tabindex="-1">#</a>Errors</h3>
-<p>Any non-2xx response throws a <code>TronGateError</code> with:</p>
+<p>Any non-2xx response throws a <code>QirshError</code> with:</p>
 <ul>
 <li><code>message</code>: the API&#39;s error message, or <code>HTTP &lt;status&gt;</code></li>
 <li><code>status</code>: the HTTP status</li>
 <li><code>code</code>: the API&#39;s error code, for example <code>order_conflict</code>, <code>invalid_amount</code> or <code>unauthorized</code> (<code>http_error</code> when the body had none)</li>
 </ul>
-<div class="code" data-lang="ts"><pre><code class="language-ts">import { TronGateError } from &quot;trongate-sdk&quot;;
+<div class="code" data-lang="ts"><pre><code class="language-ts">import { QirshError } from &quot;qirsh-sdk&quot;;
 
 try {
   await tg.createInvoice({ amount: order.total, order_id: order.id });
 } catch (err) {
-  if (err instanceof TronGateError &amp;&amp; err.code === &quot;order_conflict&quot;) {
+  if (err instanceof QirshError &amp;&amp; err.code === &quot;order_conflict&quot;) {
     // the order changed price while its invoice is still open
   }
   throw err;
 }</code></pre></div>
-<p>Timeouts reject with the <code>AbortSignal</code> timeout error, not a <code>TronGateError</code>.</p>
+<p>Timeouts reject with the <code>AbortSignal</code> timeout error, not a <code>QirshError</code>.</p>
 <h2 id="webhook-helpers"><a class="anchor" href="#webhook-helpers" aria-hidden="true" tabindex="-1">#</a>Webhook helpers</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -111,7 +111,7 @@ try {
 </thead>
 <tbody><tr>
 <td><code>constructWebhookEvent(rawBody, header, secret, toleranceSeconds = 300)</code></td>
-<td>Verifies the signature and returns the parsed <code>WebhookEvent</code>. Throws <code>TronGateError</code> with code <code>invalid_signature</code> (status 400) on a bad or stale signature. <code>rawBody</code> is a <code>string</code> or <code>Buffer</code>; <code>header</code> may be a string, an array (the first value is used) or undefined</td>
+<td>Verifies the signature and returns the parsed <code>WebhookEvent</code>. Throws <code>QirshError</code> with code <code>invalid_signature</code> (status 400) on a bad or stale signature. <code>rawBody</code> is a <code>string</code> or <code>Buffer</code>; <code>header</code> may be a string, an array (the first value is used) or undefined</td>
 </tr>
 <tr>
 <td><code>verifyWebhookSignature(rawBody, header, secret, toleranceSeconds = 300)</code></td>
@@ -123,13 +123,13 @@ try {
 </tr>
 <tr>
 <td><code>SIGNATURE_HEADER</code></td>
-<td><code>&quot;trongate-signature&quot;</code>, the lower-case header name as Node exposes it</td>
+<td><code>&quot;qirsh-signature&quot;</code>, the lower-case header name as Node exposes it</td>
 </tr>
 </tbody></table>
 </div>
 <p>Pass the raw body exactly as received. Re-serialized JSON will not verify.</p>
 <h2 id="types"><a class="anchor" href="#types" aria-hidden="true" tabindex="-1">#</a>Types</h2>
-<p>The file exports TypeScript types for everything it returns: <code>Invoice</code>, <code>InvoiceStatus</code>, <code>CreateInvoiceParams</code>, <code>WebhookEvent</code>, <code>WebhookEventType</code>, <code>Locale</code> and <code>TronGateOptions</code>. <code>Invoice</code> includes the forwarder fields (<code>deposit_mode</code>, <code>amount_received</code>, <code>sweep</code>, <code>forwarder</code>) and the network fee fields:</p>
+<p>The file exports TypeScript types for everything it returns: <code>Invoice</code>, <code>InvoiceStatus</code>, <code>CreateInvoiceParams</code>, <code>WebhookEvent</code>, <code>WebhookEventType</code>, <code>Locale</code> and <code>QirshOptions</code>. <code>Invoice</code> includes the forwarder fields (<code>deposit_mode</code>, <code>amount_received</code>, <code>sweep</code>, <code>forwarder</code>) and the network fee fields:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -166,16 +166,16 @@ try {
 <p>Fulfil on <code>invoice.paid</code> only, with <code>coversOrderTotal(invoice, order.total)</code>. Use <code>amount_net</code> for your books. See <a href="/docs/network-fees">Network fees</a>.</p>
 <h2 id="express-example"><a class="anchor" href="#express-example" aria-hidden="true" tabindex="-1">#</a>Express example</h2>
 <div class="code" data-lang="ts"><pre><code class="language-ts">import express from &quot;express&quot;;
-import { TronGate, constructWebhookEvent, coversOrderTotal, SIGNATURE_HEADER } from &quot;trongate-sdk&quot;;
+import { Qirsh, constructWebhookEvent, coversOrderTotal, SIGNATURE_HEADER } from &quot;qirsh-sdk&quot;;
 
 const app = express();
-const tg = new TronGate({ baseUrl: process.env.TRONGATE_URL!, apiKey: process.env.TRONGATE_API_KEY! });
+const tg = new Qirsh({ baseUrl: process.env.QIRSH_URL!, apiKey: process.env.QIRSH_API_KEY! });
 
 // Raw body for the webhook, registered before express.json().
-app.post(&quot;/webhooks/trongate&quot;, express.raw({ type: &quot;application/json&quot; }), async (req, res) =&gt; {
+app.post(&quot;/webhooks/qirsh&quot;, express.raw({ type: &quot;application/json&quot; }), async (req, res) =&gt; {
   let event;
   try {
-    event = constructWebhookEvent(req.body, req.headers[SIGNATURE_HEADER], process.env.TRONGATE_WEBHOOK_SECRET!);
+    event = constructWebhookEvent(req.body, req.headers[SIGNATURE_HEADER], process.env.QIRSH_WEBHOOK_SECRET!);
   } catch {
     return res.status(400).send(&quot;invalid signature&quot;);
   }
@@ -201,7 +201,7 @@ app.post(&quot;/checkout/:orderId&quot;, async (req, res, next) =&gt; {
       success_url: `https://shop.example/orders/${order.id}`,
       cancel_url: &quot;https://shop.example/cart&quot;,
     });
-    await db.orders.update(order.id, { trongateInvoiceId: invoice.id });
+    await db.orders.update(order.id, { qirshInvoiceId: invoice.id });
     res.redirect(303, invoice.checkout_url);
   } catch (err) {
     next(err);
@@ -210,9 +210,9 @@ app.post(&quot;/checkout/:orderId&quot;, async (req, res, next) =&gt; {
 <h2 id="nextjs-route-handlers-app-router"><a class="anchor" href="#nextjs-route-handlers-app-router" aria-hidden="true" tabindex="-1">#</a>Next.js route handlers (App Router)</h2>
 <div class="code" data-lang="ts"><pre><code class="language-ts">// app/api/checkout/route.ts
 import { NextResponse } from &quot;next/server&quot;;
-import { TronGate } from &quot;trongate-sdk&quot;;
+import { Qirsh } from &quot;qirsh-sdk&quot;;
 
-const tg = new TronGate({ baseUrl: process.env.TRONGATE_URL!, apiKey: process.env.TRONGATE_API_KEY! });
+const tg = new Qirsh({ baseUrl: process.env.QIRSH_URL!, apiKey: process.env.QIRSH_API_KEY! });
 
 export async function POST(req: Request) {
   const { orderId } = await req.json();
@@ -225,8 +225,8 @@ export async function POST(req: Request) {
   });
   return NextResponse.json({ url: invoice.checkout_url });
 }</code></pre></div>
-<div class="code" data-lang="ts"><pre><code class="language-ts">// app/api/webhooks/trongate/route.ts
-import { constructWebhookEvent, coversOrderTotal } from &quot;trongate-sdk&quot;;
+<div class="code" data-lang="ts"><pre><code class="language-ts">// app/api/webhooks/qirsh/route.ts
+import { constructWebhookEvent, coversOrderTotal } from &quot;qirsh-sdk&quot;;
 
 export const runtime = &quot;nodejs&quot;; // node:crypto is needed
 
@@ -234,7 +234,7 @@ export async function POST(req: Request) {
   const raw = await req.text(); // raw body; don&#39;t call req.json() first
   let event;
   try {
-    event = constructWebhookEvent(raw, req.headers.get(&quot;trongate-signature&quot;), process.env.TRONGATE_WEBHOOK_SECRET!);
+    event = constructWebhookEvent(raw, req.headers.get(&quot;qirsh-signature&quot;), process.env.QIRSH_WEBHOOK_SECRET!);
   } catch {
     return new Response(&quot;invalid signature&quot;, { status: 400 });
   }
@@ -249,16 +249,16 @@ export async function POST(req: Request) {
 }</code></pre></div>
 <p>The browser calls <code>/api/checkout</code> and then sets <code>window.location</code> to the returned URL. The API key never leaves the server.</p>
 <h2 id="a-complete-store"><a class="anchor" href="#a-complete-store" aria-hidden="true" tabindex="-1">#</a>A complete store</h2>
-<p><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/examples/node-store/server.mjs" rel="noopener noreferrer"><code>examples/node-store/server.mjs</code></a> is a one-product shop in about 100 lines with no dependencies besides the built SDK. It creates invoices, verifies webhooks and shows the order page.</p>
+<p><a href="https://github.com/AQaddora/qirsh/blob/main/examples/node-store/server.mjs" rel="noopener noreferrer"><code>examples/node-store/server.mjs</code></a> is a one-product shop in about 100 lines with no dependencies besides the built SDK. It creates invoices, verifies webhooks and shows the order page.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run build --prefix sdk
 cd examples/node-store
-TRONGATE_URL=http://localhost:8080 TRONGATE_API_KEY=... TRONGATE_WEBHOOK_SECRET=... node server.mjs</code></pre></div>
+QIRSH_URL=http://localhost:8080 QIRSH_API_KEY=... QIRSH_WEBHOOK_SECRET=... node server.mjs</code></pre></div>
 
     <nav class="pager" aria-label="Previous and next page">
       <a class="pager-prev" href="/docs/webhooks"><span>Previous</span>Webhooks</a>
       <a class="pager-next" href="/docs/testing"><span>Next</span>Testing</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/sdk.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/sdk.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#client">Client</a></li><li><a href="#webhook-helpers">Webhook helpers</a></li><li><a href="#types">Types</a></li><li><a href="#express-example">Express example</a></li><li><a href="#nextjs-route-handlers-app-router">Next.js route handlers (App Router)</a></li><li><a href="#a-complete-store">A complete store</a></li></ul></aside>
 </div>

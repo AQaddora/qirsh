@@ -6,8 +6,8 @@
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const kit = () => {
-    if (!window.TronGateWalletKit) throw new Error("The wallet kit did not load. Reload the page.");
-    return window.TronGateWalletKit;
+    if (!window.QirshWalletKit) throw new Error("The wallet kit did not load. Reload the page.");
+    return window.QirshWalletKit;
   };
   const toast = (msg) => {
     const t = $("toast");

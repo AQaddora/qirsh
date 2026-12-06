@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Webhooks · TronGate docs</title>
-<meta name="description" content="TronGate tells your store about payments by POSTing signed JSON to the project&#39;s webhook URL. Set the URL under the project&#39;s Settings, Webhook in the…">
+<title>Webhooks · Qirsh docs</title>
+<meta name="description" content="Qirsh tells your store about payments by POSTing signed JSON to the project&#39;s webhook URL. Set the URL under the project&#39;s Settings, Webhook in the…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -36,7 +36,7 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="webhooks">Webhooks</h1>
-<p>TronGate tells your store about payments by POSTing signed JSON to the project&#39;s webhook URL. Set the URL under the project&#39;s <strong>Settings, Webhook</strong> in the dashboard (or <code>WEBHOOK_URL</code> in single-store mode). The signing secret is on the same card (<code>WEBHOOK_SECRET</code> in single-store mode).</p>
+<p>Qirsh tells your store about payments by POSTing signed JSON to the project&#39;s webhook URL. Set the URL under the project&#39;s <strong>Settings, Webhook</strong> in the dashboard (or <code>WEBHOOK_URL</code> in single-store mode). The signing secret is on the same card (<code>WEBHOOK_SECRET</code> in single-store mode).</p>
 <h2 id="events"><a class="anchor" href="#events" aria-hidden="true" tabindex="-1">#</a>Events</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -125,14 +125,14 @@
 </tr>
 <tr>
 <td><code>User-Agent</code></td>
-<td><code>TronGate-Webhooks/1.0</code></td>
+<td><code>Qirsh-Webhooks/1.0</code></td>
 </tr>
 <tr>
-<td><code>TronGate-Signature</code></td>
+<td><code>Qirsh-Signature</code></td>
 <td><code>t=&lt;unix seconds&gt;,v1=&lt;hex signature&gt;</code></td>
 </tr>
 <tr>
-<td><code>TronGate-Event-Id</code></td>
+<td><code>Qirsh-Event-Id</code></td>
 <td>The event id, same as <code>id</code> in the body</td>
 </tr>
 </tbody></table>
@@ -151,7 +151,7 @@
 <h3 id="nodejs"><a class="anchor" href="#nodejs" aria-hidden="true" tabindex="-1">#</a>Node.js</h3>
 <div class="code" data-lang="js"><pre><code class="language-js">import { createHmac, timingSafeEqual } from &quot;node:crypto&quot;;
 
-export function verifyTronGate(rawBody, header, secret, toleranceSeconds = 300) {
+export function verifyQirsh(rawBody, header, secret, toleranceSeconds = 300) {
   if (!header) return false;
   const parts = Object.fromEntries(header.split(&quot;,&quot;).map((kv) =&gt; kv.trim().split(&quot;=&quot;, 2)));
   const t = Number(parts.t);
@@ -162,12 +162,12 @@ export function verifyTronGate(rawBody, header, secret, toleranceSeconds = 300) 
   return given.length === expected.length &amp;&amp; timingSafeEqual(given, expected);
 }</code></pre></div>
 <p>With the <a href="/docs/sdk">SDK</a>:</p>
-<div class="code" data-lang="ts"><pre><code class="language-ts">import { constructWebhookEvent } from &quot;trongate-sdk&quot;;
+<div class="code" data-lang="ts"><pre><code class="language-ts">import { constructWebhookEvent } from &quot;qirsh-sdk&quot;;
 
-// Throws TronGateError (code &quot;invalid_signature&quot;) on a bad or stale signature.
-const event = constructWebhookEvent(rawBody, req.headers[&quot;trongate-signature&quot;], process.env.TRONGATE_WEBHOOK_SECRET!);</code></pre></div>
+// Throws QirshError (code &quot;invalid_signature&quot;) on a bad or stale signature.
+const event = constructWebhookEvent(rawBody, req.headers[&quot;qirsh-signature&quot;], process.env.QIRSH_WEBHOOK_SECRET!);</code></pre></div>
 <h3 id="php"><a class="anchor" href="#php" aria-hidden="true" tabindex="-1">#</a>PHP</h3>
-<div class="code" data-lang="php"><pre><code class="language-php">function trongate_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
+<div class="code" data-lang="php"><pre><code class="language-php">function qirsh_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
     if (!$header) return false;
     parse_str(str_replace(&#39;,&#39;, &#39;&amp;&#39;, $header), $p);
     if (!isset($p[&#39;t&#39;], $p[&#39;v1&#39;]) || !ctype_digit($p[&#39;t&#39;])) return false;
@@ -177,11 +177,11 @@ const event = constructWebhookEvent(rawBody, req.headers[&quot;trongate-signatur
 }
 
 $raw = file_get_contents(&#39;php://input&#39;);
-$ok = trongate_verify($raw, $_SERVER[&#39;HTTP_TRONGATE_SIGNATURE&#39;] ?? null, getenv(&#39;TRONGATE_WEBHOOK_SECRET&#39;));</code></pre></div>
+$ok = qirsh_verify($raw, $_SERVER[&#39;HTTP_QIRSH_SIGNATURE&#39;] ?? null, getenv(&#39;QIRSH_WEBHOOK_SECRET&#39;));</code></pre></div>
 <h3 id="python"><a class="anchor" href="#python" aria-hidden="true" tabindex="-1">#</a>Python</h3>
 <div class="code" data-lang="python"><pre><code class="language-python">import hashlib, hmac, time
 
-def verify_trongate(raw: bytes, header: str | None, secret: str, tolerance: int = 300) -&gt; bool:
+def verify_qirsh(raw: bytes, header: str | None, secret: str, tolerance: int = 300) -&gt; bool:
     if not header:
         return False
     try:
@@ -200,7 +200,7 @@ def verify_trongate(raw: bytes, header: str | None, secret: str, tolerance: int 
 <p>Body (exact bytes, no trailing newline):</p>
 <div class="code" data-lang="json"><pre><code class="language-json">{&quot;id&quot;:&quot;evt_test&quot;,&quot;type&quot;:&quot;ping&quot;,&quot;created_at&quot;:&quot;2026-01-01T00:00:00.000Z&quot;,&quot;data&quot;:{&quot;project_id&quot;:&quot;prj_test&quot;}}</code></pre></div>
 <p>Header:</p>
-<div class="code" data-lang="text"><pre><code class="language-text">TronGate-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc</code></pre></div>
+<div class="code" data-lang="text"><pre><code class="language-text">Qirsh-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc</code></pre></div>
 <p>Check it from a shell:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">printf &#39;%s&#39; &#39;1767225600.{&quot;id&quot;:&quot;evt_test&quot;,&quot;type&quot;:&quot;ping&quot;,&quot;created_at&quot;:&quot;2026-01-01T00:00:00.000Z&quot;,&quot;data&quot;:{&quot;project_id&quot;:&quot;prj_test&quot;}}&#39; \
   | openssl dgst -sha256 -hmac &#39;whsec_test_0123456789abcdef0123456789&#39;
@@ -228,11 +228,11 @@ def verify_trongate(raw: bytes, header: str | None, secret: str, tolerance: int 
 </tr>
 <tr>
 <td>Laravel</td>
-<td><code>$request-&gt;getContent()</code>, header <code>$request-&gt;header(&#39;TronGate-Signature&#39;)</code>. Put the route in <code>routes/api.php</code> or exclude it from CSRF</td>
+<td><code>$request-&gt;getContent()</code>, header <code>$request-&gt;header(&#39;Qirsh-Signature&#39;)</code>. Put the route in <code>routes/api.php</code> or exclude it from CSRF</td>
 </tr>
 <tr>
 <td>Django</td>
-<td><code>request.body</code>, header <code>request.headers.get(&quot;TronGate-Signature&quot;)</code>. Mark the view <code>@csrf_exempt</code></td>
+<td><code>request.body</code>, header <code>request.headers.get(&quot;Qirsh-Signature&quot;)</code>. Mark the view <code>@csrf_exempt</code></td>
 </tr>
 <tr>
 <td>Flask</td>
@@ -258,7 +258,7 @@ def verify_trongate(raw: bytes, header: str | None, secret: str, tolerance: int 
 <h3 id="duplicates-and-ordering"><a class="anchor" href="#duplicates-and-ordering" aria-hidden="true" tabindex="-1">#</a>Duplicates and ordering</h3>
 <p>The same event can arrive more than once, for example when your server processed it but the response was lost, or someone retried it from the dashboard or the API. Events can also arrive out of order after retries. So:</p>
 <ul>
-<li>Make the handler idempotent. Use conditional updates (<code>... WHERE status &lt;&gt; &#39;paid&#39;</code>), or store processed event ids (<code>id</code>, also in <code>TronGate-Event-Id</code>) and skip repeats.</li>
+<li>Make the handler idempotent. Use conditional updates (<code>... WHERE status &lt;&gt; &#39;paid&#39;</code>), or store processed event ids (<code>id</code>, also in <code>Qirsh-Event-Id</code>) and skip repeats.</li>
 <li>Decide from the invoice in the payload (<code>data.invoice.status</code>, <code>amount_paid</code>), not from the order in which events arrive. A late <code>invoice.confirming</code> must not move a paid order back.</li>
 <li>If in doubt, fetch the invoice with <code>GET /api/v1/invoices/{id}</code> from your server.</li>
 </ul>
@@ -274,14 +274,14 @@ def verify_trongate(raw: bytes, header: str | None, secret: str, tolerance: int 
 </ul>
 <p>The same is available through the API: <code>GET /api/v1/webhooks</code>, <code>POST /api/v1/webhooks/:id/retry</code>, <code>POST /api/v1/webhooks/test</code>.</p>
 <h2 id="rotating-the-secret"><a class="anchor" href="#rotating-the-secret" aria-hidden="true" tabindex="-1">#</a>Rotating the secret</h2>
-<p>In <strong>Settings, Webhook</strong>, press <strong>Rotate</strong>. The new secret takes effect at once for new deliveries and queued retries, and the old one stops working. Update your store&#39;s <code>TRONGATE_WEBHOOK_SECRET</code> at the same time. Deliveries that fail in between are retried, so a short gap loses nothing.</p>
+<p>In <strong>Settings, Webhook</strong>, press <strong>Rotate</strong>. The new secret takes effect at once for new deliveries and queued retries, and the old one stops working. Update your store&#39;s <code>QIRSH_WEBHOOK_SECRET</code> at the same time. Deliveries that fail in between are retried, so a short gap loses nothing.</p>
 <p>In single-store mode, change <code>WEBHOOK_SECRET</code> in <code>.env</code> (24 characters or more, for example <code>openssl rand -hex 32</code>) and restart the gateway.</p>
 
     <nav class="pager" aria-label="Previous and next page">
       <a class="pager-prev" href="/docs/api"><span>Previous</span>API reference</a>
       <a class="pager-next" href="/docs/sdk"><span>Next</span>Node SDK</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/webhooks.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/webhooks.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#events">Events</a></li><li><a href="#payload">Payload</a></li><li><a href="#headers">Headers</a></li><li><a href="#verifying-signatures">Verifying signatures</a></li><li><a href="#getting-the-raw-body">Getting the raw body</a></li><li><a href="#delivery-and-retries">Delivery and retries</a></li><li><a href="#webhook-url-rules">Webhook URL rules</a></li><li><a href="#the-dashboard-webhook-log">The dashboard webhook log</a></li><li><a href="#rotating-the-secret">Rotating the secret</a></li></ul></aside>
 </div>

@@ -1,24 +1,24 @@
 ---
-name: trongate-integrate
-description: Integrate the TronGate USDT (TRC-20) payment gateway into a store or web app — create invoices server-side, redirect to the hosted checkout, and fulfil orders from signed webhooks. Use when the user wants to accept USDT/TRON/crypto payments, add a "Pay with USDT" button, wire TronGate into Express, Next.js, Laravel/PHP, Django/Flask/FastAPI or any backend, or debug a TronGate webhook.
+name: qirsh-integrate
+description: Integrate the Qirsh USDT (TRC-20) payment gateway into a store or web app — create invoices server-side, redirect to the hosted checkout, and fulfil orders from signed webhooks. Use when the user wants to accept USDT/TRON/crypto payments, add a "Pay with USDT" button, wire Qirsh into Express, Next.js, Laravel/PHP, Django/Flask/FastAPI or any backend, or debug a Qirsh webhook.
 ---
 
-# Integrate TronGate into a store
+# Integrate Qirsh into a store
 
-TronGate is a self-hosted, non-custodial USDT TRC-20 gateway. The store never touches the blockchain: it calls one REST endpoint and receives one signed webhook. The same integration works for both of the gateway's deposit modes (see "Forwarder mode" below); the store does not choose the mode, the gateway's project settings do.
+Qirsh is a self-hosted, non-custodial USDT TRC-20 gateway. The store never touches the blockchain: it calls one REST endpoint and receives one signed webhook. The same integration works for both of the gateway's deposit modes (see "Forwarder mode" below); the store does not choose the mode, the gateway's project settings do.
 
 ```
-Store backend ──POST /api/v1/invoices──▶ TronGate ──returns checkout_url
+Store backend ──POST /api/v1/invoices──▶ Qirsh ──returns checkout_url
 Shopper ──redirect──▶ checkout_url (QR, TronLink, live status) ──pays on-chain──▶ merchant wallet
-TronGate ──POST WEBHOOK_URL (TronGate-Signature)──▶ Store backend ──marks order paid
+Qirsh ──POST WEBHOOK_URL (Qirsh-Signature)──▶ Store backend ──marks order paid
 Shopper ◀──redirect to success_url──
 ```
 
 ## Before writing code, find out
 
-1. **Gateway URL** and that it is running (`GET <url>/health` → `{"ok":true}`). If there is no gateway yet, use the `trongate-deploy` skill first.
+1. **Gateway URL** and that it is running (`GET <url>/health` → `{"ok":true}`). If there is no gateway yet, use the `qirsh-deploy` skill first.
 2. The store's **stack** and where orders live (DB model/table, status field).
-3. Where secrets go (`.env`, platform secrets). You need `TRONGATE_URL`, `TRONGATE_API_KEY` (the project's API key from dashboard → Settings → API keys, or the gateway's `API_SECRET_KEY` in single-store mode) and `TRONGATE_WEBHOOK_SECRET` (the project's webhook signing secret from the same page, or `WEBHOOK_SECRET`). Each store should be its own project, with its own key and secret.
+3. Where secrets go (`.env`, platform secrets). You need `QIRSH_URL`, `QIRSH_API_KEY` (the project's API key from dashboard → Settings → API keys, or the gateway's `API_SECRET_KEY` in single-store mode) and `QIRSH_WEBHOOK_SECRET` (the project's webhook signing secret from the same page, or `WEBHOOK_SECRET`). Each store should be its own project, with its own key and secret.
 
 Then read the reference for the stack: [Node / Express](references/node.md) · [Next.js](references/nextjs.md) · [PHP / Laravel / WooCommerce](references/php.md) · [Python](references/python.md). For anything else, follow the HTTP contract below.
 
@@ -27,8 +27,8 @@ Then read the reference for the stack: [Node / Express](references/node.md) · [
 ### 1. Create the invoice (server-side only)
 
 ```http
-POST {TRONGATE_URL}/api/v1/invoices
-Authorization: Bearer {TRONGATE_API_KEY}
+POST {QIRSH_URL}/api/v1/invoices
+Authorization: Bearer {QIRSH_API_KEY}
 Content-Type: application/json
 
 { "amount": "49.90", "order_id": "ORDER-1001", "description": "2× Hoodie",
@@ -45,7 +45,7 @@ Content-Type: application/json
 
 ### 2. Handle the webhook
 
-TronGate POSTs JSON to the gateway's `WEBHOOK_URL`:
+Qirsh POSTs JSON to the gateway's `WEBHOOK_URL`:
 
 ```json
 { "id": "evt_…", "type": "invoice.paid", "created_at": "…",
@@ -55,7 +55,7 @@ TronGate POSTs JSON to the gateway's `WEBHOOK_URL`:
 
 Event types: `invoice.confirming` (on-chain, not final — don't ship yet), `invoice.paid` (final, fulfil), `invoice.expired` (release stock / cancel), and in forwarder mode `invoice.swept` (funds moved from the deposit address to the merchant wallet — accounting only, **never** fulfil on it). Ignore event types you don't know, with a `2xx`.
 
-**Verify the signature — mandatory.** Header `TronGate-Signature: t=<unix>,v1=<hex>` where
+**Verify the signature — mandatory.** Header `Qirsh-Signature: t=<unix>,v1=<hex>` where
 `v1 = HMAC_SHA256(WEBHOOK_SECRET, "<t>.<raw request body>")`. Compare in constant time and reject if `|now - t| > 300s`.
 
 - Use the **raw** body bytes. Frameworks that parse JSON first (Express `json()`, Next.js `req.json()`, Laravel `$request->all()`) will break the signature — read raw.
@@ -106,10 +106,10 @@ A project can be switched to forwarder mode by the gateway admin. Then each invo
 The repo ships a zero-dependency SDK in `sdk/` (`npm run build --prefix sdk`):
 
 ```ts
-import { TronGate, constructWebhookEvent, coversOrderTotal } from "trongate-sdk";
-const tg = new TronGate({ baseUrl: process.env.TRONGATE_URL!, apiKey: process.env.TRONGATE_API_KEY! });
+import { Qirsh, constructWebhookEvent, coversOrderTotal } from "qirsh-sdk";
+const tg = new Qirsh({ baseUrl: process.env.QIRSH_URL!, apiKey: process.env.QIRSH_API_KEY! });
 const invoice = await tg.createInvoice({ amount: "49.90", order_id: order.id });
-const event = constructWebhookEvent(rawBody, req.headers["trongate-signature"], process.env.TRONGATE_WEBHOOK_SECRET!);
+const event = constructWebhookEvent(rawBody, req.headers["qirsh-signature"], process.env.QIRSH_WEBHOOK_SECRET!);
 if (event.type === "invoice.paid" && coversOrderTotal(event.data.invoice, order.total)) { /* fulfil */ }
 ```
 
@@ -117,7 +117,7 @@ If the package isn't published to npm in the user's setup, vendor `sdk/src/index
 
 ## Testing the integration
 
-Use the `trongate-test-payments` skill: use a `nile` project with simulated payments enabled (or the gateway with `ALLOW_SIMULATION=true` in single-store mode), then `POST /api/v1/invoices/{id}/simulate-payment` fires a real signed `invoice.paid` webhook without moving funds.
+Use the `qirsh-test-payments` skill: use a `nile` project with simulated payments enabled (or the gateway with `ALLOW_SIMULATION=true` in single-store mode), then `POST /api/v1/invoices/{id}/simulate-payment` fires a real signed `invoice.paid` webhook without moving funds.
 
 ## Errors
 

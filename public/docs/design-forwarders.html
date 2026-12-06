@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forwarder mode: a deposit address per invoice · TronGate docs</title>
+<title>Forwarder mode: a deposit address per invoice · Qirsh docs</title>
 <meta name="description" content="Status: design, approved direction (&quot;forwarder mode&quot;). Target: Nile first, mainnet after a soak and a contract review. An adversarial review was applied on…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -74,7 +74,7 @@ automatically, and spending is capped per project per day (section 7).</li>
 </tr>
 <tr>
 <td>D2</td>
-<td>The factory is <strong>ownerless, stateless, permissionless</strong>. One deployment per network can serve every TronGate install.</td>
+<td>The factory is <strong>ownerless, stateless, permissionless</strong>. One deployment per network can serve every Qirsh install.</td>
 </tr>
 <tr>
 <td>D3</td>
@@ -158,7 +158,7 @@ which resolves from both <code>src/tron/</code> (tsx) and <code>dist/tron/</code
 <div class="code" data-lang="solidity"><pre><code class="language-solidity">// SPDX-License-Identifier: MIT
 pragma solidity 0.8.19;
 
-/// @title TronGate forwarder logic
+/// @title Qirsh forwarder logic
 /// @notice Logic behind every deposit address. Deposit addresses are EIP-1167 clones of this contract,
 ///         created by the factory with CREATE2. The contract has no storage and no owner: it only obeys the
 ///         factory, and the factory can only ever name the destination that is hashed into the clone&#39;s address.
@@ -208,7 +208,7 @@ pragma solidity 0.8.19;
 
 import &quot;./TronGateForwarder.sol&quot;;
 
-/// @title TronGate forwarder factory
+/// @title Qirsh forwarder factory
 /// @notice Ownerless and stateless. A deposit address is the CREATE2 address of an EIP-1167 clone whose salt is
 ///         keccak256(abi.encode(destination, salt)). Anyone may deploy a clone or flush it, and the only place
 ///         its funds can go is the destination that is part of its address.
@@ -1892,9 +1892,9 @@ Operator checklist gains: keep the fee wallet balance small and keep nothing els
 wallet&#39;s key as the fee key, use <code>FEE_PAYER_PRIVATE_KEY_FILE</code>, back up the database, and know that
 <code>recover-forwarder</code> can flush any address from its invoice id if the database is ever lost.</li>
 <li><strong><code>.env.example</code></strong>: a &quot;Forwarder mode (optional)&quot; block with the variables of section 5.1.</li>
-<li><strong><code>skills/trongate-deploy/SKILL.md</code></strong>: enabling forwarder mode (create the fee wallet, fund it, factory, toggle,
-optional energy staking or delegation), monitoring the fee wallet. <strong><code>skills/trongate-integrate/SKILL.md</code></strong>: round
-amounts, new fields, <code>invoice.swept</code> is informational. <strong><code>skills/trongate-test-payments/SKILL.md</code></strong>: partial, late
+<li><strong><code>skills/qirsh-deploy/SKILL.md</code></strong>: enabling forwarder mode (create the fee wallet, fund it, factory, toggle,
+optional energy staking or delegation), monitoring the fee wallet. <strong><code>skills/qirsh-integrate/SKILL.md</code></strong>: round
+amounts, new fields, <code>invoice.swept</code> is informational. <strong><code>skills/qirsh-test-payments/SKILL.md</code></strong>: partial, late
 and over payments, and how to watch a sweep on Nile.</li>
 <li><strong><code>contracts/README.md</code></strong>: what the two contracts do, the address formula, and <strong>how to flush by hand</strong>: open the
 factory on Tronscan, <em>Write contract</em>, <code>flush(destination, salt, token)</code> with the values from the invoice&#39;s
@@ -2740,7 +2740,7 @@ config, health and dashboard, and separate instances per network are the recomme
       <a class="pager-prev" href="/docs/troubleshooting"><span>Previous</span>Troubleshooting</a>
       <span></span>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/design/forwarders.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/design/forwarders.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#0-what-we-are-building-in-one-page">0. What we are building, in one page</a></li><li><a href="#1-contracts">1. Contracts</a></li><li><a href="#2-off-chain-address-derivation">2. Off-chain address derivation</a></li><li><a href="#3-tron-transaction-signer-and-broadcaster">3. TRON transaction signer and broadcaster</a></li><li><a href="#4-database-migration-v5">4. Database: migration v5</a></li><li><a href="#5-configuration-factories-and-the-cli">5. Configuration, factories and the CLI</a></li><li><a href="#6-invoices-matching-and-the-watcher">6. Invoices, matching and the watcher</a></li><li><a href="#7-sweeper-srcsweeperts">7. Sweeper (src/sweeper.ts)</a></li><li><a href="#8-api-webhooks-dashboard-checkout">8. API, webhooks, dashboard, checkout</a></li><li><a href="#9-test-plan">9. Test plan</a></li><li><a href="#10-docs-threat-model-rollout">10. Docs, threat model, rollout</a></li><li><a href="#11-contracts-v2-each-project-pays-its-own-sweep-gas-in-usdt">11. Contracts v2: each project pays its own sweep gas, in USDT</a></li><li><a href="#appendix-a-file-change-list">Appendix A. File change list</a></li><li><a href="#appendix-b-facts-checked-for-this-design">Appendix B. Facts checked for this design</a></li><li><a href="#review-notes">Review notes</a></li><li><a href="#deviations-signer--rpc-stage">Deviations (signer / RPC stage)</a></li><li><a href="#deviations-integration-stage">Deviations (integration stage)</a></li><li><a href="#deviations-review-fixes">Deviations (review fixes)</a></li></ul></aside>
 </div>

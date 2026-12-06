@@ -1,6 +1,6 @@
 # Webhooks
 
-TronGate tells your store about payments by POSTing signed JSON to the project's webhook URL. Set the URL under the project's **Settings, Webhook** in the dashboard (or `WEBHOOK_URL` in single-store mode). The signing secret is on the same card (`WEBHOOK_SECRET` in single-store mode).
+Qirsh tells your store about payments by POSTing signed JSON to the project's webhook URL. Set the URL under the project's **Settings, Webhook** in the dashboard (or `WEBHOOK_URL` in single-store mode). The signing secret is on the same card (`WEBHOOK_SECRET` in single-store mode).
 
 ## Events
 
@@ -68,9 +68,9 @@ The rules do not change. Fulfil on `invoice.paid` only, and compare `amount_paid
 | Header | Value |
 |---|---|
 | `Content-Type` | `application/json` |
-| `User-Agent` | `TronGate-Webhooks/1.0` |
-| `TronGate-Signature` | `t=<unix seconds>,v1=<hex signature>` |
-| `TronGate-Event-Id` | The event id, same as `id` in the body |
+| `User-Agent` | `Qirsh-Webhooks/1.0` |
+| `Qirsh-Signature` | `t=<unix seconds>,v1=<hex signature>` |
+| `Qirsh-Event-Id` | The event id, same as `id` in the body |
 
 ## Verifying signatures
 
@@ -92,7 +92,7 @@ To verify:
 ```js
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export function verifyTronGate(rawBody, header, secret, toleranceSeconds = 300) {
+export function verifyQirsh(rawBody, header, secret, toleranceSeconds = 300) {
   if (!header) return false;
   const parts = Object.fromEntries(header.split(",").map((kv) => kv.trim().split("=", 2)));
   const t = Number(parts.t);
@@ -107,16 +107,16 @@ export function verifyTronGate(rawBody, header, secret, toleranceSeconds = 300) 
 With the [SDK](sdk.md):
 
 ```ts
-import { constructWebhookEvent } from "trongate-sdk";
+import { constructWebhookEvent } from "qirsh-sdk";
 
-// Throws TronGateError (code "invalid_signature") on a bad or stale signature.
-const event = constructWebhookEvent(rawBody, req.headers["trongate-signature"], process.env.TRONGATE_WEBHOOK_SECRET!);
+// Throws QirshError (code "invalid_signature") on a bad or stale signature.
+const event = constructWebhookEvent(rawBody, req.headers["qirsh-signature"], process.env.QIRSH_WEBHOOK_SECRET!);
 ```
 
 ### PHP
 
 ```php
-function trongate_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
+function qirsh_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
     if (!$header) return false;
     parse_str(str_replace(',', '&', $header), $p);
     if (!isset($p['t'], $p['v1']) || !ctype_digit($p['t'])) return false;
@@ -126,7 +126,7 @@ function trongate_verify(string $raw, ?string $header, string $secret, int $tole
 }
 
 $raw = file_get_contents('php://input');
-$ok = trongate_verify($raw, $_SERVER['HTTP_TRONGATE_SIGNATURE'] ?? null, getenv('TRONGATE_WEBHOOK_SECRET'));
+$ok = qirsh_verify($raw, $_SERVER['HTTP_QIRSH_SIGNATURE'] ?? null, getenv('QIRSH_WEBHOOK_SECRET'));
 ```
 
 ### Python
@@ -134,7 +134,7 @@ $ok = trongate_verify($raw, $_SERVER['HTTP_TRONGATE_SIGNATURE'] ?? null, getenv(
 ```python
 import hashlib, hmac, time
 
-def verify_trongate(raw: bytes, header: str | None, secret: str, tolerance: int = 300) -> bool:
+def verify_qirsh(raw: bytes, header: str | None, secret: str, tolerance: int = 300) -> bool:
     if not header:
         return False
     try:
@@ -167,7 +167,7 @@ Body (exact bytes, no trailing newline):
 Header:
 
 ```text
-TronGate-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc
+Qirsh-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc
 ```
 
 Check it from a shell:
@@ -187,8 +187,8 @@ If one space or key order differs, the signature differs. That is why you must v
 | Express | `express.raw({ type: "application/json" })` on the webhook route, registered before `app.use(express.json())`. `req.body` is a `Buffer` |
 | Next.js (App Router) | `const raw = await req.text()` in the route handler. Don't call `req.json()` first |
 | Next.js (Pages Router) | `export const config = { api: { bodyParser: false } }` and read the stream |
-| Laravel | `$request->getContent()`, header `$request->header('TronGate-Signature')`. Put the route in `routes/api.php` or exclude it from CSRF |
-| Django | `request.body`, header `request.headers.get("TronGate-Signature")`. Mark the view `@csrf_exempt` |
+| Laravel | `$request->getContent()`, header `$request->header('Qirsh-Signature')`. Put the route in `routes/api.php` or exclude it from CSRF |
+| Django | `request.body`, header `request.headers.get("Qirsh-Signature")`. Mark the view `@csrf_exempt` |
 | Flask | `request.get_data()` |
 | FastAPI | `await request.body()`. Take `request: Request`, not a Pydantic model |
 
@@ -209,7 +209,7 @@ Answer quickly. If fulfilment is slow, record the event and do the work in a bac
 
 The same event can arrive more than once, for example when your server processed it but the response was lost, or someone retried it from the dashboard or the API. Events can also arrive out of order after retries. So:
 
-- Make the handler idempotent. Use conditional updates (`... WHERE status <> 'paid'`), or store processed event ids (`id`, also in `TronGate-Event-Id`) and skip repeats.
+- Make the handler idempotent. Use conditional updates (`... WHERE status <> 'paid'`), or store processed event ids (`id`, also in `Qirsh-Event-Id`) and skip repeats.
 - Decide from the invoice in the payload (`data.invoice.status`, `amount_paid`), not from the order in which events arrive. A late `invoice.confirming` must not move a paid order back.
 - If in doubt, fetch the invoice with `GET /api/v1/invoices/{id}` from your server.
 
@@ -232,6 +232,6 @@ The same is available through the API: `GET /api/v1/webhooks`, `POST /api/v1/web
 
 ## Rotating the secret
 
-In **Settings, Webhook**, press **Rotate**. The new secret takes effect at once for new deliveries and queued retries, and the old one stops working. Update your store's `TRONGATE_WEBHOOK_SECRET` at the same time. Deliveries that fail in between are retried, so a short gap loses nothing.
+In **Settings, Webhook**, press **Rotate**. The new secret takes effect at once for new deliveries and queued retries, and the old one stops working. Update your store's `QIRSH_WEBHOOK_SECRET` at the same time. Deliveries that fail in between are retried, so a short gap loses nothing.
 
 In single-store mode, change `WEBHOOK_SECRET` in `.env` (24 characters or more, for example `openssl rand -hex 32`) and restart the gateway.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Testing · TronGate docs</title>
+<title>Testing · Qirsh docs</title>
 <meta name="description" content="Test your integration in three stages: simulated payments, real transfers on the Nile testnet, then the edge cases your store has to survive. Do all of it…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -47,12 +47,12 @@
 <p>Simulation is refused on mainnet, by design.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash"># Create an invoice
 curl -s -X POST https://pay.example.com/api/v1/invoices \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -d &#39;{&quot;amount&quot;:&quot;10&quot;,&quot;order_id&quot;:&quot;TEST-1&quot;}&#39;
 
 # Pay it (fires a signed invoice.paid webhook)
 curl -s -X POST https://pay.example.com/api/v1/invoices/&lt;inv_id&gt;/simulate-payment \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <p>Or open the project&#39;s <strong>Invoices</strong> tab and press <strong>Simulate paid</strong> on a pending invoice.</p>
 <p>The simulated invoice gets a <code>tx_id</code> starting with <code>simtx_</code> and <code>from_address</code> <code>T_SIMULATED_SENDER</code>. In forwarder mode no funds arrive, so nothing is swept.</p>
 <h2 id="level-2-real-transfers-on-nile"><a class="anchor" href="#level-2-real-transfers-on-nile" aria-hidden="true" tabindex="-1">#</a>Level 2: real transfers on Nile</h2>
@@ -222,12 +222,12 @@ curl -s -X POST https://pay.example.com/api/v1/invoices/&lt;inv_id&gt;/simulate-
 </tr>
 </tbody></table>
 </div>
-<p>The full list, including the rollout checks before mainnet, is in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/skills/trongate-test-payments/SKILL.md" rel="noopener noreferrer"><code>skills/trongate-test-payments/SKILL.md</code></a>.</p>
+<p>The full list, including the rollout checks before mainnet, is in <a href="https://github.com/AQaddora/qirsh/blob/main/skills/qirsh-test-payments/SKILL.md" rel="noopener noreferrer"><code>skills/qirsh-test-payments/SKILL.md</code></a>.</p>
 <h2 id="testing-your-webhook-handler-locally"><a class="anchor" href="#testing-your-webhook-handler-locally" aria-hidden="true" tabindex="-1">#</a>Testing your webhook handler locally</h2>
 <p>The gateway must reach your store over the network. Options:</p>
 <ul>
 <li><strong>A tunnel.</strong> Expose the local store, for example <code>cloudflared tunnel --url http://localhost:3000</code>, and set the project&#39;s webhook URL to the tunnel&#39;s <code>https://</code> address plus your route.</li>
-<li><strong>A local gateway.</strong> Run TronGate on your machine in single-store mode with <code>WEBHOOK_URL=http://localhost:3000/webhooks/trongate</code>. The single-store project may use local URLs. Dashboard projects need <code>ALLOW_PRIVATE_WEBHOOKS=true</code> for that, which is for development only.</li>
+<li><strong>A local gateway.</strong> Run Qirsh on your machine in single-store mode with <code>WEBHOOK_URL=http://localhost:3000/webhooks/qirsh</code>. The single-store project may use local URLs. Dashboard projects need <code>ALLOW_PRIVATE_WEBHOOKS=true</code> for that, which is for development only.</li>
 </ul>
 <p>Then press <strong>Send test event</strong> in the project&#39;s settings (or <code>POST /api/v1/webhooks/test</code>). It sends a signed <code>ping</code> and shows the status your endpoint answered.</p>
 <p>To unit-test the signature check without a gateway, use the fixed secret, body and signature from <a href="/docs/webhooks#a-worked-example">the worked example</a>. Your verifier must accept it with the timestamp check disabled, and reject it after you change one byte of the body.</p>
@@ -248,7 +248,7 @@ npm run typecheck   # server and SDK</code></pre></div>
       <a class="pager-prev" href="/docs/sdk"><span>Previous</span>Node SDK</a>
       <a class="pager-next" href="/docs/faq"><span>Next</span>FAQ</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/testing.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/testing.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#level-1-simulated-payments">Level 1: simulated payments</a></li><li><a href="#level-2-real-transfers-on-nile">Level 2: real transfers on Nile</a></li><li><a href="#the-store-checklist">The store checklist</a></li><li><a href="#forwarder-mode-on-nile">Forwarder mode on Nile</a></li><li><a href="#testing-your-webhook-handler-locally">Testing your webhook handler locally</a></li><li><a href="#testing-the-gateway-itself">Testing the gateway itself</a></li></ul></aside>
 </div>

@@ -33,7 +33,7 @@ Decisions (each is explained in its section):
 | # | Decision |
 |---|---|
 | D1 | Forwarders are **stateless EIP-1167 clones**. The destination is not stored: the factory re-derives the clone address from `(destination, salt)` on every call, so only the right destination can address a clone. No `init`, no storage write, cheapest possible deploy. |
-| D2 | The factory is **ownerless, stateless, permissionless**. One deployment per network can serve every TronGate install. |
+| D2 | The factory is **ownerless, stateless, permissionless**. One deployment per network can serve every Qirsh install. |
 | D3 | The factory **calibrates the CREATE2 prefix in its constructor** (0x41 on the TVM, 0xff on an EVM) by creating a probe clone. The same bytecode is therefore correct on TRON and executable in tests on ethereumjs. |
 | D4 | `salt` is **derived from the invoice id**: `keccak256("TronGate forwarder salt v1:" ‖ invoice_id)` (ids are random, about 131 bits). It is also stored on the invoice, but it is not a secret and nothing relies on it being one. With an invoice id, the wallet and the factory, anyone can recompute a deposit address and flush it to the wallet **without the database**. |
 | D5 | Detection stays **transfer-based** (TronGrid TRC-20 history per address). A **balance lens** in the factory (`balancesOf(token, address[])`, one constant call per 100 addresses) tells the watcher which addresses changed, so idle addresses cost no per-address requests. Two safety nets make this complete: an address is scanned again and again until the books explain its balance (`balance = received − swept`), and the destination wallet stays polled, because every flush (ours or a stranger's) arrives there as a transfer from the deposit address. The lens reverts rather than report a 0 it did not read. |
@@ -99,7 +99,7 @@ which resolves from both `src/tron/` (tsx) and `dist/tron/` (build).
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.19;
 
-/// @title TronGate forwarder logic
+/// @title Qirsh forwarder logic
 /// @notice Logic behind every deposit address. Deposit addresses are EIP-1167 clones of this contract,
 ///         created by the factory with CREATE2. The contract has no storage and no owner: it only obeys the
 ///         factory, and the factory can only ever name the destination that is hashed into the clone's address.
@@ -153,7 +153,7 @@ pragma solidity 0.8.19;
 
 import "./TronGateForwarder.sol";
 
-/// @title TronGate forwarder factory
+/// @title Qirsh forwarder factory
 /// @notice Ownerless and stateless. A deposit address is the CREATE2 address of an EIP-1167 clone whose salt is
 ///         keccak256(abi.encode(destination, salt)). Anyone may deploy a clone or flush it, and the only place
 ///         its funds can go is the destination that is part of its address.
@@ -1614,9 +1614,9 @@ Dashboard (`test/projects.test.ts`): only admins can change `deposit_mode`; enab
   wallet's key as the fee key, use `FEE_PAYER_PRIVATE_KEY_FILE`, back up the database, and know that
   `recover-forwarder` can flush any address from its invoice id if the database is ever lost.
 - **`.env.example`**: a "Forwarder mode (optional)" block with the variables of section 5.1.
-- **`skills/trongate-deploy/SKILL.md`**: enabling forwarder mode (create the fee wallet, fund it, factory, toggle,
-  optional energy staking or delegation), monitoring the fee wallet. **`skills/trongate-integrate/SKILL.md`**: round
-  amounts, new fields, `invoice.swept` is informational. **`skills/trongate-test-payments/SKILL.md`**: partial, late
+- **`skills/qirsh-deploy/SKILL.md`**: enabling forwarder mode (create the fee wallet, fund it, factory, toggle,
+  optional energy staking or delegation), monitoring the fee wallet. **`skills/qirsh-integrate/SKILL.md`**: round
+  amounts, new fields, `invoice.swept` is informational. **`skills/qirsh-test-payments/SKILL.md`**: partial, late
   and over payments, and how to watch a sweep on Nile.
 - **`contracts/README.md`**: what the two contracts do, the address formula, and **how to flush by hand**: open the
   factory on Tronscan, *Write contract*, `flush(destination, salt, token)` with the values from the invoice's

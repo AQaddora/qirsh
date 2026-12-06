@@ -42,7 +42,7 @@ Two active projects cannot share a wallet on the same network (`409 wallet_in_us
 
 ### Choose the wallet
 
-The wallet is where the store's money goes. TronGate only ever stores its public address. Never ask a store owner for a private key or recovery phrase, and never send one to the gateway.
+The wallet is where the store's money goes. Qirsh only ever stores its public address. Never ask a store owner for a private key or recovery phrase, and never send one to the gateway.
 
 **Use an existing address** is the right choice for a store that already has a wallet, and for any wallet that will hold large amounts. Create the wallet in TronLink (ideally on a hardware wallet such as a Ledger connected to TronLink), copy its address and paste it. The dashboard checks the address checksum before it saves. Never use an exchange deposit address: exchanges may credit deposits late or not at all, and some do not credit transfers sent by a contract, which is how forwarder sweeps arrive.
 
@@ -56,7 +56,7 @@ The wallet is where the store's money goes. TronGate only ever stores its public
 
 ![Generating a wallet in the browser](screenshots/wallet-generate.png)
 
-Read the warnings on that screen. Anyone with the 12 words or the private key controls every coin sent to the wallet. They are shown once: TronGate cannot show them again or recover them. Keep them offline, not in email, chat, cloud notes or screenshots, and hand them to the store owner in person or over a channel you trust. Cancelling at any step saves nothing.
+Read the warnings on that screen. Anyone with the 12 words or the private key controls every coin sent to the wallet. They are shown once: Qirsh cannot show them again or recover them. Keep them offline, not in email, chat, cloud notes or screenshots, and hand them to the store owner in person or over a channel you trust. Cancelling at any step saves nothing.
 
 To use the wallet, import the phrase into TronLink (or Trust Wallet, or any TRON wallet that uses the standard path `m/44'/195'/0'/0/0`) with *Import wallet*, or import the private key. The wallet app shows the same address.
 
@@ -177,7 +177,7 @@ Each event with its status, attempts and the last result (HTTP status or error).
 
 ## Forwarder mode setup
 
-Forwarder mode gives every invoice its own deposit address and a round amount. Read [Concepts](concepts.md#deposit-modes) and [SECURITY.md](../SECURITY.md) first, and do everything on Nile before mainnet. Commands are `npm run admin -- <command>` on a Node install (after `npm run build`), or `docker compose exec trongate node dist/cli.js <command>` in Docker.
+Forwarder mode gives every invoice its own deposit address and a round amount. Read [Concepts](concepts.md#deposit-modes) and [SECURITY.md](../SECURITY.md) first, and do everything on Nile before mainnet. Commands are `npm run admin -- <command>` on a Node install (after `npm run build`), or `docker compose exec qirsh node dist/cli.js <command>` in Docker.
 
 ### 1. Create the fee wallet
 
@@ -190,22 +190,22 @@ This prints a new address and its private key once. Nothing is stored. Put the k
 Node install:
 
 ```bash
-sudo install -d -o root -g trongate -m 750 /etc/trongate
-sudo install -o trongate -g trongate -m 600 /dev/null /etc/trongate/fee_payer_nile.key
-sudoedit /etc/trongate/fee_payer_nile.key     # paste the 64 hex characters
-echo 'FEE_PAYER_PRIVATE_KEY_FILE=/etc/trongate/fee_payer_nile.key' | sudo tee -a /etc/trongate.env
+sudo install -d -o root -g qirsh -m 750 /etc/qirsh
+sudo install -o qirsh -g qirsh -m 600 /dev/null /etc/qirsh/fee_payer_nile.key
+sudoedit /etc/qirsh/fee_payer_nile.key     # paste the 64 hex characters
+echo 'FEE_PAYER_PRIVATE_KEY_FILE=/etc/qirsh/fee_payer_nile.key' | sudo tee -a /etc/qirsh.env
 ```
 
 Docker, with a `docker-compose.override.yml` next to `docker-compose.yml`:
 
 ```yaml
 services:
-  trongate:
+  qirsh:
     environment:
-      FEE_PAYER_PRIVATE_KEY_FILE: /run/secrets/trongate_fee_payer
-    secrets: [trongate_fee_payer]
+      FEE_PAYER_PRIVATE_KEY_FILE: /run/secrets/qirsh_fee_payer
+    secrets: [qirsh_fee_payer]
 secrets:
-  trongate_fee_payer:
+  qirsh_fee_payer:
     file: ./secrets/fee_payer.key
 ```
 
@@ -222,8 +222,8 @@ Rules for this wallet: a new key used for nothing else, never a merchant wallet'
 One instance can serve several networks with a separate key for each. Put each key in its own file and set `FEE_PAYER_PRIVATE_KEY_FILE_MAINNET`, `FEE_PAYER_PRIVATE_KEY_FILE_NILE` or `FEE_PAYER_PRIVATE_KEY_FILE_SHASTA`. A per-network file overrides the general `FEE_PAYER_PRIVATE_KEY_FILE` for that network:
 
 ```bash
-FEE_PAYER_PRIVATE_KEY_FILE_MAINNET=/etc/trongate/fee_payer_mainnet.key
-FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/trongate/fee_payer_nile.key
+FEE_PAYER_PRIVATE_KEY_FILE_MAINNET=/etc/qirsh/fee_payer_mainnet.key
+FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/qirsh/fee_payer_nile.key
 ```
 
 ### 2. Fund it
@@ -306,7 +306,7 @@ Admin → *Fee wallet* shows the fee wallet's address, balance, energy and level
 
 The same tab is where you check whether fees cover gas:
 
-- **TRX price.** Enter what one TRX costs in USDT (for example `0.28`) and save. TronGate asks no price service. Leave it empty to use `TRX_USDT_RATE`.
+- **TRX price.** Enter what one TRX costs in USDT (for example `0.28`) and save. Qirsh asks no price service. Leave it empty to use `TRX_USDT_RATE`.
 - **Fee collector** and **Default fee** per network, from the environment.
 - **Recommended fee**: the average sweep cost at your TRX price, rounded up. Add your own margin.
 - **Fees and gas by project**: each project's fee and payer, its sweeps, the fees collected, the TRX spent on its sweeps and what that TRX is worth, marked *covered* or *below cost*.
@@ -332,7 +332,7 @@ Run it where the server runs, with the same environment. It talks to the databas
 |---|---|
 | Node | `npm run admin -- <command>` (reads `.env`; run `npm run build` first) |
 | Node, development | `npm run admin:dev -- <command>` |
-| Docker | `docker compose exec trongate node dist/cli.js <command>` |
+| Docker | `docker compose exec qirsh node dist/cli.js <command>` |
 
 ## Running a hosted instance for other merchants
 

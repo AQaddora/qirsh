@@ -14,7 +14,7 @@ async function main() {
   sweeper.start();
   await app.listen({ port: config.port, host: config.host });
   const active = projects.list().filter((p) => p.status === "active");
-  app.log.info({ projects: active.length }, `TronGate is running with ${active.length} active project(s). Dashboard: ${config.publicUrl}/admin`);
+  app.log.info({ projects: active.length }, `Qirsh is running with ${active.length} active project(s). Dashboard: ${config.publicUrl}/admin`);
   if (hasFeePayer(config)) {
     const feePayers = Object.fromEntries(Object.entries(config.forwarder.feePayers).map(([n, p]) => [n, p.address]));
     app.log.info({ feePayers }, "fee payer configured for forwarder sweeps (it can only pay gas)");

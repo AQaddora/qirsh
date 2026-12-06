@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Operator guide · TronGate docs</title>
+<title>Operator guide · Qirsh docs</title>
 <meta name="description" content="This guide covers running a gateway day to day: the admin console, projects and their wallets, users, keys, password confirmations, the activity log,…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -88,7 +88,7 @@
 <p>After saving (and, with a generated wallet, after the wallet steps below), the gateway shows three secrets once: the project&#39;s first <strong>API key</strong> (labelled <em>Initial key</em>), its <strong>webhook secret</strong>, and the new user&#39;s <strong>password</strong> if one was created. Hand them to the store owner over a private channel. The API key cannot be shown again; the webhook secret can be revealed later in the project&#39;s settings.</p>
 <p>Two active projects cannot share a wallet on the same network (<code>409 wallet_in_use</code>). A project&#39;s wallet cannot be the operator&#39;s fee collector (<code>409 wallet_is_fee_collector</code>).</p>
 <h3 id="choose-the-wallet"><a class="anchor" href="#choose-the-wallet" aria-hidden="true" tabindex="-1">#</a>Choose the wallet</h3>
-<p>The wallet is where the store&#39;s money goes. TronGate only ever stores its public address. Never ask a store owner for a private key or recovery phrase, and never send one to the gateway.</p>
+<p>The wallet is where the store&#39;s money goes. Qirsh only ever stores its public address. Never ask a store owner for a private key or recovery phrase, and never send one to the gateway.</p>
 <p><strong>Use an existing address</strong> is the right choice for a store that already has a wallet, and for any wallet that will hold large amounts. Create the wallet in TronLink (ideally on a hardware wallet such as a Ledger connected to TronLink), copy its address and paste it. The dashboard checks the address checksum before it saves. Never use an exchange deposit address: exchanges may credit deposits late or not at all, and some do not credit transfers sent by a contract, which is how forwarder sweeps arrive.</p>
 <p><strong>Generate a new wallet</strong> creates one for the store in your browser:</p>
 <ol>
@@ -99,9 +99,9 @@
 <li>Press <strong>Confirm and use this wallet</strong>. The dialog closes, the phrase and key are removed from the page, and only the address is sent with the new project. If saving the project then fails (for example the name is missing), fix the form and save again: the same address is reused.</li>
 </ol>
 <p><img src="/docs/screenshots/wallet-generate.png" alt="Generating a wallet in the browser" loading="lazy"></p>
-<p>Read the warnings on that screen. Anyone with the 12 words or the private key controls every coin sent to the wallet. They are shown once: TronGate cannot show them again or recover them. Keep them offline, not in email, chat, cloud notes or screenshots, and hand them to the store owner in person or over a channel you trust. Cancelling at any step saves nothing.</p>
+<p>Read the warnings on that screen. Anyone with the 12 words or the private key controls every coin sent to the wallet. They are shown once: Qirsh cannot show them again or recover them. Keep them offline, not in email, chat, cloud notes or screenshots, and hand them to the store owner in person or over a channel you trust. Cancelling at any step saves nothing.</p>
 <p>To use the wallet, import the phrase into TronLink (or Trust Wallet, or any TRON wallet that uses the standard path <code>m/44&#39;/195&#39;/0&#39;/0/0</code>) with <em>Import wallet</em>, or import the private key. The wallet app shows the same address.</p>
-<p>A generated wallet is a convenience, not cold storage. The code that generates it is served by the gateway, so someone who controls the server or your browser could tamper with it. Treat it as a hot wallet, move funds out of it regularly, and for large amounts create the wallet in TronLink or on a hardware wallet and choose <em>Use an existing address</em>. <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md#wallets-created-in-the-dashboard" rel="noopener noreferrer">SECURITY.md</a> has the details.</p>
+<p>A generated wallet is a convenience, not cold storage. The code that generates it is served by the gateway, so someone who controls the server or your browser could tamper with it. Treat it as a hot wallet, move funds out of it regularly, and for large amounts create the wallet in TronLink or on a hardware wallet and choose <em>Use an existing address</em>. <a href="https://github.com/AQaddora/qirsh/blob/main/SECURITY.md#wallets-created-in-the-dashboard" rel="noopener noreferrer">SECURITY.md</a> has the details.</p>
 <h3 id="edit-a-project"><a class="anchor" href="#edit-a-project" aria-hidden="true" tabindex="-1">#</a>Edit a project</h3>
 <p>Admin → <em>Projects</em> → <strong>Edit</strong>, or the <strong>Edit</strong> button on the project&#39;s <em>Wallet</em> card in <em>Settings</em> (admins only), changes the name, network, status and simulation flag. Members can change the name, brand colour, invoice lifetime and webhook URL. The single-store project from <code>.env</code> keeps its wallet, network, simulation flag, webhook URL and deposit mode in the environment, so those fields are locked in the dashboard.</p>
 <p>Changing the network or disabling the project asks for your password (see <a href="#password-confirmation">Password confirmation</a>). Disabling a project stops new invoices (<code>403 project_disabled</code>). Existing invoices are still watched and settled.</p>
@@ -177,23 +177,23 @@ npm run admin -- reset-password owner@shop.example</code></pre></div>
 <h3 id="webhooks"><a class="anchor" href="#webhooks" aria-hidden="true" tabindex="-1">#</a>Webhooks</h3>
 <p>Each event with its status, attempts and the last result (HTTP status or error). Failed deliveries retry on their own for about two days; <strong>Retry now</strong> re-queues an event that has not been delivered. <strong>Send test event</strong> checks the endpoint and the store&#39;s signature code.</p>
 <h2 id="forwarder-mode-setup"><a class="anchor" href="#forwarder-mode-setup" aria-hidden="true" tabindex="-1">#</a>Forwarder mode setup</h2>
-<p>Forwarder mode gives every invoice its own deposit address and a round amount. Read <a href="/docs/concepts#deposit-modes">Concepts</a> and <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> first, and do everything on Nile before mainnet. Commands are <code>npm run admin -- &lt;command&gt;</code> on a Node install (after <code>npm run build</code>), or <code>docker compose exec trongate node dist/cli.js &lt;command&gt;</code> in Docker.</p>
+<p>Forwarder mode gives every invoice its own deposit address and a round amount. Read <a href="/docs/concepts#deposit-modes">Concepts</a> and <a href="https://github.com/AQaddora/qirsh/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> first, and do everything on Nile before mainnet. Commands are <code>npm run admin -- &lt;command&gt;</code> on a Node install (after <code>npm run build</code>), or <code>docker compose exec qirsh node dist/cli.js &lt;command&gt;</code> in Docker.</p>
 <h3 id="1-create-the-fee-wallet"><a class="anchor" href="#1-create-the-fee-wallet" aria-hidden="true" tabindex="-1">#</a>1. Create the fee wallet</h3>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- fee-wallet new</code></pre></div>
 <p>This prints a new address and its private key once. Nothing is stored. Put the key in a file that only the gateway can read and point <code>FEE_PAYER_PRIVATE_KEY_FILE</code> at it.</p>
 <p>Node install:</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">sudo install -d -o root -g trongate -m 750 /etc/trongate
-sudo install -o trongate -g trongate -m 600 /dev/null /etc/trongate/fee_payer_nile.key
-sudoedit /etc/trongate/fee_payer_nile.key     # paste the 64 hex characters
-echo &#39;FEE_PAYER_PRIVATE_KEY_FILE=/etc/trongate/fee_payer_nile.key&#39; | sudo tee -a /etc/trongate.env</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">sudo install -d -o root -g qirsh -m 750 /etc/qirsh
+sudo install -o qirsh -g qirsh -m 600 /dev/null /etc/qirsh/fee_payer_nile.key
+sudoedit /etc/qirsh/fee_payer_nile.key     # paste the 64 hex characters
+echo &#39;FEE_PAYER_PRIVATE_KEY_FILE=/etc/qirsh/fee_payer_nile.key&#39; | sudo tee -a /etc/qirsh.env</code></pre></div>
 <p>Docker, with a <code>docker-compose.override.yml</code> next to <code>docker-compose.yml</code>:</p>
 <div class="code" data-lang="yaml"><pre><code class="language-yaml">services:
-  trongate:
+  qirsh:
     environment:
-      FEE_PAYER_PRIVATE_KEY_FILE: /run/secrets/trongate_fee_payer
-    secrets: [trongate_fee_payer]
+      FEE_PAYER_PRIVATE_KEY_FILE: /run/secrets/qirsh_fee_payer
+    secrets: [qirsh_fee_payer]
 secrets:
-  trongate_fee_payer:
+  qirsh_fee_payer:
     file: ./secrets/fee_payer.key</code></pre></div>
 <div class="code" data-lang="bash"><pre><code class="language-bash">mkdir -p secrets &amp;&amp; chmod 700 secrets
 # paste the key into secrets/fee_payer.key, then:
@@ -201,8 +201,8 @@ chown 1000 secrets/fee_payer.key &amp;&amp; chmod 600 secrets/fee_payer.key</cod
 <p>The container runs as uid 1000. Keep <code>secrets/</code> out of git and out of shared backups.</p>
 <p>Rules for this wallet: a new key used for nothing else, never a merchant wallet&#39;s key (the gateway refuses a project whose wallet is the fee payer), a small TRX float only, and one key per network.</p>
 <p>One instance can serve several networks with a separate key for each. Put each key in its own file and set <code>FEE_PAYER_PRIVATE_KEY_FILE_MAINNET</code>, <code>FEE_PAYER_PRIVATE_KEY_FILE_NILE</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE_SHASTA</code>. A per-network file overrides the general <code>FEE_PAYER_PRIVATE_KEY_FILE</code> for that network:</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">FEE_PAYER_PRIVATE_KEY_FILE_MAINNET=/etc/trongate/fee_payer_mainnet.key
-FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/trongate/fee_payer_nile.key</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">FEE_PAYER_PRIVATE_KEY_FILE_MAINNET=/etc/qirsh/fee_payer_mainnet.key
+FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/qirsh/fee_payer_nile.key</code></pre></div>
 <h3 id="2-fund-it"><a class="anchor" href="#2-fund-it" aria-hidden="true" tabindex="-1">#</a>2. Fund it</h3>
 <p>On Nile, get test TRX from the faucet at <a href="https://nileex.io/join/getJoinPage" rel="noopener noreferrer">https://nileex.io/join/getJoinPage</a>. Restart the gateway, then check:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- fee-wallet</code></pre></div>
@@ -271,12 +271,12 @@ FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/trongate/fee_payer_nile.key</code></pre></d
 <h3 id="upgrading-from-forwarder-contracts-v1"><a class="anchor" href="#upgrading-from-forwarder-contracts-v1" aria-hidden="true" tabindex="-1">#</a>Upgrading from forwarder contracts v1</h3>
 <p>Network fees need version 2 of the forwarder contracts. A v1 factory fails verification after the upgrade, and its projects answer <code>503 forwarder_unavailable</code> to new invoices until you deploy a v2 factory:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- deploy-factory --network nile --force</code></pre></div>
-<p>Set the printed <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> line and restart. Projects that used the v1 factory move to the new one once it verifies. Old invoices keep <code>forwarder.version: 1</code>: payments to them are still detected and settled, but the gateway does not sweep them (<code>409 legacy_forwarder</code>). Flush them by hand as described in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>.</p>
+<p>Set the printed <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code> line and restart. Projects that used the v1 factory move to the new one once it verifies. Old invoices keep <code>forwarder.version: 1</code>: payments to them are still detected and settled, but the gateway does not sweep them (<code>409 legacy_forwarder</code>). Flush them by hand as described in <a href="https://github.com/AQaddora/qirsh/blob/main/contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1" rel="noopener noreferrer">the contracts README</a>.</p>
 <h3 id="fee-wallet-tab"><a class="anchor" href="#fee-wallet-tab" aria-hidden="true" tabindex="-1">#</a>Fee wallet tab</h3>
 <p>Admin → <em>Fee wallet</em> shows the fee wallet&#39;s address, balance, energy and level per network, the factory, sweep counts and the average TRX per sweep (last 20 confirmed sweeps). Top it up before it reaches <code>low</code>. With an empty fee wallet, payments are still detected and settled and the funds wait safely at their addresses; only sweeps stop.</p>
 <p>The same tab is where you check whether fees cover gas:</p>
 <ul>
-<li><strong>TRX price.</strong> Enter what one TRX costs in USDT (for example <code>0.28</code>) and save. TronGate asks no price service. Leave it empty to use <code>TRX_USDT_RATE</code>.</li>
+<li><strong>TRX price.</strong> Enter what one TRX costs in USDT (for example <code>0.28</code>) and save. Qirsh asks no price service. Leave it empty to use <code>TRX_USDT_RATE</code>.</li>
 <li><strong>Fee collector</strong> and <strong>Default fee</strong> per network, from the environment.</li>
 <li><strong>Recommended fee</strong>: the average sweep cost at your TRX price, rounded up. Add your own margin.</li>
 <li><strong>Fees and gas by project</strong>: each project&#39;s fee and payer, its sweeps, the fees collected, the TRX spent on its sweeps and what that TRX is worth, marked <em>covered</em> or <em>below cost</em>.</li>
@@ -349,7 +349,7 @@ FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/trongate/fee_payer_nile.key</code></pre></d
 </tr>
 <tr>
 <td>Docker</td>
-<td><code>docker compose exec trongate node dist/cli.js &lt;command&gt;</code></td>
+<td><code>docker compose exec qirsh node dist/cli.js &lt;command&gt;</code></td>
 </tr>
 </tbody></table>
 </div>
@@ -360,7 +360,7 @@ FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/trongate/fee_payer_nile.key</code></pre></d
 <li>Run testnets on a separate instance from mainnet if you use forwarder mode, with a separate fee key for each.</li>
 <li>Set <code>BRAND_NAME</code> and <code>BRAND_COLOR</code> for the gateway itself. Each project&#39;s checkout shows its own name and colour.</li>
 <li><code>LANDING_PAGE=true</code> (the default) serves a landing page at <code>/</code> that explains the gateway; set it to <code>false</code> to send <code>/</code> to the sign-in page.</li>
-<li>Fill in the legal pages: set <code>OPERATOR_NAME</code>, <code>OPERATOR_CONTACT</code>, <code>OPERATOR_JURISDICTION</code> and <code>LEGAL_EFFECTIVE_DATE</code>, and have a lawyer review the templates in <a href="https://github.com/AQaddora/usdt-payment-gateway/tree/main/legal" rel="noopener noreferrer"><code>legal/</code></a> before you rely on them. They are served at <code>/legal/terms</code>, <code>/legal/privacy</code>, <code>/legal/acceptable-use</code>, <code>/legal/disclaimer</code> and <code>/legal/cookies</code>, and the checkout and sign-in page link to the terms and privacy policy. <code>LEGAL_PAGES=false</code> turns them off.</li>
+<li>Fill in the legal pages: set <code>OPERATOR_NAME</code>, <code>OPERATOR_CONTACT</code>, <code>OPERATOR_JURISDICTION</code> and <code>LEGAL_EFFECTIVE_DATE</code>, and have a lawyer review the templates in <a href="https://github.com/AQaddora/qirsh/tree/main/legal" rel="noopener noreferrer"><code>legal/</code></a> before you rely on them. They are served at <code>/legal/terms</code>, <code>/legal/privacy</code>, <code>/legal/acceptable-use</code>, <code>/legal/disclaimer</code> and <code>/legal/cookies</code>, and the checkout and sign-in page link to the terms and privacy policy. <code>LEGAL_PAGES=false</code> turns them off.</li>
 <li>Decide who checks merchants. Know-your-customer checks, sanctions screening, tax and refunds are the operator&#39;s and merchants&#39; responsibility, not the software&#39;s.</li>
 <li>If you charge for forwarder sweeps, see <a href="/docs/network-fees">Network fees</a>, set the fee per project, and disclose it in your terms. The Terms of Service template has a section for it.</li>
 <li>Recommend that store owners bring a wallet they created in TronLink or on a hardware wallet. Generate a wallet in the dashboard only for small amounts, and hand over the phrase in person or over a channel you trust.</li>
@@ -371,7 +371,7 @@ FEE_PAYER_PRIVATE_KEY_FILE_NILE=/etc/trongate/fee_payer_nile.key</code></pre></d
       <a class="pager-prev" href="/docs/configuration"><span>Previous</span>Configuration</a>
       <a class="pager-next" href="/docs/network-fees"><span>Next</span>Network fees</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/operator-guide.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/operator-guide.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#first-sign-in">First sign-in</a></li><li><a href="#projects">Projects</a></li><li><a href="#users">Users</a></li><li><a href="#api-keys">API keys</a></li><li><a href="#webhook-secret">Webhook secret</a></li><li><a href="#team">Team</a></li><li><a href="#password-confirmation">Password confirmation</a></li><li><a href="#activity-log">Activity log</a></li><li><a href="#day-to-day-work-in-a-project">Day-to-day work in a project</a></li><li><a href="#forwarder-mode-setup">Forwarder mode setup</a></li><li><a href="#admin-cli">Admin CLI</a></li><li><a href="#running-a-hosted-instance-for-other-merchants">Running a hosted instance for other merchants</a></li></ul></aside>
 </div>

@@ -323,7 +323,7 @@ export async function setup(env: Record<string, string> = {}, opts: { forwarder?
     NETWORK: "nile",
     MERCHANT_ADDRESS: MERCHANT,
     API_SECRET_KEY: API_KEY,
-    WEBHOOK_URL: "https://shop.example/webhooks/trongate",
+    WEBHOOK_URL: "https://shop.example/webhooks/qirsh",
     WEBHOOK_SECRET,
     PUBLIC_URL: "https://pay.example.com",
     DATABASE_PATH: ":memory:",

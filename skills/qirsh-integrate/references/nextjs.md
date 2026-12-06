@@ -1,34 +1,34 @@
 # Next.js (App Router)
 
-`lib/trongate.ts`
+`lib/qirsh.ts`
 ```ts
 import "server-only";
-import { TronGate } from "trongate-sdk";
-export const trongate = new TronGate({ baseUrl: process.env.TRONGATE_URL!, apiKey: process.env.TRONGATE_API_KEY! });
+import { Qirsh } from "qirsh-sdk";
+export const qirsh = new Qirsh({ baseUrl: process.env.QIRSH_URL!, apiKey: process.env.QIRSH_API_KEY! });
 ```
 
 Server action (never a client component — the API key must stay on the server):
 ```ts
 "use server";
 import { redirect } from "next/navigation";
-import { trongate } from "@/lib/trongate";
+import { qirsh } from "@/lib/qirsh";
 
 export async function payWithUsdt(orderId: string) {
   const order = await db.order.findUniqueOrThrow({ where: { id: orderId } }); // + check it belongs to the session user
-  const invoice = await trongate.createInvoice({
+  const invoice = await qirsh.createInvoice({
     amount: order.total.toFixed(2),
     order_id: order.id,
     success_url: `${process.env.NEXT_PUBLIC_SITE_URL}/orders/${order.id}`,
     cancel_url: `${process.env.NEXT_PUBLIC_SITE_URL}/cart`,
   });
-  await db.order.update({ where: { id: order.id }, data: { trongateInvoiceId: invoice.id } });
+  await db.order.update({ where: { id: order.id }, data: { qirshInvoiceId: invoice.id } });
   redirect(invoice.checkout_url);
 }
 ```
 
-`app/api/webhooks/trongate/route.ts`
+`app/api/webhooks/qirsh/route.ts`
 ```ts
-import { constructWebhookEvent } from "trongate-sdk";
+import { constructWebhookEvent } from "qirsh-sdk";
 
 export const runtime = "nodejs"; // needs node:crypto
 export const dynamic = "force-dynamic";
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
   const raw = await req.text(); // raw body — do NOT use req.json() before verifying
   let event;
   try {
-    event = constructWebhookEvent(raw, req.headers.get("trongate-signature"), process.env.TRONGATE_WEBHOOK_SECRET!);
+    event = constructWebhookEvent(raw, req.headers.get("qirsh-signature"), process.env.QIRSH_WEBHOOK_SECRET!);
   } catch {
     return new Response("invalid signature", { status: 400 });
   }
@@ -63,4 +63,4 @@ function cents(amount: string) {
 }
 ```
 
-If middleware protects `/api/*`, exclude `/api/webhooks/trongate`.
+If middleware protects `/api/*`, exclude `/api/webhooks/qirsh`.

@@ -1,6 +1,6 @@
 # FAQ
 
-## Does TronGate hold my money?
+## Does Qirsh hold my money?
 
 No. In the default unique-amount mode customers pay straight to your own wallet, and the server holds no keys at all. It only watches the chain. In forwarder mode customers pay a deposit address that can only ever pay out to your wallet, and the server holds one key, for a fee wallet that pays TRX for sweeps. See [Concepts](concepts.md) and [`SECURITY.md`](../SECURITY.md).
 
@@ -22,7 +22,7 @@ Either the project is in unique-amount mode, which adds up to 0.009999 USDT to i
 
 ## Why does the customer have to send an odd amount like 49.907423?
 
-In unique-amount mode all customers pay the same wallet address. The extra digits (at most 0.009999 USDT) are how TronGate tells which transfer belongs to which invoice, without creating a wallet per customer. The checkout highlights them and asks the customer to send exactly that amount.
+In unique-amount mode all customers pay the same wallet address. The extra digits (at most 0.009999 USDT) are how Qirsh tells which transfer belongs to which invoice, without creating a wallet per customer. The checkout highlights them and asks the customer to send exactly that amount.
 
 ## Which deposit mode should I use?
 
@@ -40,7 +40,7 @@ Yes. When an admin creates a project, or changes its wallet, they can choose **G
 
 In TronLink choose *Import wallet*, pick the recovery phrase (mnemonic) option, and enter the 12 words in order. TronLink shows the same address as the dashboard, because both use the standard TRON path `m/44'/195'/0'/0/0`. You can also import the private key instead. Trust Wallet and other TRON wallets that use the same path work too. If a wallet shows a different address, it uses another path or account index; check its settings, or use the private key.
 
-## Can TronGate show the recovery phrase again?
+## Can Qirsh show the recovery phrase again?
 
 No. The phrase and the key are shown once, in the browser that generated them, and are removed from the page when the dialog closes. The server never receives them, so there is nothing to show or recover. If you lost them, and the wallet holds funds, the only way to reach those funds is the downloaded text file or your written copy. If you lost those too, the funds cannot be recovered by anyone. Change the project to a new wallet so no new payments go to the old one.
 
@@ -58,11 +58,11 @@ Don't do that. Exchanges may credit deposits late or not at all, and some do not
 
 ## A customer sent USDT on another network, or sent TRX. What now?
 
-TronGate only counts the configured token contract (USDT TRC-20) on TRON. USDT sent on Ethereum, BNB Chain or any other network never reaches TRON, and the gateway cannot see or recover it. That is between the customer and their wallet or exchange. TRX or other TRC-20 tokens sent to a forwarder deposit address can be recovered to your wallet by an admin (**Recover...**). TRC-10 tokens cannot. Anything sent to your own wallet in unique-amount mode is already in your wallet.
+Qirsh only counts the configured token contract (USDT TRC-20) on TRON. USDT sent on Ethereum, BNB Chain or any other network never reaches TRON, and the gateway cannot see or recover it. That is between the customer and their wallet or exchange. TRX or other TRC-20 tokens sent to a forwarder deposit address can be recovered to your wallet by an admin (**Recover...**). TRC-10 tokens cannot. Anything sent to your own wallet in unique-amount mode is already in your wallet.
 
 ## How do refunds work?
 
-TronGate does not send refunds. You send them from your own wallet, like any other transfer. The dashboard shows each payment's sender (`from_address`), but that may be an exchange's hot wallet, so ask the customer for a refund address.
+Qirsh does not send refunds. You send them from your own wallet, like any other transfer. The dashboard shows each payment's sender (`from_address`), but that may be an exchange's hot wallet, so ask the customer for a refund address.
 
 ## What happens if the customer pays after the invoice expired?
 
@@ -96,7 +96,7 @@ On testnets, no. On mainnet, yes in practice: without one TronGrid rate-limits t
 
 A TRON account the gateway uses in forwarder mode to pay TRX for sweeps. It has no special role in any contract, so its key cannot redirect customer funds. Keep only a small TRX float in it, use a new key made for this purpose, and use a separate key for testnets. See the [Operator guide](operator-guide.md).
 
-## What data does TronGate store?
+## What data does Qirsh store?
 
 Invoices (amounts, your order id, description, metadata, redirect URLs, status, transaction ids and sender addresses, and in forwarder mode the network fee terms), on-chain transfers seen at watched addresses, webhook events, projects, API key hashes, dashboard users with scrypt password hashes, sessions, and an activity log of admin actions (who, when, from which IP, and the old and new values, never secrets). It never stores a wallet's private key or recovery phrase, including wallets generated in the dashboard. It sets one cookie, the dashboard session cookie, and the dashboard remembers the last project you opened in your browser's local storage. The checkout sets nothing, and there is no analytics or tracking. A gateway publishes its privacy policy at `/legal/privacy`.
 
@@ -114,7 +114,7 @@ The software is self-hosted. Anyone may run an instance for others, as a gateway
 
 ## What is the license?
 
-MIT. You can use, change and run it commercially. Tether, USDT and TRON are trademarks of their owners; TronGate is not affiliated with them.
+MIT. You can use, change and run it commercially. Tether, USDT and TRON are trademarks of their owners; Qirsh is not affiliated with them.
 
 ## How do I report a security problem?
 

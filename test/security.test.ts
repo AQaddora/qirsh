@@ -7,7 +7,7 @@ import { FEE_PAYER, MERCHANT, setup } from "./helpers.js";
 const OTHER_WALLET = "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs";
 const NEW_WALLET = "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH";
 const ADMIN = { email: "admin@example.com", password: "correct-horse-battery" };
-const csrf = { "x-trongate-csrf": "1" };
+const csrf = { "x-qirsh-csrf": "1" };
 const MIN = 60_000;
 
 async function withAdmin(opts: { forwarder?: boolean } = {}) {

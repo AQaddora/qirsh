@@ -11,7 +11,7 @@ declare module "fastify" {
 
 export const SESSION_COOKIE = "tg_session";
 /** Custom header every state-changing dashboard request must carry. Browsers can't add it cross-site without CORS. */
-export const CSRF_HEADER = "x-trongate-csrf";
+export const CSRF_HEADER = "x-qirsh-csrf";
 
 const unauthorized = (reply: FastifyReply, message: string) =>
   reply.code(401).send({ error: { code: "unauthorized", message } });

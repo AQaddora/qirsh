@@ -140,11 +140,11 @@ describe("wallet kit: nothing secret reaches the server", () => {
     const security = readFileSync(new URL("../public/security.js", import.meta.url), "utf8");
     const wallet = readFileSync(new URL("../public/wallet.js", import.meta.url), "utf8");
     // admin.js: one JSON fetch wrapper (plus GET-only health/CSV), guarded.
-    expect(admin).toMatch(/async function api\(path, opts = \{\}\) \{\n\s+if \(opts\.body\) window\.TronGateWalletKit\?\.assertNoSecrets\(opts\.body\);/);
+    expect(admin).toMatch(/async function api\(path, opts = \{\}\) \{\n\s+if \(opts\.body\) window\.QirshWalletKit\?\.assertNoSecrets\(opts\.body\);/);
     expect([...admin.matchAll(/fetch\(/g)]).toHaveLength(3);
-    expect(admin).toMatch(/TronGateWalletKit\.projectPayload\(/);
+    expect(admin).toMatch(/QirshWalletKit\.projectPayload\(/);
     // security.js: the wrapper wallet.js uses is guarded; its only other fetch posts the password for reauth.
-    expect(security).toMatch(/async function call\(path, opts = \{\}, retried = false\) \{\n\s+if \(opts\.body\) window\.TronGateWalletKit\?\.assertNoSecrets\(opts\.body\);/);
+    expect(security).toMatch(/async function call\(path, opts = \{\}, retried = false\) \{\n\s+if \(opts\.body\) window\.QirshWalletKit\?\.assertNoSecrets\(opts\.body\);/);
     expect([...security.matchAll(/fetch\(/g)]).toHaveLength(2);
     // wallet.js has no network code of its own: one call, whose body is the address and its last 4 characters.
     expect(wallet).not.toMatch(/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|\bapi\(/);
@@ -171,7 +171,7 @@ describe("wallet kit: committed bundle", () => {
     sandbox.window = sandbox;
     sandbox.self = sandbox;
     runInNewContext(src, sandbox);
-    const k = sandbox.TronGateWalletKit as typeof kit;
+    const k = sandbox.QirshWalletKit as typeof kit;
     expect(Object.isFrozen(k)).toBe(true);
     expect(k.walletFromMnemonic(ABANDON).address).toBe(VECTORS[0]!.address);
     expect(k.isValidTronAddress(MERCHANT)).toBe(true);

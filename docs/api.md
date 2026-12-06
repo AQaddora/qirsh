@@ -173,7 +173,7 @@ Status flow: `pending` becomes `confirming` when a matching transfer appears on-
 | `version` | Contract generation. `2` for current invoices; `1` for invoices created before sweep fees, which the gateway no longer sweeps (`409 legacy_forwarder`) |
 | `collector`, `fee_token`, `fee_units` | The fee terms bound into the address: the collector, the token the fee is taken in, and the fee in base units as the factory takes it. `null`, `null` and `"0"` for an address without a fee |
 
-With these values anyone can recompute `pay_address` and flush it, even without TronGate: the funds can only reach `destination`, plus at most `fee_units` of `fee_token` to `collector`, once. Keep them with the order.
+With these values anyone can recompute `pay_address` and flush it, even without Qirsh: the funds can only reach `destination`, plus at most `fee_units` of `fee_token` to `collector`, once. Keep them with the order.
 
 ### `network_fee` (forwarder mode)
 
@@ -204,7 +204,7 @@ For the fulfilment check, compare `amount_paid ?? amount` with your own price fo
 
 ```bash
 curl -X POST https://pay.example.com/api/v1/invoices \
-  -H "Authorization: Bearer $TRONGATE_API_KEY" \
+  -H "Authorization: Bearer $QIRSH_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"amount":"49.90","order_id":"ORDER-1001","success_url":"https://shop.example/orders/ORDER-1001","cancel_url":"https://shop.example/cart"}'
 ```
@@ -226,7 +226,7 @@ Newest first.
 
 ```bash
 curl "https://pay.example.com/api/v1/invoices?status=paid&limit=20" \
-  -H "Authorization: Bearer $TRONGATE_API_KEY"
+  -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 ```json
@@ -242,7 +242,7 @@ To page, pass the `created_at` of the last invoice you got as `before`.
 `:id` is an invoice id or your `order_id`. For an `order_id` you get the order's current invoice.
 
 ```bash
-curl https://pay.example.com/api/v1/invoices/ORDER-1001 -H "Authorization: Bearer $TRONGATE_API_KEY"
+curl https://pay.example.com/api/v1/invoices/ORDER-1001 -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 Returns the invoice, or `404 not_found`.
@@ -255,7 +255,7 @@ Testing only. Marks the invoice paid with a fake transaction id (`simtx_...`) an
 
 ```bash
 curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/simulate-payment \
-  -H "Authorization: Bearer $TRONGATE_API_KEY"
+  -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 Returns the paid invoice. In forwarder mode no funds arrive, so nothing is swept.
@@ -272,7 +272,7 @@ Without `force`, these cases answer `409 needs_confirmation` with a message that
 
 ```bash
 curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/accept \
-  -H "Authorization: Bearer $TRONGATE_API_KEY" -H "Content-Type: application/json" -d '{"force":true}'
+  -H "Authorization: Bearer $QIRSH_API_KEY" -H "Content-Type: application/json" -d '{"force":true}'
 ```
 
 Settling is normally a human decision taken in the dashboard. Stores rarely need this route.
@@ -293,7 +293,7 @@ Queues a sweep of the invoice's deposit address to the project wallet. Returns t
 
 ```bash
 curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/sweep \
-  -H "Authorization: Bearer $TRONGATE_API_KEY"
+  -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 ### List an invoice's sweep transactions
@@ -354,7 +354,7 @@ Volumes sum `amount_paid` (or `amount_due` where it is not set) of paid invoices
 The last 100 token transfers seen to the project's current wallet, plus any transfer that settled one of its invoices. `?unmatched=true` returns only confirmed transfers that matched no invoice (wrong amount, too late, or a second payment).
 
 ```bash
-curl "https://pay.example.com/api/v1/transfers?unmatched=true" -H "Authorization: Bearer $TRONGATE_API_KEY"
+curl "https://pay.example.com/api/v1/transfers?unmatched=true" -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 ```json
@@ -388,7 +388,7 @@ Without `force`, an underpayment or a transfer sent outside the invoice's paymen
 
 ```bash
 curl -X POST "https://pay.example.com/api/v1/transfers/5b9e...c1%3ATJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF%3A49900000/assign" \
-  -H "Authorization: Bearer $TRONGATE_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $QIRSH_API_KEY" -H "Content-Type: application/json" \
   -d '{"invoice_id":"ORDER-1001"}'
 ```
 
@@ -473,7 +473,7 @@ The project the key belongs to.
   "network": "mainnet",
   "pay_address": "TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF",
   "token": { "contract": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "symbol": "USDT", "decimals": 6 },
-  "webhook_url": "https://shop.example/webhooks/trongate",
+  "webhook_url": "https://shop.example/webhooks/qirsh",
   "brand_color": "#26a17b",
   "invoice_ttl_minutes": 30,
   "simulation_enabled": false,
@@ -557,7 +557,7 @@ Status `200` while the chain watcher works, `503` when polling has been failing 
 
 ## The dashboard API
 
-`/dashboard/api/*` is the dashboard's own API. It uses the `tg_session` cookie from `POST /dashboard/api/login`, and every request that changes something must also send the header `X-TronGate-CSRF: 1` (else `403 csrf`). It changes with the dashboard. Don't build store integrations on it. Use `/api/v1` with an API key.
+`/dashboard/api/*` is the dashboard's own API. It uses the `tg_session` cookie from `POST /dashboard/api/login`, and every request that changes something must also send the header `X-Qirsh-CSRF: 1` (else `403 csrf`). It changes with the dashboard. Don't build store integrations on it. Use `/api/v1` with an API key.
 
 The routes below are documented because operators script them or meet their errors in the dashboard. Paths are relative to `/dashboard/api`. `/admin/*` routes answer `403` to members.
 

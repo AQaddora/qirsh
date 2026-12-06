@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { constructWebhookEvent, TronGate, TronGateError } from "../sdk/src/index.js";
+import { constructWebhookEvent, Qirsh, QirshError } from "../sdk/src/index.js";
 import { signPayload } from "../src/webhooks.js";
 import { API_KEY, setup, WEBHOOK_SECRET } from "./helpers.js";
 
@@ -16,14 +16,14 @@ describe("SDK", () => {
       });
       return new Response(res.body, { status: res.statusCode, headers: { "content-type": "application/json" } });
     };
-    const client = new TronGate({ baseUrl: "https://pay.example.com/", apiKey: API_KEY, fetch: inject });
+    const client = new Qirsh({ baseUrl: "https://pay.example.com/", apiKey: API_KEY, fetch: inject });
     const inv = await client.createInvoice({ amount: "42", order_id: "SDK-1" });
     expect(inv.status).toBe("pending");
     expect((await client.getInvoice("SDK-1")).id).toBe(inv.id);
     expect((await client.listInvoices({ status: "pending" })).data).toHaveLength(1);
 
-    const bad = new TronGate({ baseUrl: "https://pay.example.com", apiKey: "nope", fetch: inject });
-    await expect(bad.createInvoice({ amount: "1" })).rejects.toBeInstanceOf(TronGateError);
+    const bad = new Qirsh({ baseUrl: "https://pay.example.com", apiKey: "nope", fetch: inject });
+    await expect(bad.createInvoice({ amount: "1" })).rejects.toBeInstanceOf(QirshError);
   });
 
   it("verifies webhooks signed by the gateway", () => {

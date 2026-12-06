@@ -1,11 +1,11 @@
 ---
-name: trongate-deploy
-description: Self-host the TronGate USDT (TRC-20) payment gateway — generate secrets, configure the merchant wallet and network, run it with Docker or Node behind HTTPS, optionally enable forwarder mode (fee wallet + factory contract), and go from Nile testnet to mainnet safely. Use when the user wants to install, deploy, configure, upgrade, back up, enable forwarder mode / deposit addresses per invoice, or move TronGate to production.
+name: qirsh-deploy
+description: Self-host the Qirsh USDT (TRC-20) payment gateway — generate secrets, configure the merchant wallet and network, run it with Docker or Node behind HTTPS, optionally enable forwarder mode (fee wallet + factory contract), and go from Nile testnet to mainnet safely. Use when the user wants to install, deploy, configure, upgrade, back up, enable forwarder mode / deposit addresses per invoice, or move Qirsh to production.
 ---
 
-# Deploy TronGate
+# Deploy Qirsh
 
-TronGate is one Node.js process + one SQLite file. It never holds a merchant wallet's keys. In the default *unique amount* mode it holds no keys at all and only watches merchant addresses through TronGrid. The optional *forwarder* mode (section 7) adds one fee-payer key that pays TRX for sweeps and cannot send customer funds anywhere but the project's own wallet.
+Qirsh is one Node.js process + one SQLite file. It never holds a merchant wallet's keys. In the default *unique amount* mode it holds no keys at all and only watches merchant addresses through TronGrid. The optional *forwarder* mode (section 7) adds one fee-payer key that pays TRX for sweeps and cannot send customer funds anywhere but the project's own wallet.
 
 Two ways to run it:
 - **Multi-project (recommended for a gateway serving several stores):** set `ADMIN_EMAIL`/`ADMIN_PASSWORD`, then create one project per store in the dashboard. Each project has its own wallet, network, API keys, webhook and users.
@@ -21,7 +21,7 @@ Two ways to run it:
 ## 2. Configure
 
 ```bash
-git clone <repo> trongate && cd trongate
+git clone <repo> qirsh && cd qirsh
 cp .env.example .env
 openssl rand -base64 18   # → ADMIN_PASSWORD (multi-project)
 openssl rand -hex 32      # → API_SECRET_KEY and WEBHOOK_SECRET (single-store mode only)
@@ -29,7 +29,7 @@ openssl rand -hex 32      # → API_SECRET_KEY and WEBHOOK_SECRET (single-store 
 
 Fill `.env`: `PUBLIC_URL=https://pay.example.com`, `TRUST_PROXY=true` (behind a proxy), `TRONGRID_API_KEY`, and either `ADMIN_EMAIL` + `ADMIN_PASSWORD` or the single-store variables (`NETWORK`, `MERCHANT_ADDRESS`, `API_SECRET_KEY`, `WEBHOOK_URL`, `WEBHOOK_SECRET`). Optional: `BRAND_NAME`, `BRAND_COLOR`, `INVOICE_TTL_MINUTES`, `SESSION_TTL_HOURS`.
 
-Lost the admin password? `npm run admin -- reset-password you@example.com` (or `docker compose exec trongate node dist/cli.js reset-password you@example.com`).
+Lost the admin password? `npm run admin -- reset-password you@example.com` (or `docker compose exec qirsh node dist/cli.js reset-password you@example.com`).
 
 The server validates config at boot and exits with a precise message (bad address checksum, short secret, simulation on mainnet…). Fix what it says.
 
@@ -38,10 +38,10 @@ The server validates config at boot and exits with a precise message (bad addres
 **Docker (recommended)**
 ```bash
 docker compose up -d --build
-docker compose logs -f trongate     # look for "TronGate is running with N active project(s)"
+docker compose logs -f qirsh     # look for "Qirsh is running with N active project(s)"
 curl -s localhost:8080/health
 ```
-Data persists in the `trongate-data` volume (`/data/trongate.db`). The compose file publishes the port on **127.0.0.1 only**. Keep it that way and expose the gateway through the HTTPS proxy below.
+Data persists in the `qirsh-data` volume (`/data/qirsh.db`). The compose file publishes the port on **127.0.0.1 only**. Keep it that way and expose the gateway through the HTTPS proxy below.
 
 **Bare Node ≥ 22**
 ```bash
@@ -66,7 +66,7 @@ Do not expose port 8080 publicly without TLS: the API key travels in the `Author
 - `https://pay.example.com/health` → `{"ok":true,…}`
 - `https://pay.example.com/admin` → sign in. In multi-project mode: Admin → **+ New project** (pick *Nile testnet*, tick *Allow simulated payments*, add the store owner's email). Save the API key, webhook secret and the owner's password it shows once.
 - Create a 1 USDT invoice from the project, open the checkout.
-- Run the `trongate-test-payments` checklist on `nile` before switching to `mainnet`.
+- Run the `qirsh-test-payments` checklist on `nile` before switching to `mainnet`.
 
 ## 6. Go live
 
@@ -77,7 +77,7 @@ Do not expose port 8080 publicly without TLS: the API key travels in the `Author
 
 ## Operations
 
-- **Backups**: `sqlite3 /data/trongate.db ".backup /backups/trongate-$(date +%F).db"` daily. The DB holds invoice history only; funds are on-chain and safe regardless.
+- **Backups**: `sqlite3 /data/qirsh.db ".backup /backups/qirsh-$(date +%F).db"` daily. The DB holds invoice history only; funds are on-chain and safe regardless.
 - **Upgrade**: `git pull && docker compose up -d --build`. Migrations run automatically on boot.
 - **Rotate API key**: project → Settings → *+ New key*, deploy it to the store, then *Revoke* the old one. Rotate the webhook secret with *Rotate* and update the store at the same time. (Single-store mode: change `API_SECRET_KEY`/`WEBHOOK_SECRET` in `.env` and restart.)
 - **Project wallets**: *New project* can generate the wallet in the admin's browser (12 words, private key and address, shown once and never sent to the server) or take an existing address. For anything that will hold real value, tell the user to create the wallet in TronLink or on a hardware wallet and choose *Use an existing address*: a compromised server could serve a script that leaks a browser-generated phrase. Never ask the user for a phrase or a key. To move a project to another wallet: project → Settings → Wallet → *Change wallet…* (admins only; they type the new address's last 4 characters). In forwarder mode, invoices created before the change still sweep to the old wallet, so the user must keep it.
@@ -97,7 +97,7 @@ Forwarder mode gives every invoice its own deposit address and a round amount (`
 - No factory address is built in yet, so the operator deploys one per network (about 100 TRX on mainnet) or verifies one they trust.
 - Always do the whole thing on **Nile first**.
 
-Commands below are `npm run admin -- <command>` for a Node install (after `npm run build`), or `docker compose exec trongate node dist/cli.js <command>` in Docker.
+Commands below are `npm run admin -- <command>` for a Node install (after `npm run build`), or `docker compose exec qirsh node dist/cli.js <command>` in Docker.
 
 ### 7.1 Create and fund the fee wallet
 
@@ -109,12 +109,12 @@ It prints a new address and its private key **once**; nothing is stored. Have th
 
 ```yaml
 services:
-  trongate:
+  qirsh:
     environment:
-      FEE_PAYER_PRIVATE_KEY_FILE: /run/secrets/trongate_fee_payer
-    secrets: [trongate_fee_payer]
+      FEE_PAYER_PRIVATE_KEY_FILE: /run/secrets/qirsh_fee_payer
+    secrets: [qirsh_fee_payer]
 secrets:
-  trongate_fee_payer:
+  qirsh_fee_payer:
     file: ./secrets/fee_payer.key     # chmod 600, outside git
 ```
 
@@ -153,7 +153,7 @@ Verification compares the on-chain code with `contracts/artifacts/forwarders.jso
 
 Tuning (defaults are safe for a small store): `SWEEP_MIN_AMOUNT` (1; smallest forwarder invoice and smallest automatic sweep), `SWEEP_STRAY_MIN_AMOUNT` (10; partial/late/extra balances below this are held until *Sweep now*), `SWEEP_FEE_LIMIT_TRX` (50 per transaction), `SWEEP_PROJECT_DAILY_BUDGET_TRX` (1000 per project per 24 h), `FORWARDER_MAX_OPEN_INVOICES` (2000), `FEE_WALLET_MIN_TRX` (100, warning threshold). Keep `SWEEP_MIN_AMOUNT` from being far below the cost of a sweep.
 
-Then run the forwarder section of the `trongate-test-payments` skill on Nile. For mainnet: create a **new fee key** for mainnet (not the Nile one), deploy or verify a mainnet factory, create a **separate mainnet project**, start with small invoices, and watch the fee wallet for the first days.
+Then run the forwarder section of the `qirsh-test-payments` skill on Nile. For mainnet: create a **new fee key** for mainnet (not the Nile one), deploy or verify a mainnet factory, create a **separate mainnet project**, start with small invoices, and watch the fee wallet for the first days.
 
 ### 7.4 Operate it
 

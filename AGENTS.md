@@ -1,11 +1,11 @@
 # Agent guide
 
-## If you are integrating TronGate into a store
-Read `skills/trongate-integrate/SKILL.md` and the reference for your stack in `skills/trongate-integrate/references/`. To self-host, read `skills/trongate-deploy/SKILL.md`. To test, read `skills/trongate-test-payments/SKILL.md`.
+## If you are integrating Qirsh into a store
+Read `skills/qirsh-integrate/SKILL.md` and the reference for your stack in `skills/qirsh-integrate/references/`. To self-host, read `skills/qirsh-deploy/SKILL.md`. To test, read `skills/qirsh-test-payments/SKILL.md`.
 
 Non-negotiables: amounts come from the server-side order, webhooks are verified on the raw body, fulfilment happens only on `invoice.paid` and is idempotent, and secrets stay out of client code. In forwarder mode (a deposit address per invoice) the same rules apply: `invoice.swept` is for accounting and never triggers fulfilment. A project may carry a sweep fee: `network_fee` and `amount_net` on the invoice say what it is and who pays it; when the customer pays it, `amount_due` already includes it, so always show the gateway's `amount_due` and never compute it yourself.
 
-Forwarder mode is optional. Enabling it puts one key on the server, the fee-payer key, which pays TRX for sweeps and cannot move customer funds anywhere but the project's own wallet. The merchant wallet's keys are never on the server, and you never ask a user for them. Try it on Nile first (`skills/trongate-deploy/SKILL.md`, section 7, and `SECURITY.md`).
+Forwarder mode is optional. Enabling it puts one key on the server, the fee-payer key, which pays TRX for sweeps and cannot move customer funds anywhere but the project's own wallet. The merchant wallet's keys are never on the server, and you never ask a user for them. Try it on Nile first (`skills/qirsh-deploy/SKILL.md`, section 7, and `SECURITY.md`).
 
 ## If you are working on this repo
 - `npm test` and `npm run typecheck` must pass. Add a test in `test/flow.test.ts` for any behaviour change in invoices, the watcher or webhooks. Use `FakeChain` from `test/helpers.ts` and never hit TronGrid in tests.

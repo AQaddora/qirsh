@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Integration guide · TronGate docs</title>
-<meta name="description" content="This page is for developers who connect a store or app to a TronGate gateway. The store never talks to the blockchain. It makes one API call per order and…">
+<title>Integration guide · Qirsh docs</title>
+<meta name="description" content="This page is for developers who connect a store or app to a Qirsh gateway. The store never talks to the blockchain. It makes one API call per order and…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -36,7 +36,7 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="integration-guide">Integration guide</h1>
-<p>This page is for developers who connect a store or app to a TronGate gateway. The store never talks to the blockchain. It makes one API call per order and handles one signed webhook.</p>
+<p>This page is for developers who connect a store or app to a Qirsh gateway. The store never talks to the blockchain. It makes one API call per order and handles one signed webhook.</p>
 <p>You need three values from the gateway operator (or from the project&#39;s <strong>Settings</strong> page in the dashboard):</p>
 <div class="table-wrap"><table>
 <thead>
@@ -47,17 +47,17 @@
 </tr>
 </thead>
 <tbody><tr>
-<td><code>TRONGATE_URL</code></td>
+<td><code>QIRSH_URL</code></td>
 <td>The gateway&#39;s public URL, for example <code>https://pay.example.com</code></td>
 <td>Store config</td>
 </tr>
 <tr>
-<td><code>TRONGATE_API_KEY</code></td>
+<td><code>QIRSH_API_KEY</code></td>
 <td>Settings, API keys (<code>tg_live_...</code> or <code>tg_test_...</code>), or <code>API_SECRET_KEY</code> in single-store mode</td>
 <td>Server-side secret</td>
 </tr>
 <tr>
-<td><code>TRONGATE_WEBHOOK_SECRET</code></td>
+<td><code>QIRSH_WEBHOOK_SECRET</code></td>
 <td>Settings, Webhook, Signing secret (<code>whsec_...</code>), or <code>WEBHOOK_SECRET</code> in single-store mode</td>
 <td>Server-side secret</td>
 </tr>
@@ -65,7 +65,7 @@
 </div>
 <p>Each store should be its own project, with its own key and secret. Check that the gateway is up with <code>curl https://pay.example.com/health</code>.</p>
 <h2 id="the-fastest-path"><a class="anchor" href="#the-fastest-path" aria-hidden="true" tabindex="-1">#</a>The fastest path</h2>
-<div class="code" data-lang="text"><pre><code class="language-text">Store backend                         TronGate                         TRON
+<div class="code" data-lang="text"><pre><code class="language-text">Store backend                         Qirsh                         TRON
 POST /api/v1/invoices  ───────────▶   invoice + checkout_url
 redirect shopper (303) ───────────▶   /pay/inv_...  (QR, TronLink)  ─▶ shopper pays
                                        watches the chain           ◀── transfer
@@ -80,7 +80,7 @@ fulfil the order                       sends shopper to success_url</code></pre>
 </ol>
 <h3 id="1-create-the-invoice"><a class="anchor" href="#1-create-the-invoice" aria-hidden="true" tabindex="-1">#</a>1. Create the invoice</h3>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot; \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{
     &quot;amount&quot;: &quot;49.90&quot;,
@@ -111,8 +111,8 @@ fulfil the order                       sends shopper to success_url</code></pre>
 <p>Send a <code>303</code> redirect to <code>checkout_url</code>. The hosted page shows the amount, a QR code, the address, a countdown, a <strong>Pay with TronLink</strong> button and live status. When the invoice is paid it sends the shopper to your <code>success_url</code>.</p>
 <p>Don&#39;t build your own payment page from <code>amount_due</code> and <code>pay_address</code> unless you have to. The checkout handles both deposit modes, partial payments and expiry for you.</p>
 <h3 id="3-verify-the-webhook"><a class="anchor" href="#3-verify-the-webhook" aria-hidden="true" tabindex="-1">#</a>3. Verify the webhook</h3>
-<p>TronGate POSTs JSON to the project&#39;s webhook URL with a <code>TronGate-Signature</code> header:</p>
-<div class="code" data-lang="text"><pre><code class="language-text">TronGate-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc</code></pre></div>
+<p>Qirsh POSTs JSON to the project&#39;s webhook URL with a <code>Qirsh-Signature</code> header:</p>
+<div class="code" data-lang="text"><pre><code class="language-text">Qirsh-Signature: t=1767225600,v1=eea70955f9375b77428ff23dadb317e98613176cfaf656aa182d2064230831fc</code></pre></div>
 <p><code>v1</code> is the hex HMAC-SHA256 of <code>&quot;&lt;t&gt;.&lt;raw body&gt;&quot;</code> with the webhook secret. Compute it over the exact bytes you received, compare in constant time, and reject timestamps more than 300 seconds from now. Details and code for more languages are in <a href="/docs/webhooks">Webhooks</a>.</p>
 <h3 id="4-fulfil-on-invoicepaid"><a class="anchor" href="#4-fulfil-on-invoicepaid" aria-hidden="true" tabindex="-1">#</a>4. Fulfil on <code>invoice.paid</code></h3>
 <div class="code" data-lang="text"><pre><code class="language-text">if event.type == &quot;invoice.paid&quot;:
@@ -128,12 +128,12 @@ respond 200</code></pre></div>
 import { createHmac, timingSafeEqual } from &quot;node:crypto&quot;;
 
 const app = express();
-const { TRONGATE_URL, TRONGATE_API_KEY, TRONGATE_WEBHOOK_SECRET, STORE_URL } = process.env;
+const { QIRSH_URL, QIRSH_API_KEY, QIRSH_WEBHOOK_SECRET, STORE_URL } = process.env;
 
 // The webhook route needs the raw body, so register it before express.json().
-app.post(&quot;/webhooks/trongate&quot;, express.raw({ type: &quot;application/json&quot; }), async (req, res) =&gt; {
+app.post(&quot;/webhooks/qirsh&quot;, express.raw({ type: &quot;application/json&quot; }), async (req, res) =&gt; {
   const raw = req.body.toString(&quot;utf8&quot;);
-  if (!verify(raw, req.get(&quot;trongate-signature&quot;), TRONGATE_WEBHOOK_SECRET)) {
+  if (!verify(raw, req.get(&quot;qirsh-signature&quot;), QIRSH_WEBHOOK_SECRET)) {
     return res.status(400).send(&quot;invalid signature&quot;);
   }
   const event = JSON.parse(raw);
@@ -159,9 +159,9 @@ app.use(express.json());
 app.post(&quot;/checkout/:orderId&quot;, async (req, res, next) =&gt; {
   try {
     const order = await db.orders.findById(req.params.orderId); // check it belongs to the signed-in user
-    const r = await fetch(`${TRONGATE_URL}/api/v1/invoices`, {
+    const r = await fetch(`${QIRSH_URL}/api/v1/invoices`, {
       method: &quot;POST&quot;,
-      headers: { authorization: `Bearer ${TRONGATE_API_KEY}`, &quot;content-type&quot;: &quot;application/json&quot; },
+      headers: { authorization: `Bearer ${QIRSH_API_KEY}`, &quot;content-type&quot;: &quot;application/json&quot; },
       body: JSON.stringify({
         amount: order.total, // a decimal string from your database, e.g. &quot;49.90&quot;
         order_id: order.id,
@@ -170,8 +170,8 @@ app.post(&quot;/checkout/:orderId&quot;, async (req, res, next) =&gt; {
       }),
     });
     const invoice = await r.json();
-    if (!r.ok) throw new Error(invoice.error?.message ?? `TronGate HTTP ${r.status}`);
-    await db.orders.update(order.id, { trongateInvoiceId: invoice.id, status: &quot;awaiting_payment&quot; });
+    if (!r.ok) throw new Error(invoice.error?.message ?? `Qirsh HTTP ${r.status}`);
+    await db.orders.update(order.id, { qirshInvoiceId: invoice.id, status: &quot;awaiting_payment&quot; });
     res.redirect(303, invoice.checkout_url);
   } catch (err) {
     next(err);
@@ -195,18 +195,18 @@ function cents(amount) {
 }
 
 app.listen(3000);</code></pre></div>
-<p>With the <a href="/docs/sdk">Node SDK</a> the signature check is one call to <code>constructWebhookEvent()</code>, and <code>coversOrderTotal()</code> does the amount check. A runnable store in about 100 lines is in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/examples/node-store/server.mjs" rel="noopener noreferrer"><code>examples/node-store</code></a>.</p>
+<p>With the <a href="/docs/sdk">Node SDK</a> the signature check is one call to <code>constructWebhookEvent()</code>, and <code>coversOrderTotal()</code> does the amount check. A runnable store in about 100 lines is in <a href="https://github.com/AQaddora/qirsh/blob/main/examples/node-store/server.mjs" rel="noopener noreferrer"><code>examples/node-store</code></a>.</p>
 <h3 id="php"><a class="anchor" href="#php" aria-hidden="true" tabindex="-1">#</a>PHP</h3>
 <div class="code" data-lang="php"><pre><code class="language-php">&lt;?php
 // checkout.php
-function trongate_create_invoice(array $params): array {
-    $ch = curl_init(rtrim(getenv(&#39;TRONGATE_URL&#39;), &#39;/&#39;) . &#39;/api/v1/invoices&#39;);
+function qirsh_create_invoice(array $params): array {
+    $ch = curl_init(rtrim(getenv(&#39;QIRSH_URL&#39;), &#39;/&#39;) . &#39;/api/v1/invoices&#39;);
     curl_setopt_array($ch, [
         CURLOPT_POST =&gt; true,
         CURLOPT_RETURNTRANSFER =&gt; true,
         CURLOPT_TIMEOUT =&gt; 15,
         CURLOPT_HTTPHEADER =&gt; [
-            &#39;Authorization: Bearer &#39; . getenv(&#39;TRONGATE_API_KEY&#39;),
+            &#39;Authorization: Bearer &#39; . getenv(&#39;QIRSH_API_KEY&#39;),
             &#39;Content-Type: application/json&#39;,
         ],
         CURLOPT_POSTFIELDS =&gt; json_encode($params),
@@ -215,12 +215,12 @@ function trongate_create_invoice(array $params): array {
     $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     $data = json_decode($body, true);
-    if ($status &gt;= 400) throw new RuntimeException($data[&#39;error&#39;][&#39;message&#39;] ?? &quot;TronGate HTTP $status&quot;);
+    if ($status &gt;= 400) throw new RuntimeException($data[&#39;error&#39;][&#39;message&#39;] ?? &quot;Qirsh HTTP $status&quot;);
     return $data;
 }
 
 $order = load_order_for_current_user($_POST[&#39;order_id&#39;]);   // your code
-$invoice = trongate_create_invoice([
+$invoice = qirsh_create_invoice([
     &#39;amount&#39; =&gt; (string)$order[&#39;total&#39;],                    // from the database, never from the form
     &#39;order_id&#39; =&gt; (string)$order[&#39;id&#39;],
     &#39;success_url&#39; =&gt; &quot;https://shop.example/orders/{$order[&#39;id&#39;]}&quot;,
@@ -230,7 +230,7 @@ save_invoice_id($order[&#39;id&#39;], $invoice[&#39;id&#39;]);
 header(&#39;Location: &#39; . $invoice[&#39;checkout_url&#39;], true, 303);</code></pre></div>
 <div class="code" data-lang="php"><pre><code class="language-php">&lt;?php
 // webhook.php
-function trongate_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
+function qirsh_verify(string $raw, ?string $header, string $secret, int $tolerance = 300): bool {
     if (!$header) return false;
     parse_str(str_replace(&#39;,&#39;, &#39;&amp;&#39;, $header), $p);
     if (!isset($p[&#39;t&#39;], $p[&#39;v1&#39;]) || !ctype_digit($p[&#39;t&#39;]) || abs(time() - (int)$p[&#39;t&#39;]) &gt; $tolerance) return false;
@@ -238,13 +238,13 @@ function trongate_verify(string $raw, ?string $header, string $secret, int $tole
     return hash_equals($expected, $p[&#39;v1&#39;]);
 }
 
-function trongate_cents(string $amount): int {
+function qirsh_cents(string $amount): int {
     [$whole, $frac] = array_pad(explode(&#39;.&#39;, $amount, 2), 2, &#39;&#39;);
     return (int)$whole * 100 + (int)substr(str_pad($frac, 2, &#39;0&#39;), 0, 2);
 }
 
 $raw = file_get_contents(&#39;php://input&#39;);
-if (!trongate_verify($raw, $_SERVER[&#39;HTTP_TRONGATE_SIGNATURE&#39;] ?? null, getenv(&#39;TRONGATE_WEBHOOK_SECRET&#39;))) {
+if (!qirsh_verify($raw, $_SERVER[&#39;HTTP_QIRSH_SIGNATURE&#39;] ?? null, getenv(&#39;QIRSH_WEBHOOK_SECRET&#39;))) {
     http_response_code(400);
     exit(&#39;invalid signature&#39;);
 }
@@ -255,7 +255,7 @@ if ($event[&#39;type&#39;] === &#39;invoice.paid&#39; &amp;&amp; $inv[&#39;order
     $q-&gt;execute([$inv[&#39;order_id&#39;]]);
     $total = $q-&gt;fetchColumn();
     if ($total !== false) {
-        $covered = trongate_cents($inv[&#39;amount_paid&#39;] ?? $inv[&#39;amount&#39;]) &gt;= trongate_cents((string)$total);
+        $covered = qirsh_cents($inv[&#39;amount_paid&#39;] ?? $inv[&#39;amount&#39;]) &gt;= qirsh_cents((string)$total);
         $u = $pdo-&gt;prepare(&quot;UPDATE orders SET status = ?, tx_id = ? WHERE id = ? AND status NOT IN (&#39;paid&#39;, &#39;needs_review&#39;)&quot;);
         $u-&gt;execute([$covered ? &#39;paid&#39; : &#39;needs_review&#39;, $inv[&#39;tx_id&#39;], $inv[&#39;order_id&#39;]]);
     }
@@ -269,16 +269,16 @@ import requests
 from flask import Flask, abort, redirect, request
 
 app = Flask(__name__)
-TRONGATE_URL = os.environ[&quot;TRONGATE_URL&quot;].rstrip(&quot;/&quot;)
-API_KEY = os.environ[&quot;TRONGATE_API_KEY&quot;]
-WEBHOOK_SECRET = os.environ[&quot;TRONGATE_WEBHOOK_SECRET&quot;]
+QIRSH_URL = os.environ[&quot;QIRSH_URL&quot;].rstrip(&quot;/&quot;)
+API_KEY = os.environ[&quot;QIRSH_API_KEY&quot;]
+WEBHOOK_SECRET = os.environ[&quot;QIRSH_WEBHOOK_SECRET&quot;]
 
 
 @app.post(&quot;/checkout/&lt;order_id&gt;&quot;)
 def checkout(order_id):
     order = load_order_for_current_user(order_id)  # your code
     r = requests.post(
-        f&quot;{TRONGATE_URL}/api/v1/invoices&quot;,
+        f&quot;{QIRSH_URL}/api/v1/invoices&quot;,
         json={
             &quot;amount&quot;: str(order.total),  # Decimal -&gt; str, never float
             &quot;order_id&quot;: str(order.id),
@@ -309,10 +309,10 @@ def verify(raw: bytes, header: str | None, secret: str, tolerance: int = 300) -&
     return hmac.compare_digest(expected, parts.get(&quot;v1&quot;, &quot;&quot;))
 
 
-@app.post(&quot;/webhooks/trongate&quot;)
+@app.post(&quot;/webhooks/qirsh&quot;)
 def webhook():
     raw = request.get_data()  # raw bytes, before any JSON parsing
-    if not verify(raw, request.headers.get(&quot;TronGate-Signature&quot;), WEBHOOK_SECRET):
+    if not verify(raw, request.headers.get(&quot;Qirsh-Signature&quot;), WEBHOOK_SECRET):
         abort(400)
     event = json.loads(raw)
     if event[&quot;type&quot;] == &quot;invoice.paid&quot;:
@@ -410,7 +410,7 @@ def webhook():
 <ul>
 <li><input disabled="" type="checkbox"> The API key and webhook secret are server-side only, loaded from env or a secret store.</li>
 <li><input disabled="" type="checkbox"> The amount comes from the order in your database.</li>
-<li><input disabled="" type="checkbox"> The webhook handler reads the raw body and verifies <code>TronGate-Signature</code> with a constant-time compare and the 300 s window.</li>
+<li><input disabled="" type="checkbox"> The webhook handler reads the raw body and verifies <code>Qirsh-Signature</code> with a constant-time compare and the 300 s window.</li>
 <li><input disabled="" type="checkbox"> Fulfilment happens only on <code>invoice.paid</code>, once, and checks <code>amount_paid ?? amount</code> against your own order total as integers (not <code>amount_due</code>).</li>
 <li><input disabled="" type="checkbox"> <code>invoice.expired</code> releases the order, and a later <code>invoice.paid</code> for the same order is still handled.</li>
 <li><input disabled="" type="checkbox"> The <code>success_url</code> page does not mark orders paid.</li>
@@ -423,7 +423,7 @@ def webhook():
       <a class="pager-prev" href="/docs/network-fees"><span>Previous</span>Network fees</a>
       <a class="pager-next" href="/docs/api"><span>Next</span>API reference</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/integration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/integration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#the-fastest-path">The fastest path</a></li><li><a href="#complete-examples">Complete examples</a></li><li><a href="#rules-you-must-follow">Rules you must follow</a></li><li><a href="#details">Details</a></li><li><a href="#forwarder-mode-from-the-stores-side">Forwarder mode, from the store&#39;s side</a></li><li><a href="#go-live-checklist">Go-live checklist</a></li></ul></aside>
 </div>

@@ -5,7 +5,7 @@ import { MERCHANT, setup } from "./helpers.js";
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const OTHER_WALLET = "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs";
 const ADMIN = { email: "admin@example.com", password: "correct-horse-battery" };
-const csrf = { "x-trongate-csrf": "1" };
+const csrf = { "x-qirsh-csrf": "1" };
 
 async function withAdmin(env: Record<string, string> = {}) {
   const t = await setup({ ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, ...env });
@@ -78,7 +78,7 @@ describe("projects", () => {
     await settle();
     const paid = t.delivered.find((d) => JSON.parse(d.body).type === "invoice.paid")!;
     expect(paid.url).toBe("https://shop-b.example/hooks");
-    expect(verifySignature(paid.body, paid.headers["TronGate-Signature"], b.webhook_secret, 300, Math.floor(Date.now() / 1000))).toBe(true);
+    expect(verifySignature(paid.body, paid.headers["Qirsh-Signature"], b.webhook_secret, 300, Math.floor(Date.now() / 1000))).toBe(true);
     expect(JSON.parse(paid.body).data.invoice.project_id).toBe(b.project.id);
   });
 

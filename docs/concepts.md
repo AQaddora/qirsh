@@ -4,7 +4,7 @@ This page explains the words the rest of the docs use. Read it once before you r
 
 ## Gateway and operator
 
-The gateway is one TronGate server: a Node.js process with a SQLite database. It watches the TRON network through TronGrid, serves the hosted checkout at `/pay/<invoice id>`, the dashboard at `/admin`, and the API at `/api/v1`.
+The gateway is one Qirsh server: a Node.js process with a SQLite database. It watches the TRON network through TronGrid, serves the hosted checkout at `/pay/<invoice id>`, the dashboard at `/admin`, and the API at `/api/v1`.
 
 The operator is whoever runs that server. On a hosted instance the operator is a business that offers the gateway to merchants. On a self-hosted one the operator and the merchant are usually the same person.
 
@@ -25,11 +25,11 @@ Only one active project may use a given wallet on a given network. Admins can mo
 
 ### The project wallet
 
-The wallet belongs to the store, not to the gateway. TronGate only ever knows its public address. An admin either pastes the address of a wallet the store already controls (TronLink, a hardware wallet, Trust Wallet and so on), or lets the dashboard **generate** one. A generated wallet is created in the admin's browser: a 12-word recovery phrase and its private key, compatible with TronLink (path `m/44'/195'/0'/0/0`). The admin writes the phrase down and the server receives only the address. The gateway cannot show the phrase again or recover it. For wallets that will hold large amounts, create them in TronLink or on a hardware wallet and paste the address. See the [Operator guide](operator-guide.md#choose-the-wallet).
+The wallet belongs to the store, not to the gateway. Qirsh only ever knows its public address. An admin either pastes the address of a wallet the store already controls (TronLink, a hardware wallet, Trust Wallet and so on), or lets the dashboard **generate** one. A generated wallet is created in the admin's browser: a 12-word recovery phrase and its private key, compatible with TronLink (path `m/44'/195'/0'/0/0`). The admin writes the phrase down and the server receives only the address. The gateway cannot show the phrase again or recover it. For wallets that will hold large amounts, create them in TronLink or on a hardware wallet and paste the address. See the [Operator guide](operator-guide.md#choose-the-wallet).
 
 ### The single-store project from `.env`
 
-If you set `MERCHANT_ADDRESS` (and usually `API_SECRET_KEY`, `WEBHOOK_URL` and `WEBHOOK_SECRET`), TronGate creates a project called *Default* from those variables and keeps it in sync with them on every start. Its wallet, network, simulation flag, webhook URL and deposit mode can only be changed in the environment. Its API key is `API_SECRET_KEY`. This is the simplest way to run one store, and it can live next to projects created in the dashboard.
+If you set `MERCHANT_ADDRESS` (and usually `API_SECRET_KEY`, `WEBHOOK_URL` and `WEBHOOK_SECRET`), Qirsh creates a project called *Default* from those variables and keeps it in sync with them on every start. Its wallet, network, simulation flag, webhook URL and deposit mode can only be changed in the environment. Its API key is `API_SECRET_KEY`. This is the simplest way to run one store, and it can live next to projects created in the dashboard.
 
 ## Users
 
@@ -69,11 +69,11 @@ The usual paths are `pending` → `confirming` → `paid` and `pending` → `exp
 
 ### Unconfirmed and solidified
 
-TRON blocks become irreversible ("solidified") after about a minute. TronGate shows a transfer as `confirming` as soon as it sees it, and marks the invoice `paid` only once the transfer is solidified.
+TRON blocks become irreversible ("solidified") after about a minute. Qirsh shows a transfer as `confirming` as soon as it sees it, and marks the invoice `paid` only once the transfer is solidified.
 
 ### Unique amount
 
-In the default mode every open invoice on a wallet asks for a slightly different amount. TronGate adds up to 0.009999 USDT to the price, so a 49.90 order may ask for `49.907423`. That fingerprint is how an anonymous transfer is matched to the right invoice. `amount` is the price you asked for, `amount_due` is what the customer must send.
+In the default mode every open invoice on a wallet asks for a slightly different amount. Qirsh adds up to 0.009999 USDT to the price, so a 49.90 order may ask for `49.907423`. That fingerprint is how an anonymous transfer is matched to the right invoice. `amount` is the price you asked for, `amount_due` is what the customer must send.
 
 ### Unmatched transfers and manual settlement
 
@@ -99,7 +99,7 @@ Each project uses one of two ways to match payments. A project created in the da
 ### Unique amount flow
 
 ```text
- Store backend                 TronGate                        TRON
+ Store backend                 Qirsh                        TRON
  POST /api/v1/invoices  ---->  invoice, amount_due 49.907423
  redirect customer      ---->  /pay/inv_... (QR, TronLink)
                                                           <--- customer sends 49.907423
@@ -115,10 +115,10 @@ Each project uses one of two ways to match payments. A project created in the da
 ```text
  Customer               Deposit address (one per invoice)        Project wallet
  sends 49.90 USDT --->  T... (no contract there yet)
-                        TronGate sees it, waits until it is
+                        Qirsh sees it, waits until it is
                         solidified -> invoice.paid
                                  |
- TronGate fee wallet -> factory.flush(wallet, fee terms, salt, USDT)
+ Qirsh fee wallet -> factory.flush(wallet, fee terms, salt, USDT)
  (pays TRX only)        deploys the forwarder if needed and
                         sends the balance ------------------->   49.90 USDT
                         (minus the network fee, if the            (48.40 if the merchant
@@ -130,7 +130,7 @@ Each project uses one of two ways to match payments. A project created in the da
 
 A deposit address is the CREATE2 address of a small forwarder contract (an EIP-1167 clone). It can be computed before anything is deployed ("counterfactual"), so creating an invoice costs nothing on-chain. The project wallet is part of the salt that produces the address, together with the network fee terms (collector, fee token and fee amount). A different wallet or different fee terms give a different address, so whatever lands at a deposit address can only ever be sent to the wallet it was made for, apart from at most the bound fee, once, to the bound collector.
 
-The factory is the contract that deploys forwarders and moves their balance. It has no owner and no admin functions. Anyone may call `flush`, and it always pays the bound wallet (and the bound fee, if any). TronGate only uses a factory whose on-chain code matches the committed build in `contracts/artifacts/forwarders.json`. Details are in [the contracts README](../contracts/README.md) and [the design document](design/forwarders.md).
+The factory is the contract that deploys forwarders and moves their balance. It has no owner and no admin functions. Anyone may call `flush`, and it always pays the bound wallet (and the bound fee, if any). Qirsh only uses a factory whose on-chain code matches the committed build in `contracts/artifacts/forwarders.json`. Details are in [the contracts README](../contracts/README.md) and [the design document](design/forwarders.md).
 
 A sweep is the transaction that moves the funds from a deposit address to the project wallet. Its status appears as `sweep.status` on the invoice:
 
@@ -158,7 +158,7 @@ Invoices show the fee in `network_fee` and what the wallet receives in `amount_n
 
 ## Webhooks
 
-The gateway POSTs JSON events to the project's webhook URL, signed with the project's webhook secret in the `TronGate-Signature` header.
+The gateway POSTs JSON events to the project's webhook URL, signed with the project's webhook secret in the `Qirsh-Signature` header.
 
 | Event | When |
 |---|---|

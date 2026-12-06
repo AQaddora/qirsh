@@ -84,8 +84,8 @@ const EnvShape = z.object({
     PORT: z.coerce.number().int().default(8080),
     HOST: z.string().default("0.0.0.0"),
     PUBLIC_URL: z.url().default("http://localhost:8080"),
-    DATABASE_PATH: z.string().default("./data/trongate.db"),
-    BRAND_NAME: z.string().default("TronGate"),
+    DATABASE_PATH: z.string().default("./data/qirsh.db"),
+    BRAND_NAME: z.string().default("Qirsh"),
     BRAND_COLOR: z
       .string()
       .regex(/^#[0-9a-fA-F]{6}$/)

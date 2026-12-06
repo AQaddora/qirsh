@@ -1,26 +1,26 @@
 ---
-name: trongate-test-payments
-description: Test a TronGate USDT (TRC-20) integration end to end — simulated payments that fire real signed webhooks, real Nile testnet transfers, the edge cases (expiry, wrong amount, duplicate webhooks) a store must survive, and forwarder mode on Nile (deposit address per invoice, partial/late/over payments, sweeps, recovery). Use when the user wants to test, QA, or debug TronGate checkout, webhooks or forwarder sweeps before going live.
+name: qirsh-test-payments
+description: Test a Qirsh USDT (TRC-20) integration end to end — simulated payments that fire real signed webhooks, real Nile testnet transfers, the edge cases (expiry, wrong amount, duplicate webhooks) a store must survive, and forwarder mode on Nile (deposit address per invoice, partial/late/over payments, sweeps, recovery). Use when the user wants to test, QA, or debug Qirsh checkout, webhooks or forwarder sweeps before going live.
 ---
 
-# Test TronGate payments
+# Test Qirsh payments
 
 ## Level 1 — Simulated payments (no wallet needed)
 
 Use a testnet project with simulation on. On a hosted gateway: Admin → **+ New project** → *Nile testnet* + *Allow simulated payments*, then use that project's API key and webhook secret. Locally, single-store mode is quickest:
 
 ```bash
-NETWORK=nile ALLOW_SIMULATION=true WEBHOOK_URL=http://localhost:3000/webhooks/trongate ... npm run dev
+NETWORK=nile ALLOW_SIMULATION=true WEBHOOK_URL=http://localhost:3000/webhooks/qirsh ... npm run dev
 ```
 
 (Webhook URLs on localhost/private networks are only allowed for env-configured projects, or with `ALLOW_PRIVATE_WEBHOOKS=true`. Use the dashboard's **Send test event** button to check the endpoint and signature code.)
 
 ```bash
 # create
-curl -s -X POST $TRONGATE_URL/api/v1/invoices -H "Authorization: Bearer $TRONGATE_API_KEY" \
+curl -s -X POST $QIRSH_URL/api/v1/invoices -H "Authorization: Bearer $QIRSH_API_KEY" \
   -H 'Content-Type: application/json' -d '{"amount":"10","order_id":"TEST-1"}'
 # pay (fires a real, signed invoice.paid webhook)
-curl -s -X POST $TRONGATE_URL/api/v1/invoices/<inv_id>/simulate-payment -H "Authorization: Bearer $TRONGATE_API_KEY"
+curl -s -X POST $QIRSH_URL/api/v1/invoices/<inv_id>/simulate-payment -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 Or click **Simulate paid** in `/admin`. Simulation is refused on mainnet by design.
@@ -52,9 +52,9 @@ If the store runs on localhost and the gateway elsewhere, expose the store with 
 
 ## Level 3 — Forwarder mode on Nile
 
-Only if the project uses (or will use) forwarder mode: one deposit address per invoice, round amounts, sweeps paid by the gateway's fee wallet. Do all of this on **Nile** before any mainnet use. Prerequisites (see the `trongate-deploy` skill, section 7): a fee wallet with faucet TRX, a Nile factory (`deploy-factory --network nile` or `verify-factory`), and a Nile project switched to *Address per invoice* with every check green.
+Only if the project uses (or will use) forwarder mode: one deposit address per invoice, round amounts, sweeps paid by the gateway's fee wallet. Do all of this on **Nile** before any mainnet use. Prerequisites (see the `qirsh-deploy` skill, section 7): a fee wallet with faucet TRX, a Nile factory (`deploy-factory --network nile` or `verify-factory`), and a Nile project switched to *Address per invoice* with every check green.
 
-CLI commands are `npm run admin -- <command>` (or `docker compose exec trongate node dist/cli.js <command>`). Explorer: https://nile.tronscan.org.
+CLI commands are `npm run admin -- <command>` (or `docker compose exec qirsh node dist/cli.js <command>`). Explorer: https://nile.tronscan.org.
 
 Simulated payments still work in forwarder mode (they settle the invoice and fire `invoice.paid`), but no funds arrive, so nothing is swept. Use real Nile USDT for everything below.
 

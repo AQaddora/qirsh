@@ -102,18 +102,18 @@ export interface WebhookEvent {
   data: { invoice: Invoice };
 }
 
-export class TronGateError extends Error {
+export class QirshError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly code: string,
   ) {
     super(message);
-    this.name = "TronGateError";
+    this.name = "QirshError";
   }
 }
 
-export interface TronGateOptions {
+export interface QirshOptions {
   /** Base URL of your gateway, e.g. "https://pay.example.com". */
   baseUrl: string;
   /** API_SECRET_KEY of the gateway. Server-side only — never ship it to a browser. */
@@ -122,13 +122,13 @@ export interface TronGateOptions {
   timeoutMs?: number;
 }
 
-export class TronGate {
+export class Qirsh {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(private readonly opts: TronGateOptions) {
-    if (!opts.baseUrl) throw new Error("TronGate: baseUrl is required");
-    if (!opts.apiKey) throw new Error("TronGate: apiKey is required");
+  constructor(private readonly opts: QirshOptions) {
+    if (!opts.baseUrl) throw new Error("Qirsh: baseUrl is required");
+    if (!opts.apiKey) throw new Error("Qirsh: apiKey is required");
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.fetchImpl = opts.fetch ?? fetch;
   }
@@ -162,13 +162,13 @@ export class TronGate {
     });
     const data = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
     if (!res.ok) {
-      throw new TronGateError(data.error?.message ?? `HTTP ${res.status}`, res.status, data.error?.code ?? "http_error");
+      throw new QirshError(data.error?.message ?? `HTTP ${res.status}`, res.status, data.error?.code ?? "http_error");
     }
     return data as T;
   }
 }
 
-export const SIGNATURE_HEADER = "trongate-signature";
+export const SIGNATURE_HEADER = "qirsh-signature";
 
 /**
  * True when the money received covers `orderTotal` (a decimal string like "49.90").
@@ -180,7 +180,7 @@ export function coversOrderTotal(invoice: Pick<Invoice, "amount" | "amount_paid"
 
 function toUnits(amount: string, decimals = 6): bigint {
   const m = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
-  if (!m) throw new TronGateError(`Invalid amount "${amount}"`, 400, "invalid_amount");
+  if (!m) throw new QirshError(`Invalid amount "${amount}"`, 400, "invalid_amount");
   return BigInt(m[1]!) * 10n ** BigInt(decimals) + BigInt((m[2] ?? "").padEnd(decimals, "0").slice(0, decimals) || "0");
 }
 
@@ -199,7 +199,7 @@ export function constructWebhookEvent(
   const body = typeof rawBody === "string" ? rawBody : rawBody.toString("utf8");
   const header = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
   if (!verifyWebhookSignature(body, header, secret, toleranceSeconds)) {
-    throw new TronGateError("Invalid webhook signature", 400, "invalid_signature");
+    throw new QirshError("Invalid webhook signature", 400, "invalid_signature");
   }
   return JSON.parse(body) as WebhookEvent;
 }

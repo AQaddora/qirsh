@@ -16,7 +16,7 @@ export const EVM_CREATE2_PREFIX = 0xff;
 const CLONE_PREFIX = hexToBytes("3d602d80600a3d3981f3363d3d373d3d3d363d73");
 const CLONE_SUFFIX = hexToBytes("5af43d82803e903d91602b57fd5bf3");
 
-/** Domain separator for invoice salts (design D4). Changing it changes every deposit address. */
+/** Domain separator for invoice salts (design D4). Changing it changes every deposit address, so it keeps the project's original name. */
 const SALT_DOMAIN = "TronGate forwarder salt v1:";
 
 function hexToBytes(hex: string): Uint8Array {

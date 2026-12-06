@@ -149,10 +149,10 @@ export function backupText(w: Wallet, label: string, network: string, createdAt 
   const words = w.mnemonic.split(" ");
   return [
     `TRON wallet for ${label} (${network})`,
-    `Created ${createdAt.toISOString()} in your browser by TronGate. The server never saw this file.`,
+    `Created ${createdAt.toISOString()} in your browser by Qirsh. The server never saw this file.`,
     "",
     "Anyone with the recovery phrase or the private key controls the funds in this wallet.",
-    "Keep this file offline (or print it and delete it). TronGate cannot recover it for you.",
+    "Keep this file offline (or print it and delete it). Qirsh cannot recover it for you.",
     "",
     `Address: ${w.address}`,
     `Derivation path: ${w.path}`,

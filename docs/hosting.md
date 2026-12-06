@@ -1,6 +1,6 @@
 # Hosting guide
 
-TronGate is one Node.js process and one SQLite file. This guide puts it on a Linux server behind HTTPS, with backups, upgrades and monitoring. Every environment variable is listed in [Configuration](configuration.md).
+Qirsh is one Node.js process and one SQLite file. This guide puts it on a Linux server behind HTTPS, with backups, upgrades and monitoring. Every environment variable is listed in [Configuration](configuration.md).
 
 ## Requirements
 
@@ -13,8 +13,8 @@ TronGate is one Node.js process and one SQLite file. This guide puts it on a Lin
 ## Configure
 
 ```bash
-git clone https://github.com/AQaddora/usdt-payment-gateway trongate
-cd trongate
+git clone https://github.com/AQaddora/qirsh
+cd qirsh
 cp .env.example .env
 openssl rand -base64 18      # a password for ADMIN_PASSWORD
 ```
@@ -38,7 +38,7 @@ Start on `nile`. Move a store to mainnet after the checks in [Testing](testing.m
 
 ```bash
 docker compose up -d --build
-docker compose logs -f trongate
+docker compose logs -f qirsh
 curl -s http://127.0.0.1:8080/health
 ```
 
@@ -46,14 +46,14 @@ What the bundled `docker-compose.yml` does:
 
 - builds the image from the `Dockerfile` (Node 22, runs as the `node` user);
 - reads `.env`;
-- stores the database in the named volume `trongate-data`, at `/data/trongate.db`;
+- stores the database in the named volume `qirsh-data`, at `/data/qirsh.db`;
 - publishes port 8080 on `127.0.0.1` only. Keep it that way. The API key travels in the `Authorization` header and must never cross the internet over plain HTTP, and with `TRUST_PROXY=true` a public port would let clients fake `X-Forwarded-For`;
 - has a health check that calls `/health` every 30 seconds.
 
 The admin CLI runs inside the container:
 
 ```bash
-docker compose exec trongate node dist/cli.js list-users
+docker compose exec qirsh node dist/cli.js list-users
 ```
 
 ## Run with Node and systemd
@@ -61,39 +61,39 @@ docker compose exec trongate node dist/cli.js list-users
 Create a user and install the app:
 
 ```bash
-sudo useradd --system --create-home --home-dir /opt/trongate --shell /usr/sbin/nologin trongate
-sudo -u trongate git clone https://github.com/AQaddora/usdt-payment-gateway /opt/trongate/app
-cd /opt/trongate/app
-sudo -u trongate npm ci
-sudo -u trongate npm run build
-sudo -u trongate npm prune --omit=dev
-sudo install -d -o trongate -g trongate -m 700 /var/lib/trongate
-sudo install -o root -g trongate -m 640 .env.example /etc/trongate.env
+sudo useradd --system --create-home --home-dir /opt/qirsh --shell /usr/sbin/nologin qirsh
+sudo -u qirsh git clone https://github.com/AQaddora/qirsh /opt/qirsh/app
+cd /opt/qirsh/app
+sudo -u qirsh npm ci
+sudo -u qirsh npm run build
+sudo -u qirsh npm prune --omit=dev
+sudo install -d -o qirsh -g qirsh -m 700 /var/lib/qirsh
+sudo install -o root -g qirsh -m 640 .env.example /etc/qirsh.env
 ```
 
-Edit `/etc/trongate.env` as in [Configure](#configure), plus:
+Edit `/etc/qirsh.env` as in [Configure](#configure), plus:
 
 ```ini
-DATABASE_PATH=/var/lib/trongate/trongate.db
+DATABASE_PATH=/var/lib/qirsh/qirsh.db
 HOST=127.0.0.1
 PORT=8080
 ```
 
 `better-sqlite3` downloads a prebuilt binary during `npm ci`. If none exists for your platform it compiles one, which needs `python3`, `make` and `g++`.
 
-Create `/etc/systemd/system/trongate.service`:
+Create `/etc/systemd/system/qirsh.service`:
 
 ```ini
 [Unit]
-Description=TronGate USDT payment gateway
+Description=Qirsh USDT payment gateway
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=trongate
-Group=trongate
-WorkingDirectory=/opt/trongate/app
-EnvironmentFile=/etc/trongate.env
+User=qirsh
+Group=qirsh
+WorkingDirectory=/opt/qirsh/app
+EnvironmentFile=/etc/qirsh.env
 ExecStart=/usr/bin/node dist/index.js
 Restart=on-failure
 RestartSec=5
@@ -108,30 +108,30 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/var/lib/trongate
+ReadWritePaths=/var/lib/qirsh
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-`ProtectHome=true` hides `/home`, which is fine because the app lives in `/opt`. If you use forwarder mode with `FEE_PAYER_PRIVATE_KEY_FILE`, keep the key file outside the app directory, readable only by `trongate` (for example `/etc/trongate/fee_payer.key`, mode `600`).
+`ProtectHome=true` hides `/home`, which is fine because the app lives in `/opt`. If you use forwarder mode with `FEE_PAYER_PRIVATE_KEY_FILE`, keep the key file outside the app directory, readable only by `qirsh` (for example `/etc/qirsh/fee_payer.key`, mode `600`).
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now trongate
-journalctl -u trongate -f
+sudo systemctl enable --now qirsh
+journalctl -u qirsh -f
 ```
 
 The admin CLI needs the same environment:
 
 ```bash
-cd /opt/trongate/app
-sudo -u trongate node --env-file=/etc/trongate.env dist/cli.js list-users
+cd /opt/qirsh/app
+sudo -u qirsh node --env-file=/etc/qirsh.env dist/cli.js list-users
 ```
 
 ## HTTPS with nginx and certbot
 
-`/etc/nginx/sites-available/trongate`:
+`/etc/nginx/sites-available/qirsh`:
 
 ```nginx
 server {
@@ -152,7 +152,7 @@ server {
 ```
 
 ```bash
-sudo ln -s /etc/nginx/sites-available/trongate /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/qirsh /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d pay.example.com
 ```
@@ -178,21 +178,21 @@ The database runs in WAL mode, so copy it with SQLite's backup API, not with `cp
 Node install, with the `sqlite3` command line tool:
 
 ```bash
-sqlite3 /var/lib/trongate/trongate.db ".backup '/var/backups/trongate/trongate-$(date +%F).db'"
+sqlite3 /var/lib/qirsh/qirsh.db ".backup '/var/backups/qirsh/qirsh-$(date +%F).db'"
 ```
 
 Docker (the image has no `sqlite3`, so use the bundled driver):
 
 ```bash
-docker compose exec trongate node -e \
-  "require('better-sqlite3')('/data/trongate.db').backup('/data/backup.db').then(()=>console.log('ok'))"
-docker compose cp trongate:/data/backup.db ./backups/trongate-$(date +%F).db
+docker compose exec qirsh node -e \
+  "require('better-sqlite3')('/data/qirsh.db').backup('/data/backup.db').then(()=>console.log('ok'))"
+docker compose cp qirsh:/data/backup.db ./backups/qirsh-$(date +%F).db
 ```
 
 Run it daily from cron, for example:
 
 ```text
-15 3 * * * sqlite3 /var/lib/trongate/trongate.db ".backup '/var/backups/trongate/trongate-$(date +\%F).db'" && find /var/backups/trongate -name '*.db' -mtime +30 -delete
+15 3 * * * sqlite3 /var/lib/qirsh/qirsh.db ".backup '/var/backups/qirsh/qirsh-$(date +\%F).db'" && find /var/backups/qirsh -name '*.db' -mtime +30 -delete
 ```
 
 Backups contain webhook secrets and, in single-store mode, nothing else secret (API keys are hashed). Store them encrypted, and never in the same place as a fee-payer key file.
@@ -229,10 +229,10 @@ docker compose up -d --build
 Node:
 
 ```bash
-cd /opt/trongate/app
-sudo -u trongate git pull
-sudo -u trongate npm ci && sudo -u trongate npm run build && sudo -u trongate npm prune --omit=dev
-sudo systemctl restart trongate
+cd /opt/qirsh/app
+sudo -u qirsh git pull
+sudo -u qirsh npm ci && sudo -u qirsh npm run build && sudo -u qirsh npm prune --omit=dev
+sudo systemctl restart qirsh
 ```
 
 Database migrations run automatically at start. They only move forward, so to roll back, check out the previous version and restore the backup you took in step 2. Invoices created in between are lost from the database (not on-chain), so roll back quickly or not at all.

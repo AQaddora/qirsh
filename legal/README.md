@@ -1,6 +1,6 @@
 # Legal templates
 
-This folder holds starting points for the legal pages of a TronGate instance that other people use: a hosted gateway where an operator runs the server and merchants create projects on it.
+This folder holds starting points for the legal pages of a Qirsh instance that other people use: a hosted gateway where an operator runs the server and merchants create projects on it.
 
 These are templates, not legal advice. They were not written by a lawyer. They describe how the software behaves, but they cannot know who you are, your country, your customers or the businesses you accept. Have a lawyer in your jurisdiction review them before you publish them, and change anything that does not match how you run your instance.
 
@@ -17,7 +17,7 @@ These are templates, not legal advice. They were not written by a lawyer. They d
 
 ## Who is responsible for what
 
-TronGate, the software, is open-source code published by its author, an individual, under the MIT license. It comes "as is", with no warranty and no liability, and the author has no service relationship with anyone who runs an instance, uses one, or pays through one.
+Qirsh, the software, is open-source code published by its author, an individual, under the MIT license. It comes "as is", with no warranty and no liability, and the author has no service relationship with anyone who runs an instance, uses one, or pays through one.
 
 A hosted instance is run by its operator, whoever sets it up (`OPERATOR_NAME`). The operator can be an individual; no company is needed. The operator alone is responsible for the instance, its merchants and users, and its compliance: anti-money-laundering and know-your-customer checks, sanctions screening, tax and data protection. These templates are written from the operator's side and say so in a "Who is responsible for what" section in the Terms, the Privacy Policy and the Disclaimer.
 

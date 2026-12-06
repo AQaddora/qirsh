@@ -76,7 +76,7 @@ describe("payment detection", () => {
     const types = t.delivered.map((d) => JSON.parse(d.body).type);
     expect(types).toEqual(["invoice.confirming", "invoice.paid"]);
     for (const d of t.delivered) {
-      expect(verifySignature(d.body, d.headers["TronGate-Signature"], WEBHOOK_SECRET, 300, Math.floor(Date.now() / 1000))).toBe(true);
+      expect(verifySignature(d.body, d.headers["Qirsh-Signature"], WEBHOOK_SECRET, 300, Math.floor(Date.now() / 1000))).toBe(true);
     }
     const paidEvent = JSON.parse(t.delivered[1]!.body);
     expect(paidEvent.data.invoice).toMatchObject({ id: inv.id, order_id: "W-1", status: "paid", tx_id: tx.txId });

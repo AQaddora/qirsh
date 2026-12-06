@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/AQaddora/usdt-payment-gateway/security/advisories/new
+    url: https://github.com/AQaddora/qirsh/security/advisories/new
     about: Report privately. Do not open a public issue for security problems. See SECURITY.md.
   - name: Documentation
-    url: https://github.com/AQaddora/usdt-payment-gateway/tree/main/docs
+    url: https://github.com/AQaddora/qirsh/tree/main/docs
     about: Concepts, hosting, API reference, webhooks, FAQ and troubleshooting.

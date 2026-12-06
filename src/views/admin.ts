@@ -135,7 +135,7 @@ export function adminPage(config: Config) {
         <form class="card-form" id="webhook-form">
           <h3>Webhook</h3>
           <p class="dim small">We POST signed <code>invoice.paid</code>, <code>invoice.confirming</code> and <code>invoice.expired</code> events here.</p>
-          <label class="fl">Endpoint URL<input name="webhook_url" type="url" placeholder="https://shop.example/webhooks/trongate" maxlength="2048"></label>
+          <label class="fl">Endpoint URL<input name="webhook_url" type="url" placeholder="https://shop.example/webhooks/qirsh" maxlength="2048"></label>
           <label class="fl">Signing secret
             <div class="secret"><code id="wh-secret" data-masked="1">••••••••••••••••••••</code>
               <button type="button" class="btn btn-xs btn-ghost" data-action="reveal-secret">Reveal</button>
@@ -157,7 +157,7 @@ export function adminPage(config: Config) {
 
         <div class="card-form">
           <div class="card-head"><h3>Wallet</h3><span><button type="button" class="btn btn-xs btn-ghost" data-action="change-wallet" data-admin-only hidden>Change wallet…</button> <button type="button" class="btn btn-xs btn-ghost" data-action="edit-project" data-admin-only hidden>Edit</button></span></div>
-          <p class="dim small">Payments go straight to this address. TronGate never holds keys or funds.</p>
+          <p class="dim small">Payments go straight to this address. Qirsh never holds keys or funds.</p>
           <dl class="kv" id="wallet-kv"></dl>
         </div>
 
@@ -201,12 +201,12 @@ export function adminPage(config: Config) {
           <h3>2 · Redirect the customer</h3>
           <p>Send the shopper to <code>checkout_url</code> from the response. The hosted page handles QR codes, TronLink, the countdown and live status.</p>
           <h3>3 · Fulfil the order from the webhook</h3>
-<pre><code>// Verify the TronGate-Signature header on the raw body, then:
+<pre><code>// Verify the Qirsh-Signature header on the raw body, then:
 const inv = event.data.invoice;
 if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount) &gt;= cents(order.total)) {
   markOrderPaid(inv.order_id); // idempotent: webhooks can be delivered more than once
 }</code></pre>
-          <p>Use the SDK in <code>sdk/</code>, or point your coding agent at the skills in <code>skills/</code> of the TronGate repo.</p>
+          <p>Use the SDK in <code>sdk/</code>, or point your coding agent at the skills in <code>skills/</code> of the Qirsh repo.</p>
         </div>
       </div>
     </section>
@@ -250,7 +250,7 @@ if (event.type === "invoice.paid" &amp;&amp; cents(inv.amount_paid ?? inv.amount
       <div class="card-form" id="fee-wallet-card"></div>
       <form class="card-form" id="rate-form">
         <h3>TRX price</h3>
-        <p class="dim small">Used only to recommend a network fee and to compare fees collected with TRX spent. TronGate asks no price service: enter what one TRX costs in the payment token (for example 0.28). Leave empty to use <code>TRX_USDT_RATE</code>.</p>
+        <p class="dim small">Used only to recommend a network fee and to compare fees collected with TRX spent. Qirsh asks no price service: enter what one TRX costs in the payment token (for example 0.28). Leave empty to use <code>TRX_USDT_RATE</code>.</p>
         <label class="fl">1 TRX =<input name="trx_usdt_rate" inputmode="decimal" maxlength="40" placeholder="not set"></label>
         <p class="dim small" id="rate-source"></p>
         <div class="form-actions"><button class="btn btn-sm btn-primary">Save</button></div>
@@ -297,7 +297,7 @@ ${dialog(
       <p class="note small" data-generated hidden></p>
     </fieldset>
     <div class="wallet-line" data-edit-only hidden><span class="dim">Wallet</span><code data-wallet></code><button type="button" class="btn btn-xs btn-ghost" data-action="change-wallet">Change wallet…</button></div>
-    <label data-create-only>Webhook URL <small>(optional)</small><input name="webhook_url" type="url" placeholder="https://shop.example/webhooks/trongate"></label>
+    <label data-create-only>Webhook URL <small>(optional)</small><input name="webhook_url" type="url" placeholder="https://shop.example/webhooks/qirsh"></label>
     <label class="check"><input type="checkbox" name="allow_simulation"> Allow simulated payments (testnets only)</label>
     <fieldset data-create-only><legend>Project user</legend>
       <div class="row2">

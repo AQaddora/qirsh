@@ -6,11 +6,11 @@
 
   /** Same contract as admin.js api(): session cookie, CSRF header, JSON. Retries once after a password re-entry. */
   async function call(path, opts = {}, retried = false) {
-    if (opts.body) window.TronGateWalletKit?.assertNoSecrets(opts.body);
+    if (opts.body) window.QirshWalletKit?.assertNoSecrets(opts.body);
     const res = await fetch(`/dashboard/api${path}`, {
       method: opts.method || "GET",
       credentials: "same-origin",
-      headers: { "x-trongate-csrf": "1", ...(opts.body ? { "content-type": "application/json" } : {}) },
+      headers: { "x-qirsh-csrf": "1", ...(opts.body ? { "content-type": "application/json" } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
@@ -52,7 +52,7 @@
           const res = await fetch("/dashboard/api/me/reauth", {
             method: "POST",
             credentials: "same-origin",
-            headers: { "x-trongate-csrf": "1", "content-type": "application/json" },
+            headers: { "x-qirsh-csrf": "1", "content-type": "application/json" },
             body: JSON.stringify({ password: form.password.value }),
           });
           const data = await res.json().catch(() => ({}));

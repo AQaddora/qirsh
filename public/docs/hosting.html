@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hosting guide · TronGate docs</title>
-<meta name="description" content="TronGate is one Node.js process and one SQLite file. This guide puts it on a Linux server behind HTTPS, with backups, upgrades and monitoring. Every…">
+<title>Hosting guide · Qirsh docs</title>
+<meta name="description" content="Qirsh is one Node.js process and one SQLite file. This guide puts it on a Linux server behind HTTPS, with backups, upgrades and monitoring. Every…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -36,7 +36,7 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="hosting-guide">Hosting guide</h1>
-<p>TronGate is one Node.js process and one SQLite file. This guide puts it on a Linux server behind HTTPS, with backups, upgrades and monitoring. Every environment variable is listed in <a href="/docs/configuration">Configuration</a>.</p>
+<p>Qirsh is one Node.js process and one SQLite file. This guide puts it on a Linux server behind HTTPS, with backups, upgrades and monitoring. Every environment variable is listed in <a href="/docs/configuration">Configuration</a>.</p>
 <h2 id="requirements"><a class="anchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h2>
 <ul>
 <li>A Linux server with 1 vCPU and 512 MB of RAM or more. One instance handles thousands of invoices per hour.</li>
@@ -46,8 +46,8 @@
 <li>A free TronGrid API key from <a href="https://www.trongrid.io" rel="noopener noreferrer">https://www.trongrid.io</a> for mainnet (<code>TRONGRID_API_KEY</code>). Without one you will hit rate limits.</li>
 </ul>
 <h2 id="configure"><a class="anchor" href="#configure" aria-hidden="true" tabindex="-1">#</a>Configure</h2>
-<div class="code" data-lang="bash"><pre><code class="language-bash">git clone https://github.com/AQaddora/usdt-payment-gateway trongate
-cd trongate
+<div class="code" data-lang="bash"><pre><code class="language-bash">git clone https://github.com/AQaddora/qirsh
+cd qirsh
 cp .env.example .env
 openssl rand -base64 18      # a password for ADMIN_PASSWORD</code></pre></div>
 <p>Set at least:</p>
@@ -61,44 +61,44 @@ NETWORK=nile</code></pre></div>
 <p>Start on <code>nile</code>. Move a store to mainnet after the checks in <a href="/docs/testing">Testing</a> pass.</p>
 <h2 id="run-with-docker"><a class="anchor" href="#run-with-docker" aria-hidden="true" tabindex="-1">#</a>Run with Docker</h2>
 <div class="code" data-lang="bash"><pre><code class="language-bash">docker compose up -d --build
-docker compose logs -f trongate
+docker compose logs -f qirsh
 curl -s http://127.0.0.1:8080/health</code></pre></div>
 <p>What the bundled <code>docker-compose.yml</code> does:</p>
 <ul>
 <li>builds the image from the <code>Dockerfile</code> (Node 22, runs as the <code>node</code> user);</li>
 <li>reads <code>.env</code>;</li>
-<li>stores the database in the named volume <code>trongate-data</code>, at <code>/data/trongate.db</code>;</li>
+<li>stores the database in the named volume <code>qirsh-data</code>, at <code>/data/qirsh.db</code>;</li>
 <li>publishes port 8080 on <code>127.0.0.1</code> only. Keep it that way. The API key travels in the <code>Authorization</code> header and must never cross the internet over plain HTTP, and with <code>TRUST_PROXY=true</code> a public port would let clients fake <code>X-Forwarded-For</code>;</li>
 <li>has a health check that calls <code>/health</code> every 30 seconds.</li>
 </ul>
 <p>The admin CLI runs inside the container:</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">docker compose exec trongate node dist/cli.js list-users</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">docker compose exec qirsh node dist/cli.js list-users</code></pre></div>
 <h2 id="run-with-node-and-systemd"><a class="anchor" href="#run-with-node-and-systemd" aria-hidden="true" tabindex="-1">#</a>Run with Node and systemd</h2>
 <p>Create a user and install the app:</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">sudo useradd --system --create-home --home-dir /opt/trongate --shell /usr/sbin/nologin trongate
-sudo -u trongate git clone https://github.com/AQaddora/usdt-payment-gateway /opt/trongate/app
-cd /opt/trongate/app
-sudo -u trongate npm ci
-sudo -u trongate npm run build
-sudo -u trongate npm prune --omit=dev
-sudo install -d -o trongate -g trongate -m 700 /var/lib/trongate
-sudo install -o root -g trongate -m 640 .env.example /etc/trongate.env</code></pre></div>
-<p>Edit <code>/etc/trongate.env</code> as in <a href="#configure">Configure</a>, plus:</p>
-<div class="code" data-lang="ini"><pre><code class="language-ini">DATABASE_PATH=/var/lib/trongate/trongate.db
+<div class="code" data-lang="bash"><pre><code class="language-bash">sudo useradd --system --create-home --home-dir /opt/qirsh --shell /usr/sbin/nologin qirsh
+sudo -u qirsh git clone https://github.com/AQaddora/qirsh /opt/qirsh/app
+cd /opt/qirsh/app
+sudo -u qirsh npm ci
+sudo -u qirsh npm run build
+sudo -u qirsh npm prune --omit=dev
+sudo install -d -o qirsh -g qirsh -m 700 /var/lib/qirsh
+sudo install -o root -g qirsh -m 640 .env.example /etc/qirsh.env</code></pre></div>
+<p>Edit <code>/etc/qirsh.env</code> as in <a href="#configure">Configure</a>, plus:</p>
+<div class="code" data-lang="ini"><pre><code class="language-ini">DATABASE_PATH=/var/lib/qirsh/qirsh.db
 HOST=127.0.0.1
 PORT=8080</code></pre></div>
 <p><code>better-sqlite3</code> downloads a prebuilt binary during <code>npm ci</code>. If none exists for your platform it compiles one, which needs <code>python3</code>, <code>make</code> and <code>g++</code>.</p>
-<p>Create <code>/etc/systemd/system/trongate.service</code>:</p>
+<p>Create <code>/etc/systemd/system/qirsh.service</code>:</p>
 <div class="code" data-lang="ini"><pre><code class="language-ini">[Unit]
-Description=TronGate USDT payment gateway
+Description=Qirsh USDT payment gateway
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=trongate
-Group=trongate
-WorkingDirectory=/opt/trongate/app
-EnvironmentFile=/etc/trongate.env
+User=qirsh
+Group=qirsh
+WorkingDirectory=/opt/qirsh/app
+EnvironmentFile=/etc/qirsh.env
 ExecStart=/usr/bin/node dist/index.js
 Restart=on-failure
 RestartSec=5
@@ -113,19 +113,19 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/var/lib/trongate
+ReadWritePaths=/var/lib/qirsh
 
 [Install]
 WantedBy=multi-user.target</code></pre></div>
-<p><code>ProtectHome=true</code> hides <code>/home</code>, which is fine because the app lives in <code>/opt</code>. If you use forwarder mode with <code>FEE_PAYER_PRIVATE_KEY_FILE</code>, keep the key file outside the app directory, readable only by <code>trongate</code> (for example <code>/etc/trongate/fee_payer.key</code>, mode <code>600</code>).</p>
+<p><code>ProtectHome=true</code> hides <code>/home</code>, which is fine because the app lives in <code>/opt</code>. If you use forwarder mode with <code>FEE_PAYER_PRIVATE_KEY_FILE</code>, keep the key file outside the app directory, readable only by <code>qirsh</code> (for example <code>/etc/qirsh/fee_payer.key</code>, mode <code>600</code>).</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">sudo systemctl daemon-reload
-sudo systemctl enable --now trongate
-journalctl -u trongate -f</code></pre></div>
+sudo systemctl enable --now qirsh
+journalctl -u qirsh -f</code></pre></div>
 <p>The admin CLI needs the same environment:</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">cd /opt/trongate/app
-sudo -u trongate node --env-file=/etc/trongate.env dist/cli.js list-users</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">cd /opt/qirsh/app
+sudo -u qirsh node --env-file=/etc/qirsh.env dist/cli.js list-users</code></pre></div>
 <h2 id="https-with-nginx-and-certbot"><a class="anchor" href="#https-with-nginx-and-certbot" aria-hidden="true" tabindex="-1">#</a>HTTPS with nginx and certbot</h2>
-<p><code>/etc/nginx/sites-available/trongate</code>:</p>
+<p><code>/etc/nginx/sites-available/qirsh</code>:</p>
 <div class="code" data-lang="nginx"><pre><code class="language-nginx">server {
     listen 80;
     server_name pay.example.com;
@@ -141,7 +141,7 @@ sudo -u trongate node --env-file=/etc/trongate.env dist/cli.js list-users</code>
         proxy_read_timeout 30s;
     }
 }</code></pre></div>
-<div class="code" data-lang="bash"><pre><code class="language-bash">sudo ln -s /etc/nginx/sites-available/trongate /etc/nginx/sites-enabled/
+<div class="code" data-lang="bash"><pre><code class="language-bash">sudo ln -s /etc/nginx/sites-available/qirsh /etc/nginx/sites-enabled/
 sudo nginx -t &amp;&amp; sudo systemctl reload nginx
 sudo certbot --nginx -d pay.example.com</code></pre></div>
 <p>certbot adds the TLS listener and the redirect from HTTP, and renews the certificate automatically. The gateway&#39;s request body limit is 64 KB, so <code>client_max_body_size 128k</code> is plenty.</p>
@@ -154,13 +154,13 @@ sudo certbot --nginx -d pay.example.com</code></pre></div>
 <p>The database holds projects, users, API key hashes, webhook secrets, invoices, transfers, webhook logs and the activity log. The money is on-chain and does not depend on it, but losing it means losing your records and every project&#39;s configuration.</p>
 <p>The database runs in WAL mode, so copy it with SQLite&#39;s backup API, not with <code>cp</code>.</p>
 <p>Node install, with the <code>sqlite3</code> command line tool:</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">sqlite3 /var/lib/trongate/trongate.db &quot;.backup &#39;/var/backups/trongate/trongate-$(date +%F).db&#39;&quot;</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">sqlite3 /var/lib/qirsh/qirsh.db &quot;.backup &#39;/var/backups/qirsh/qirsh-$(date +%F).db&#39;&quot;</code></pre></div>
 <p>Docker (the image has no <code>sqlite3</code>, so use the bundled driver):</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">docker compose exec trongate node -e \
-  &quot;require(&#39;better-sqlite3&#39;)(&#39;/data/trongate.db&#39;).backup(&#39;/data/backup.db&#39;).then(()=&gt;console.log(&#39;ok&#39;))&quot;
-docker compose cp trongate:/data/backup.db ./backups/trongate-$(date +%F).db</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">docker compose exec qirsh node -e \
+  &quot;require(&#39;better-sqlite3&#39;)(&#39;/data/qirsh.db&#39;).backup(&#39;/data/backup.db&#39;).then(()=&gt;console.log(&#39;ok&#39;))&quot;
+docker compose cp qirsh:/data/backup.db ./backups/qirsh-$(date +%F).db</code></pre></div>
 <p>Run it daily from cron, for example:</p>
-<div class="code" data-lang="text"><pre><code class="language-text">15 3 * * * sqlite3 /var/lib/trongate/trongate.db &quot;.backup &#39;/var/backups/trongate/trongate-$(date +\%F).db&#39;&quot; &amp;&amp; find /var/backups/trongate -name &#39;*.db&#39; -mtime +30 -delete</code></pre></div>
+<div class="code" data-lang="text"><pre><code class="language-text">15 3 * * * sqlite3 /var/lib/qirsh/qirsh.db &quot;.backup &#39;/var/backups/qirsh/qirsh-$(date +\%F).db&#39;&quot; &amp;&amp; find /var/backups/qirsh -name &#39;*.db&#39; -mtime +30 -delete</code></pre></div>
 <p>Backups contain webhook secrets and, in single-store mode, nothing else secret (API keys are hashed). Store them encrypted, and never in the same place as a fee-payer key file.</p>
 <p>To restore: stop the gateway, put the backup file at <code>DATABASE_PATH</code> (and delete any <code>-wal</code> and <code>-shm</code> files next to it), start the gateway. Test a restore on another machine now and then. A backup you have never restored is a guess.</p>
 <h3 id="if-the-database-is-lost"><a class="anchor" href="#if-the-database-is-lost" aria-hidden="true" tabindex="-1">#</a>If the database is lost</h3>
@@ -171,10 +171,10 @@ docker compose cp trongate:/data/backup.db ./backups/trongate-$(date +%F).db</co
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run admin -- recover-forwarder --network mainnet --factory T... --destination &lt;project wallet&gt; \
   --invoices-file invoice-ids.txt          # add --send to flush</code></pre></div>
 <p>Addresses created with a network fee also need the fee terms: add <code>--collector T... --fee 1.5</code> with the project&#39;s fee, or rely on the defaults (<code>FEE_COLLECTOR_ADDRESS</code> and <code>SWEEP_FEE_DEFAULT</code>). Use <code>--fee 0</code> for addresses without a fee. A wrong guess derives a different, empty address and sends nothing. See <a href="/docs/network-fees#recovering-an-address-with-a-fee">Network fees</a>.</p>
-<p>Invoice ids are in your stores&#39; orders, webhook logs and checkout URLs. See <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md" rel="noopener noreferrer">the contracts README</a> for a manual flush on Tronscan.</p>
+<p>Invoice ids are in your stores&#39; orders, webhook logs and checkout URLs. See <a href="https://github.com/AQaddora/qirsh/blob/main/contracts/README.md" rel="noopener noreferrer">the contracts README</a> for a manual flush on Tronscan.</p>
 <h2 id="upgrades"><a class="anchor" href="#upgrades" aria-hidden="true" tabindex="-1">#</a>Upgrades</h2>
 <ol>
-<li>Read <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/CHANGELOG.md" rel="noopener noreferrer">CHANGELOG.md</a> for the versions you are skipping.</li>
+<li>Read <a href="https://github.com/AQaddora/qirsh/blob/main/CHANGELOG.md" rel="noopener noreferrer">CHANGELOG.md</a> for the versions you are skipping.</li>
 <li>Back up the database.</li>
 <li>Update and restart.</li>
 </ol>
@@ -182,10 +182,10 @@ docker compose cp trongate:/data/backup.db ./backups/trongate-$(date +%F).db</co
 <div class="code" data-lang="bash"><pre><code class="language-bash">git pull
 docker compose up -d --build</code></pre></div>
 <p>Node:</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">cd /opt/trongate/app
-sudo -u trongate git pull
-sudo -u trongate npm ci &amp;&amp; sudo -u trongate npm run build &amp;&amp; sudo -u trongate npm prune --omit=dev
-sudo systemctl restart trongate</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">cd /opt/qirsh/app
+sudo -u qirsh git pull
+sudo -u qirsh npm ci &amp;&amp; sudo -u qirsh npm run build &amp;&amp; sudo -u qirsh npm prune --omit=dev
+sudo systemctl restart qirsh</code></pre></div>
 <p>Database migrations run automatically at start. They only move forward, so to roll back, check out the previous version and restore the backup you took in step 2. Invoices created in between are lost from the database (not on-chain), so roll back quickly or not at all.</p>
 <p>If you use forwarder mode and upgrade from a version without network fees, deploy a v2 factory afterwards (<code>deploy-factory --network &lt;n&gt; --force</code>) and set the new <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code>. See <a href="/docs/operator-guide#upgrading-from-forwarder-contracts-v1">the operator guide</a>.</p>
 <h2 id="monitoring"><a class="anchor" href="#monitoring" aria-hidden="true" tabindex="-1">#</a>Monitoring</h2>
@@ -204,13 +204,13 @@ sudo systemctl restart trongate</code></pre></div>
 <h2 id="scaling"><a class="anchor" href="#scaling" aria-hidden="true" tabindex="-1">#</a>Scaling</h2>
 <p>Run one instance per database. The watcher, the webhook outbox and the sweeper assume a single writer, and SQLite is a single file. If you need separate mainnet and testnet environments, run two instances with two databases (and, in forwarder mode, two fee keys).</p>
 <h2 id="security-checklist"><a class="anchor" href="#security-checklist" aria-hidden="true" tabindex="-1">#</a>Security checklist</h2>
-<p><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> has the full operator checklist. The short version: HTTPS only, the port bound to localhost, <code>ALLOW_SIMULATION=false</code> and no simulation on mainnet projects, <code>TRUST_PROXY=true</code> only behind your own proxy, daily backups, and in forwarder mode a dedicated fee key per network with a small balance.</p>
+<p><a href="https://github.com/AQaddora/qirsh/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> has the full operator checklist. The short version: HTTPS only, the port bound to localhost, <code>ALLOW_SIMULATION=false</code> and no simulation on mainnet projects, <code>TRUST_PROXY=true</code> only behind your own proxy, daily backups, and in forwarder mode a dedicated fee key per network with a small balance.</p>
 
     <nav class="pager" aria-label="Previous and next page">
       <a class="pager-prev" href="/docs/quick-start"><span>Previous</span>Quick start</a>
       <a class="pager-next" href="/docs/configuration"><span>Next</span>Configuration</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/hosting.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/hosting.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#requirements">Requirements</a></li><li><a href="#configure">Configure</a></li><li><a href="#run-with-docker">Run with Docker</a></li><li><a href="#run-with-node-and-systemd">Run with Node and systemd</a></li><li><a href="#https-with-nginx-and-certbot">HTTPS with nginx and certbot</a></li><li><a href="#backups">Backups</a></li><li><a href="#upgrades">Upgrades</a></li><li><a href="#monitoring">Monitoring</a></li><li><a href="#scaling">Scaling</a></li><li><a href="#security-checklist">Security checklist</a></li></ul></aside>
 </div>

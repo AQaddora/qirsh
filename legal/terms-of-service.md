@@ -1,5 +1,5 @@
 <!-- template-note:start -->
-> **Template, not legal advice.** This is a starting point for operators of a TronGate instance. It was not written by a lawyer: have it reviewed by a lawyer in your jurisdiction before you publish it, and fill in every placeholder.
+> **Template, not legal advice.** This is a starting point for operators of a Qirsh instance. It was not written by a lawyer: have it reviewed by a lawyer in your jurisdiction before you publish it, and fill in every placeholder.
 <!-- template-note:end -->
 
 # Terms of Service
@@ -10,7 +10,7 @@ These terms govern your use of the payment gateway that {{OPERATOR_NAME}} ("we",
 
 ## Who is responsible for what
 
-TronGate, the software, is open-source code published by its author, an individual, under the MIT license. It is provided "as is", with no warranty and no liability. In that role the author runs no instance, sees no instance's data, and has no service relationship with anyone who uses an instance of TronGate or pays through one. Whoever runs {{SERVICE_URL}} does so as its operator, even if they also wrote the software. The author, as author, is not a party to these terms.
+Qirsh, the software, is open-source code published by its author, an individual, under the MIT license. It is provided "as is", with no warranty and no liability. In that role the author runs no instance, sees no instance's data, and has no service relationship with anyone who uses an instance of Qirsh or pays through one. Whoever runs {{SERVICE_URL}} does so as its operator, even if they also wrote the software. The author, as author, is not a party to these terms.
 
 This instance is run by {{OPERATOR_NAME}}, the operator. The operator alone is responsible for it: its server, configuration, fees, security and support, the merchants and users it accepts, and the operator's own legal compliance, including anti-money-laundering and know-your-customer checks, sanctions screening and tax.
 
@@ -76,7 +76,7 @@ Customers and you also pay ordinary TRON network costs for the transfers you eac
 
 We try to keep the Service running, but we do not promise that it will be available at all times or free of errors. It depends on the TRON network, on TronGrid (the blockchain data provider we query), on our hosting provider and on the token issuer. Any of these can fail or change.
 
-If the Service is down, payments still reach your wallet or deposit address on-chain. They are detected when the Service catches up. Deposit addresses can also be emptied to your wallet without the Service, as described in the TronGate documentation.
+If the Service is down, payments still reach your wallet or deposit address on-chain. They are detected when the Service catches up. Deposit addresses can also be emptied to your wallet without the Service, as described in the Qirsh documentation.
 
 We may change, update or stop features. We will give reasonable notice of changes that reduce what the Service does for you, unless we need to act at once for security or legal reasons.
 

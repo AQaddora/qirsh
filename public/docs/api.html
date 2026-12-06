@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>API reference · TronGate docs</title>
+<title>API reference · Qirsh docs</title>
 <meta name="description" content="All project endpoints live under /api/v1 on your gateway, for example https://pay.example.com/api/v1. They take and return JSON unless noted. The request…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -401,7 +401,7 @@
 </tr>
 </tbody></table>
 </div>
-<p>With these values anyone can recompute <code>pay_address</code> and flush it, even without TronGate: the funds can only reach <code>destination</code>, plus at most <code>fee_units</code> of <code>fee_token</code> to <code>collector</code>, once. Keep them with the order.</p>
+<p>With these values anyone can recompute <code>pay_address</code> and flush it, even without Qirsh: the funds can only reach <code>destination</code>, plus at most <code>fee_units</code> of <code>fee_token</code> to <code>collector</code>, once. Keep them with the order.</p>
 <h3 id="network_fee-forwarder-mode"><a class="anchor" href="#network_fee-forwarder-mode" aria-hidden="true" tabindex="-1">#</a><code>network_fee</code> (forwarder mode)</h3>
 <div class="code" data-lang="json"><pre><code class="language-json">{ &quot;amount&quot;: &quot;1.5&quot;, &quot;payer&quot;: &quot;merchant&quot;, &quot;collector&quot;: &quot;TCo11ector...&quot; }</code></pre></div>
 <p>The fee the gateway operator charges for sweeping this invoice&#39;s deposit address, fixed when the invoice was created. With <code>payer: &quot;customer&quot;</code> it is included in <code>amount_due</code> and shown on the checkout. With <code>payer: &quot;merchant&quot;</code> the customer pays <code>amount</code> and the fee comes out of what the project wallet receives. It is charged once per invoice, however many payments arrive. See <a href="/docs/network-fees">Network fees</a> for the rules and worked examples.</p>
@@ -460,7 +460,7 @@
 </tbody></table>
 </div>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot; \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{&quot;amount&quot;:&quot;49.90&quot;,&quot;order_id&quot;:&quot;ORDER-1001&quot;,&quot;success_url&quot;:&quot;https://shop.example/orders/ORDER-1001&quot;,&quot;cancel_url&quot;:&quot;https://shop.example/cart&quot;}&#39;</code></pre></div>
 <p>Returns <code>201</code> with the new invoice. When <code>order_id</code> already has an invoice that is not <code>expired</code> and has the same amount, returns <code>200</code> with that invoice. A different amount gets <code>409 order_conflict</code>. When the earlier invoice has expired, a new one is created.</p>
@@ -493,19 +493,19 @@
 </div>
 <p>Newest first.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl &quot;https://pay.example.com/api/v1/invoices?status=paid&amp;limit=20&quot; \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <div class="code" data-lang="json"><pre><code class="language-json">{ &quot;object&quot;: &quot;list&quot;, &quot;data&quot;: [ { &quot;id&quot;: &quot;inv_Luonp2fQ0b8rR1cS9yZ5w08&quot;, &quot;object&quot;: &quot;invoice&quot;, &quot;status&quot;: &quot;paid&quot; } ] }</code></pre></div>
 <p>To page, pass the <code>created_at</code> of the last invoice you got as <code>before</code>.</p>
 <h3 id="get-an-invoice"><a class="anchor" href="#get-an-invoice" aria-hidden="true" tabindex="-1">#</a>Get an invoice</h3>
 <p><code>GET /api/v1/invoices/:id</code></p>
 <p><code>:id</code> is an invoice id or your <code>order_id</code>. For an <code>order_id</code> you get the order&#39;s current invoice.</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">curl https://pay.example.com/api/v1/invoices/ORDER-1001 -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl https://pay.example.com/api/v1/invoices/ORDER-1001 -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <p>Returns the invoice, or <code>404 not_found</code>.</p>
 <h3 id="simulate-a-payment"><a class="anchor" href="#simulate-a-payment" aria-hidden="true" tabindex="-1">#</a>Simulate a payment</h3>
 <p><code>POST /api/v1/invoices/:id/simulate-payment</code></p>
 <p>Testing only. Marks the invoice paid with a fake transaction id (<code>simtx_...</code>) and sender <code>T_SIMULATED_SENDER</code>, and sends a real, signed <code>invoice.paid</code> webhook. Works only on testnet projects with <strong>Allow simulated payments</strong> enabled (or <code>ALLOW_SIMULATION=true</code> in single-store mode). Otherwise <code>403 simulation_disabled</code>. On an invoice that is already paid: <code>409 invalid_state</code>.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/simulate-payment \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <p>Returns the paid invoice. In forwarder mode no funds arrive, so nothing is swept.</p>
 <h3 id="accept-a-forwarder-payment"><a class="anchor" href="#accept-a-forwarder-payment" aria-hidden="true" tabindex="-1">#</a>Accept a forwarder payment</h3>
 <p><code>POST /api/v1/invoices/:id/accept</code></p>
@@ -513,7 +513,7 @@
 <p>Settles a forwarder invoice with what its deposit address received. Use it for partial payments at expiry, late payments, or a second payment for an order that was already paid. It sends <code>invoice.paid</code> with <code>settled_manually: true</code> and <code>amount_paid</code> set to the amount received.</p>
 <p>Without <code>force</code>, these cases answer <code>409 needs_confirmation</code> with a message that lists what to check: &quot;less than the invoice amount was received&quot;, &quot;the payment was completed after the invoice expired&quot;, &quot;this order was already paid through another invoice&quot;. Other refusals are <code>409 invalid_state</code>: no deposit address, already paid, nothing received, or no confirmed transfer yet.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/accept \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot; -H &quot;Content-Type: application/json&quot; -d &#39;{&quot;force&quot;:true}&#39;</code></pre></div>
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; -H &quot;Content-Type: application/json&quot; -d &#39;{&quot;force&quot;:true}&#39;</code></pre></div>
 <p>Settling is normally a human decision taken in the dashboard. Stores rarely need this route.</p>
 <h3 id="sweep-now"><a class="anchor" href="#sweep-now" aria-hidden="true" tabindex="-1">#</a>Sweep now</h3>
 <p><code>POST /api/v1/invoices/:id/sweep</code></p>
@@ -527,7 +527,7 @@
 <li>Not a forwarder invoice: <code>409 invalid_state</code>.</li>
 </ul>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08/sweep \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <h3 id="list-an-invoices-sweep-transactions"><a class="anchor" href="#list-an-invoices-sweep-transactions" aria-hidden="true" tabindex="-1">#</a>List an invoice&#39;s sweep transactions</h3>
 <p><code>GET /api/v1/invoices/:id/sweeps</code></p>
 <div class="code" data-lang="json"><pre><code class="language-json">{
@@ -569,7 +569,7 @@
 <h3 id="list-transfers"><a class="anchor" href="#list-transfers" aria-hidden="true" tabindex="-1">#</a>List transfers</h3>
 <p><code>GET /api/v1/transfers</code></p>
 <p>The last 100 token transfers seen to the project&#39;s current wallet, plus any transfer that settled one of its invoices. <code>?unmatched=true</code> returns only confirmed transfers that matched no invoice (wrong amount, too late, or a second payment).</p>
-<div class="code" data-lang="bash"><pre><code class="language-bash">curl &quot;https://pay.example.com/api/v1/transfers?unmatched=true&quot; -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl &quot;https://pay.example.com/api/v1/transfers?unmatched=true&quot; -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <div class="code" data-lang="json"><pre><code class="language-json">{
   &quot;object&quot;: &quot;list&quot;,
   &quot;data&quot;: [
@@ -592,7 +592,7 @@
 <p>Settles a unique-amount invoice by hand with an unmatched, confirmed transfer, for example when a customer sent <code>49.9</code> instead of <code>49.907423</code>. URL-encode the transfer id (it contains colons). The invoice becomes <code>paid</code> with <code>settled_manually: true</code> and <code>amount_paid</code> set to the transfer amount, and an <code>invoice.paid</code> webhook goes out.</p>
 <p>Without <code>force</code>, an underpayment or a transfer sent outside the invoice&#39;s payment window answers <code>409 needs_confirmation</code>. Other refusals are <code>409 invalid_state</code> (transfer not confirmed, already assigned, invoice already paid, or a forwarder invoice, which uses <strong>Accept</strong> instead) and <code>404 not_found</code>.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST &quot;https://pay.example.com/api/v1/transfers/5b9e...c1%3ATJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF%3A49900000/assign&quot; \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -d &#39;{&quot;invoice_id&quot;:&quot;ORDER-1001&quot;}&#39;</code></pre></div>
 <p>Returns the updated invoice.</p>
 <h2 id="export"><a class="anchor" href="#export" aria-hidden="true" tabindex="-1">#</a>Export</h2>
@@ -644,7 +644,7 @@
   &quot;network&quot;: &quot;mainnet&quot;,
   &quot;pay_address&quot;: &quot;TJ4kA5wRUM9f3xLtBTrPdT5ri7Q2kbUhAF&quot;,
   &quot;token&quot;: { &quot;contract&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;, &quot;symbol&quot;: &quot;USDT&quot;, &quot;decimals&quot;: 6 },
-  &quot;webhook_url&quot;: &quot;https://shop.example/webhooks/trongate&quot;,
+  &quot;webhook_url&quot;: &quot;https://shop.example/webhooks/qirsh&quot;,
   &quot;brand_color&quot;: &quot;#26a17b&quot;,
   &quot;invoice_ttl_minutes&quot;: 30,
   &quot;simulation_enabled&quot;: false,
@@ -753,7 +753,7 @@
 }</code></pre></div>
 <p>Status <code>200</code> while the chain watcher works, <code>503</code> when polling has been failing for more than 5 poll intervals (at least 2 minutes). <code>last_error</code> says why. The HTTP status depends on the watcher only. In forwarder mode the <code>sweeper</code> counts show queued, in-flight, failed and held sweeps.</p>
 <h2 id="the-dashboard-api"><a class="anchor" href="#the-dashboard-api" aria-hidden="true" tabindex="-1">#</a>The dashboard API</h2>
-<p><code>/dashboard/api/*</code> is the dashboard&#39;s own API. It uses the <code>tg_session</code> cookie from <code>POST /dashboard/api/login</code>, and every request that changes something must also send the header <code>X-TronGate-CSRF: 1</code> (else <code>403 csrf</code>). It changes with the dashboard. Don&#39;t build store integrations on it. Use <code>/api/v1</code> with an API key.</p>
+<p><code>/dashboard/api/*</code> is the dashboard&#39;s own API. It uses the <code>tg_session</code> cookie from <code>POST /dashboard/api/login</code>, and every request that changes something must also send the header <code>X-Qirsh-CSRF: 1</code> (else <code>403 csrf</code>). It changes with the dashboard. Don&#39;t build store integrations on it. Use <code>/api/v1</code> with an API key.</p>
 <p>The routes below are documented because operators script them or meet their errors in the dashboard. Paths are relative to <code>/dashboard/api</code>. <code>/admin/*</code> routes answer <code>403</code> to members.</p>
 <h3 id="password-re-entry"><a class="anchor" href="#password-re-entry" aria-hidden="true" tabindex="-1">#</a>Password re-entry</h3>
 <p>Dangerous actions need the signed-in user to have re-entered their password in the last 5 minutes:</p>
@@ -924,7 +924,7 @@
       <a class="pager-prev" href="/docs/integration"><span>Previous</span>Integration guide</a>
       <a class="pager-next" href="/docs/webhooks"><span>Next</span>Webhooks</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/api.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/api.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#authentication">Authentication</a></li><li><a href="#errors">Errors</a></li><li><a href="#rate-limits">Rate limits</a></li><li><a href="#the-invoice-object">The invoice object</a></li><li><a href="#invoices">Invoices</a></li><li><a href="#stats">Stats</a></li><li><a href="#transfers">Transfers</a></li><li><a href="#export">Export</a></li><li><a href="#webhook-log">Webhook log</a></li><li><a href="#account">Account</a></li><li><a href="#public-routes">Public routes</a></li><li><a href="#the-dashboard-api">The dashboard API</a></li></ul></aside>
 </div>

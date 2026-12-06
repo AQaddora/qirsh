@@ -1,9 +1,9 @@
-// TronGate dashboard. Session cookie auth (HttpOnly); every write carries the CSRF header.
+// Qirsh dashboard. Session cookie auth (HttpOnly); every write carries the CSRF header.
 (() => {
   const $ = (id) => document.getElementById(id);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const PUBLIC_URL = document.body.dataset.publicUrl;
-  const LAST_PROJECT = "trongate.project";
+  const LAST_PROJECT = "qirsh.project";
 
   const state = {
     me: null, // { user, projects, networks, watcher }
@@ -49,11 +49,11 @@
   const copy = (text, label = "Copied") => navigator.clipboard.writeText(text).then(() => toast(label), () => toast(text));
 
   async function api(path, opts = {}) {
-    if (opts.body) window.TronGateWalletKit?.assertNoSecrets(opts.body); // keys and phrases never go to the server
+    if (opts.body) window.QirshWalletKit?.assertNoSecrets(opts.body); // keys and phrases never go to the server
     const res = await fetch(`/dashboard/api${path}`, {
       ...opts,
       credentials: "same-origin",
-      headers: { "x-trongate-csrf": "1", ...(opts.body ? { "content-type": "application/json" } : {}) },
+      headers: { "x-qirsh-csrf": "1", ...(opts.body ? { "content-type": "application/json" } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
@@ -415,7 +415,7 @@
   async function loadWebhooks() {
     const { data, configured } = await papi("/webhooks");
     $("wh-note").innerHTML = configured
-      ? "Signed with HMAC-SHA256 in the <code>TronGate-Signature</code> header. Failed deliveries retry with backoff for about 2 days."
+      ? "Signed with HMAC-SHA256 in the <code>Qirsh-Signature</code> header. Failed deliveries retry with backoff for about 2 days."
       : "No webhook URL yet. Add one under <b>Settings</b> to get notified when invoices are paid.";
     $("wh-test").hidden = !configured;
     $("webhooks-empty").hidden = data.length > 0;
@@ -648,7 +648,7 @@
         const res = await fetch(`/dashboard/api/projects/${encodeURIComponent(state.projectId)}/exports/invoices.csv${state.statusFilter ? `?status=${state.statusFilter}` : ""}`, { credentials: "same-origin" });
         if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
         const url = URL.createObjectURL(await res.blob());
-        Object.assign(document.createElement("a"), { href: url, download: `trongate-${state.projectId}-${new Date().toISOString().slice(0, 10)}.csv` }).click();
+        Object.assign(document.createElement("a"), { href: url, download: `qirsh-${state.projectId}-${new Date().toISOString().slice(0, 10)}.csv` }).click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       } else if (el("#wh-test")) {
         await action("test-webhook");
@@ -715,7 +715,7 @@
       case "rotate-secret": {
         if (!confirm("Rotate the webhook secret? Your store must use the new secret to verify events from now on.")) return;
         const { webhook_secret } = await papi("/webhook-secret/rotate", { method: "POST" });
-        reveal("New webhook secret", "Update TRONGATE_WEBHOOK_SECRET in your store now.", [{ label: "Secret", value: webhook_secret }]);
+        reveal("New webhook secret", "Update QIRSH_WEBHOOK_SECRET in your store now.", [{ label: "Secret", value: webhook_secret }]);
         loadSettings();
         return;
       }
@@ -872,14 +872,14 @@
       let address;
       if (f.get("wallet_mode") === "existing") {
         address = String(f.get("merchant_address") || "").trim();
-        if (!window.TronGateWalletKit.isValidTronAddress(address)) throw new Error("Enter a valid TRON address (T…): the checksum does not match.");
+        if (!window.QirshWalletKit.isValidTronAddress(address)) throw new Error("Enter a valid TRON address (T…): the checksum does not match.");
       } else {
         // Generated in this browser (wallet.js). Only the address comes back; it is kept so a retry reuses it.
         address = form.dataset.generated || (await window.TGWallet.generate({ network: base.network, label: base.name }));
         form.dataset.generated = address;
         syncWalletChoice(form);
       }
-      const body = window.TronGateWalletKit.projectPayload({
+      const body = window.QirshWalletKit.projectPayload({
         ...base,
         webhook_url: String(f.get("webhook_url") || "").trim(),
         owner_email: String(f.get("owner_email") || "").trim(),
@@ -927,7 +927,7 @@
   handlers["key-dlg"] = async (form, f) => {
     const res = await papi("/keys", { method: "POST", body: { label: String(f.get("label") || "").trim() || undefined } });
     form.closest("dialog").close();
-    reveal("New API key", "Store it as TRONGATE_API_KEY on your server. It is shown only once.", [{ label: "API key", value: res.key }]);
+    reveal("New API key", "Store it as QIRSH_API_KEY on your server. It is shown only once.", [{ label: "API key", value: res.key }]);
     loadSettings();
   };
 
@@ -966,7 +966,7 @@
 
   function renderSnippet() {
     $("snippet-create").textContent = `curl -X POST ${PUBLIC_URL}/api/v1/invoices \\
-  -H "Authorization: Bearer $TRONGATE_API_KEY" \\
+  -H "Authorization: Bearer $QIRSH_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "amount": "25.00",

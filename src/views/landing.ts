@@ -22,7 +22,7 @@ const ICONS = {
 
 const FAQ: Array<[string, string]> = [
   [
-    "Does TronGate ever hold my money?",
+    "Does Qirsh ever hold my money?",
     "No. In unique-amount mode customers pay your wallet directly and the server holds no keys at all. In forwarder mode customers pay a deposit address that can only send funds to your wallet; the server holds one fee-payer key that pays TRX for sweeps and cannot redirect anything.",
   ],
   [
@@ -79,7 +79,7 @@ export function landingPage(config: Config) {
 
   const curl = `<span class="c"># 1. Your backend creates the invoice (price from your database)</span>
 curl ${esc(url)}/api/v1/invoices \\
-  -H <span class="s">"Authorization: Bearer $TRONGATE_API_KEY"</span> \\
+  -H <span class="s">"Authorization: Bearer $QIRSH_API_KEY"</span> \\
   -H <span class="s">"Content-Type: application/json"</span> \\
   -d <span class="s">'{"amount":"49.90","order_id":"ORDER-1001",
        "success_url":"https://shop.example/orders/1001"}'</span>
@@ -89,11 +89,11 @@ curl ${esc(url)}/api/v1/invoices \\
   <span class="s">"amount_due"</span>: <span class="s">"49.907423"</span>,
   <span class="s">"checkout_url"</span>: <span class="s">"${esc(url)}/pay/inv_Luonp2fQ0b8rR1cS9yZ5w08"</span> }`;
 
-  const node = `<span class="k">import</span> { constructWebhookEvent, coversOrderTotal } <span class="k">from</span> <span class="s">"trongate-sdk"</span>;
+  const node = `<span class="k">import</span> { constructWebhookEvent, coversOrderTotal } <span class="k">from</span> <span class="s">"qirsh-sdk"</span>;
 
-app.<span class="f">post</span>(<span class="s">"/webhooks/trongate"</span>, express.<span class="f">raw</span>({ type: <span class="s">"application/json"</span> }), <span class="k">async</span> (req, res) =&gt; {
+app.<span class="f">post</span>(<span class="s">"/webhooks/qirsh"</span>, express.<span class="f">raw</span>({ type: <span class="s">"application/json"</span> }), <span class="k">async</span> (req, res) =&gt; {
   <span class="c">// Verify the signature on the raw body. Throws if it is forged or older than 5 minutes.</span>
-  <span class="k">const</span> event = <span class="f">constructWebhookEvent</span>(req.body, req.headers[<span class="s">"trongate-signature"</span>], process.env.TRONGATE_WEBHOOK_SECRET);
+  <span class="k">const</span> event = <span class="f">constructWebhookEvent</span>(req.body, req.headers[<span class="s">"qirsh-signature"</span>], process.env.QIRSH_WEBHOOK_SECRET);
   <span class="k">const</span> inv = event.data.invoice;
   <span class="k">const</span> order = <span class="k">await</span> db.orders.<span class="f">find</span>(inv.order_id);
   <span class="k">if</span> (event.type === <span class="s">"invoice.paid"</span> &amp;&amp; <span class="f">coversOrderTotal</span>(inv, order.total)) {
@@ -104,8 +104,8 @@ app.<span class="f">post</span>(<span class="s">"/webhooks/trongate"</span>, exp
 
   const php = `<span class="c">// webhook.php: verify on the raw body, then fulfil once</span>
 $raw = <span class="f">file_get_contents</span>(<span class="s">'php://input'</span>);
-<span class="f">parse_str</span>(<span class="f">str_replace</span>(<span class="s">','</span>, <span class="s">'&amp;'</span>, $_SERVER[<span class="s">'HTTP_TRONGATE_SIGNATURE'</span>] ?? <span class="s">''</span>), $sig);
-$expected = <span class="f">hash_hmac</span>(<span class="s">'sha256'</span>, ($sig[<span class="s">'t'</span>] ?? <span class="s">''</span>) . <span class="s">'.'</span> . $raw, <span class="f">getenv</span>(<span class="s">'TRONGATE_WEBHOOK_SECRET'</span>));
+<span class="f">parse_str</span>(<span class="f">str_replace</span>(<span class="s">','</span>, <span class="s">'&amp;'</span>, $_SERVER[<span class="s">'HTTP_QIRSH_SIGNATURE'</span>] ?? <span class="s">''</span>), $sig);
+$expected = <span class="f">hash_hmac</span>(<span class="s">'sha256'</span>, ($sig[<span class="s">'t'</span>] ?? <span class="s">''</span>) . <span class="s">'.'</span> . $raw, <span class="f">getenv</span>(<span class="s">'QIRSH_WEBHOOK_SECRET'</span>));
 <span class="k">if</span> (!<span class="f">hash_equals</span>($expected, $sig[<span class="s">'v1'</span>] ?? <span class="s">''</span>) || <span class="f">abs</span>(<span class="f">time</span>() - (<span class="k">int</span>)($sig[<span class="s">'t'</span>] ?? 0)) &gt; 300) {
   <span class="f">http_response_code</span>(400); <span class="k">exit</span>;
 }
@@ -123,7 +123,7 @@ $event = <span class="f">json_decode</span>($raw, <span class="k">true</span>);
         <span class="k">raise</span> ValueError(<span class="s">"bad signature"</span>)
     <span class="k">return</span> json.<span class="f">loads</span>(raw)
 
-event = <span class="f">verify</span>(<span class="k">await</span> request.<span class="f">body</span>(), request.headers[<span class="s">"TronGate-Signature"</span>], SECRET)
+event = <span class="f">verify</span>(<span class="k">await</span> request.<span class="f">body</span>(), request.headers[<span class="s">"Qirsh-Signature"</span>], SECRET)
 <span class="k">if</span> event[<span class="s">"type"</span>] == <span class="s">"invoice.paid"</span>:
     <span class="f">mark_order_paid_once</span>(event[<span class="s">"data"</span>][<span class="s">"invoice"</span>])  <span class="c"># Decimal amounts, idempotent</span>`;
 
@@ -207,7 +207,7 @@ Location: /pay/inv_Luonp2…</pre></div>
           <span class="step-n">3</span>
           <h3>Fulfil on the webhook</h3>
           <p>When the transfer is final, your store gets a signed <code>invoice.paid</code> event. Failed deliveries are retried for about two days.</p>
-          <div class="mini"><pre>TronGate-Signature: t=…,v1=…
+          <div class="mini"><pre>Qirsh-Signature: t=…,v1=…
 { <span class="s">"type"</span>: <span class="s">"invoice.paid"</span>, … }</pre></div>
         </li>
       </ol>
@@ -338,8 +338,8 @@ Location: /pay/inv_Luonp2…</pre></div>
       </div>
       <div class="terminal">
         <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-<pre><code><span class="p">$ </span>git clone ${esc(REPO_URL)} trongate
-<span class="p">$ </span>cd trongate &amp;&amp; cp .env.example .env
+<pre><code><span class="p">$ </span>git clone ${esc(REPO_URL)} qirsh
+<span class="p">$ </span>cd qirsh &amp;&amp; cp .env.example .env
 <span class="c"># set ADMIN_EMAIL and ADMIN_PASSWORD in .env</span>
 <span class="p">$ </span>docker compose up -d --build
 <span class="p">$ </span>curl -s localhost:8080/health

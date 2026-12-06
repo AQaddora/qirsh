@@ -16,12 +16,12 @@ Simulation is refused on mainnet, by design.
 ```bash
 # Create an invoice
 curl -s -X POST https://pay.example.com/api/v1/invoices \
-  -H "Authorization: Bearer $TRONGATE_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $QIRSH_API_KEY" -H "Content-Type: application/json" \
   -d '{"amount":"10","order_id":"TEST-1"}'
 
 # Pay it (fires a signed invoice.paid webhook)
 curl -s -X POST https://pay.example.com/api/v1/invoices/<inv_id>/simulate-payment \
-  -H "Authorization: Bearer $TRONGATE_API_KEY"
+  -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 Or open the project's **Invoices** tab and press **Simulate paid** on a pending invoice.
@@ -82,14 +82,14 @@ Only if the project uses, or will use, forwarder mode. The operator needs a fee 
 | Too small after the fee | Merchant pays a 1.5 fee, create `{"amount":"2"}` | `400 amount_too_small` naming 2.5 USDT as the minimum |
 | Fee wallet empty | Drain the fee wallet, pay an invoice | Invoice still becomes `paid`; the sweep waits and resumes after a top-up |
 
-The full list, including the rollout checks before mainnet, is in [`skills/trongate-test-payments/SKILL.md`](../skills/trongate-test-payments/SKILL.md).
+The full list, including the rollout checks before mainnet, is in [`skills/qirsh-test-payments/SKILL.md`](../skills/qirsh-test-payments/SKILL.md).
 
 ## Testing your webhook handler locally
 
 The gateway must reach your store over the network. Options:
 
 - **A tunnel.** Expose the local store, for example `cloudflared tunnel --url http://localhost:3000`, and set the project's webhook URL to the tunnel's `https://` address plus your route.
-- **A local gateway.** Run TronGate on your machine in single-store mode with `WEBHOOK_URL=http://localhost:3000/webhooks/trongate`. The single-store project may use local URLs. Dashboard projects need `ALLOW_PRIVATE_WEBHOOKS=true` for that, which is for development only.
+- **A local gateway.** Run Qirsh on your machine in single-store mode with `WEBHOOK_URL=http://localhost:3000/webhooks/qirsh`. The single-store project may use local URLs. Dashboard projects need `ALLOW_PRIVATE_WEBHOOKS=true` for that, which is for development only.
 
 Then press **Send test event** in the project's settings (or `POST /api/v1/webhooks/test`). It sends a signed `ping` and shows the status your endpoint answered.
 

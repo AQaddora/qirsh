@@ -28,7 +28,7 @@ export function securityDialogs() {
         <b>Write these 12 words down on paper, now.</b>
         <ul>
           <li>Anyone who has them, or the private key, controls every coin sent to this wallet.</li>
-          <li>They are shown <b>once</b>. TronGate never receives them and cannot recover them.</li>
+          <li>They are shown <b>once</b>. Qirsh never receives them and cannot recover them.</li>
           <li>Keep them offline: not in email, chat, cloud notes or screenshots.</li>
           <li>For large amounts, use a hardware wallet (for example Ledger with TronLink) and choose <i>Use an existing address</i> instead.</li>
         </ul>
@@ -43,7 +43,7 @@ export function securityDialogs() {
       <code class="secret-box masked" data-key>Hidden. Click Show to reveal.</code>
       <p class="label-row"><span>Address (public, safe to share)</span><span><button type="button" class="btn btn-xs btn-ghost" data-wg="copy-address">Copy</button></span></p>
       <code class="secret-box" data-address></code>
-      <p class="dim small">Import it into TronLink or any TRON wallet with the phrase (path <code>m/44'/195'/0'/0/0</code>) or the private key. ${BROWSER_ONLY} TronGate cannot show them again. If you copy the phrase or key, clear your clipboard afterwards.</p>
+      <p class="dim small">Import it into TronLink or any TRON wallet with the phrase (path <code>m/44'/195'/0'/0/0</code>) or the private key. ${BROWSER_ONLY} Qirsh cannot show them again. If you copy the phrase or key, clear your clipboard afterwards.</p>
       <label class="check"><input type="checkbox" name="saved" required> I wrote down the recovery phrase and stored it offline.</label>
     </div>
     <div data-step="confirm" hidden>

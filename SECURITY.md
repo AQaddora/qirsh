@@ -19,7 +19,7 @@ In scope:
 
 ## What the server holds
 
-TronGate never holds a merchant wallet's keys.
+Qirsh never holds a merchant wallet's keys.
 
 - **Unique-amount mode** (the default): the server holds no keys at all. It watches your wallet through TronGrid and cannot move funds.
 - **Forwarder mode** (optional, per project): the server holds one key, `FEE_PAYER_PRIVATE_KEY` (or `FEE_PAYER_PRIVATE_KEY_FILE`, or one per network with `FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK>`). It controls a fee wallet that pays TRX for energy and bandwidth when deposit addresses are swept.
@@ -112,7 +112,7 @@ Forwarder mode, in addition:
 - **Prefer `FEE_PAYER_PRIVATE_KEY_FILE`** over the plain variable, with the file readable only by the gateway's user (or a Docker/Kubernetes secret). Keep it out of shell history, `.env` files in git, and backups you share.
 - **Use a separate fee key for testnets.** The key you try Nile with must never be your funded mainnet key, and one server should not have factories for mainnet and a testnet with the same key (it logs a warning). `FEE_PAYER_PRIVATE_KEY_FILE_NILE`, `_MAINNET` and `_SHASTA` give each network its own key on one server. TRON transactions carry no chain id, so a malicious testnet node could otherwise obtain signatures that are valid on mainnet.
 - **Verify the factory.** Run `npm run admin -- verify-factory --network <n> <address>` for any factory you did not deploy yourself, and on mainnet also look at it once on Tronscan. Verification compares the on-chain code with `contracts/artifacts/forwarders.json`, checks every code reference of every immutable, checks that `create2Prefix()` is `0x41`, compares on-chain and local address derivation, and dry-runs `deploy()` and `flushTRX()` on a probe address. You can check that the artifact matches the Solidity sources with `node scripts/compile-contracts.mjs --check`.
-- **Roll out on Nile first.** Deploy a factory on Nile, enable forwarder mode on a test project and go through the forwarder checks in `skills/trongate-test-payments/SKILL.md` (including the dust-before-deploy test) before using it on mainnet. Start mainnet with one project and small invoices.
+- **Roll out on Nile first.** Deploy a factory on Nile, enable forwarder mode on a test project and go through the forwarder checks in `skills/qirsh-test-payments/SKILL.md` (including the dust-before-deploy test) before using it on mainnet. Start mainnet with one project and small invoices.
 - **Watch the fee wallet.** The dashboard's *Fee wallet* tab, `npm run admin -- fee-wallet`, and the `sweeper` object in `/health` show its balance, level and sweep failures. Alert when the level is `low` or `empty`.
 - **Back up the database, and keep invoice ids.** If the database is ever lost, `recover-forwarder` can find and flush any deposit address from its invoice id, the factory and the wallet. Invoice ids are in your store's orders, webhook logs and checkout URLs.
 - **Sweep fees: use a separate collector wallet.** `FEE_COLLECTOR_ADDRESS` must be a wallet you control whose key is **not** on the server (a hardware or cold wallet is fine), not a project wallet, not the fee wallet and not an exchange deposit address. Changing it affects new invoices only. Tell your merchants the fee and who pays it; they see both on every invoice.

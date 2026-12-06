@@ -1,6 +1,6 @@
-# TronGate documentation
+# Qirsh documentation
 
-TronGate is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's backend creates an invoice, the customer pays on a hosted checkout page, and your store receives a signed webhook when the payment is final. The money goes to a wallet you control. In the default mode the server holds no keys at all; in the optional forwarder mode it holds one fee-payer key that can pay TRX for sweeps and cannot send customer funds anywhere but the project's own wallet. One gateway can serve many stores, each as its own project with its own wallet, API keys, webhook and users.
+Qirsh is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's backend creates an invoice, the customer pays on a hosted checkout page, and your store receives a signed webhook when the payment is final. The money goes to a wallet you control. In the default mode the server holds no keys at all; in the optional forwarder mode it holds one fee-payer key that can pay TRX for sweeps and cannot send customer funds anywhere but the project's own wallet. One gateway can serve many stores, each as its own project with its own wallet, API keys, webhook and users.
 
 ## Start here
 
@@ -39,4 +39,4 @@ TronGate is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store'
 |---|---|---|
 | A developer adding USDT payments to a store | [Integration guide](integration.md) | [Webhooks](webhooks.md), [Testing](testing.md), [API reference](api.md) |
 | An operator running a gateway for one or more stores | [Quick start](quick-start.md) | [Hosting guide](hosting.md), [Operator guide](operator-guide.md), [Configuration](configuration.md) |
-| A contributor working on TronGate itself | [Concepts](concepts.md) | [Forwarder mode design](design/forwarders.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [AGENTS.md](../AGENTS.md) |
+| A contributor working on Qirsh itself | [Concepts](concepts.md) | [Forwarder mode design](design/forwarders.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [AGENTS.md](../AGENTS.md) |

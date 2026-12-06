@@ -32,7 +32,7 @@ The collector must be a wallet whose key is **not** on the server: a hardware or
 
 In the dashboard: Project → *Settings* → *How customers pay* → *Network fee*. Enter the fee (leave it empty to follow the default), choose who pays, and press **Save fee**. Members see the fee and who pays it on the same card, read-only.
 
-Through the [dashboard API](api.md#the-dashboard-api) (an admin's session cookie and the header `X-TronGate-CSRF: 1`):
+Through the [dashboard API](api.md#the-dashboard-api) (an admin's session cookie and the header `X-Qirsh-CSRF: 1`):
 
 ```http
 PATCH /dashboard/api/projects/prj_4mJ0c8vQx1Zr2bTn/settings
@@ -173,7 +173,7 @@ Admin → *Fee wallet* shows, per network:
 - a **recommended fee**: that average at your TRX price, rounded up. It needs at least one confirmed sweep and a TRX price;
 - per project: the fee, who pays it, the number of sweeps, the fees collected, the TRX spent on its sweeps (including failed ones) and what that TRX is worth at your price, marked *covered* or *below cost*.
 
-TronGate asks no price service. Enter the TRX price on that tab (for example `0.28` USDT per TRX), or set `TRX_USDT_RATE`. The value from the tab wins; clearing it falls back to `TRX_USDT_RATE`. The recommendation is the bare average cost: add your own margin for energy price changes.
+Qirsh asks no price service. Enter the TRX price on that tab (for example `0.28` USDT per TRX), or set `TRX_USDT_RATE`. The value from the tab wins; clearing it falls back to `TRX_USDT_RATE`. The recommendation is the bare average cost: add your own margin for energy price changes.
 
 The same data is available to admins as JSON:
 
@@ -226,7 +226,7 @@ Measure the real cost on Nile before you choose a mainnet fee.
 
 ## Invoices from before sweep fees (v1)
 
-Sweep fees need version 2 of the forwarder contracts. A v1 factory and its addresses use a different salt scheme, and this version of TronGate signs no v1 call.
+Sweep fees need version 2 of the forwarder contracts. A v1 factory and its addresses use a different salt scheme, and this version of Qirsh signs no v1 call.
 
 - Forwarder invoices created before the upgrade have `forwarder.version: 1`. Payments to them are still detected and settled. The gateway never sweeps them: they are held with "this deposit address belongs to the previous contract version; flush it by hand through its factory". **Sweep now**, **force** and **Recover** answer `409 legacy_forwarder`. Their funds stay safe at the address. Anyone can move them to the project wallet with the v1 factory's `flush(destination, salt, token)` on Tronscan, as described in [the contracts README](../contracts/README.md#deposit-addresses-of-the-previous-contract-version-v1).
 - A v1 factory fails verification, so no new address is derived from it. After upgrading, deploy a v2 factory and point the environment at it:

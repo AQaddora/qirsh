@@ -1,5 +1,5 @@
 {
-  "name": "trongate",
+  "name": "qirsh",
   "version": "0.1.0",
   "description": "Self-hosted, non-custodial USDT (TRC-20) payment gateway for the TRON network.",
   "license": "MIT",

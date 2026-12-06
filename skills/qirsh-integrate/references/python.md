@@ -4,11 +4,11 @@
 import hashlib, hmac, json, os, time
 import requests
 
-TRONGATE_URL = os.environ["TRONGATE_URL"].rstrip("/")
+QIRSH_URL = os.environ["QIRSH_URL"].rstrip("/")
 
 def create_invoice(**params) -> dict:
-    r = requests.post(f"{TRONGATE_URL}/api/v1/invoices", json=params, timeout=15,
-                      headers={"Authorization": f"Bearer {os.environ['TRONGATE_API_KEY']}"})
+    r = requests.post(f"{QIRSH_URL}/api/v1/invoices", json=params, timeout=15,
+                      headers={"Authorization": f"Bearer {os.environ['QIRSH_API_KEY']}"})
     data = r.json()
     if r.status_code >= 400:
         raise RuntimeError(data.get("error", {}).get("message", f"HTTP {r.status_code}"))
@@ -30,7 +30,7 @@ def verify_webhook(raw: bytes, header: str | None, secret: str, tolerance: int =
 Checkout: `invoice = create_invoice(amount=str(order.total), order_id=str(order.id), success_url=..., cancel_url=...)` then redirect to `invoice["checkout_url"]`. Pass `amount` as a string (`Decimal` → `str`), never a float.
 
 Raw body per framework:
-- **Django**: `request.body`, header `request.headers.get("TronGate-Signature")`; decorate the view with `@csrf_exempt`.
+- **Django**: `request.body`, header `request.headers.get("Qirsh-Signature")`; decorate the view with `@csrf_exempt`.
 - **Flask**: `request.get_data()`.
 - **FastAPI**: `await request.body()` (take `request: Request`, not a Pydantic model).
 

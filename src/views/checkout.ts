@@ -108,7 +108,7 @@ ${BG}
     </div>
   </section>
 
-  <footer class="foot">${esc(t(forwarder ? "footerForwarder" : "footer"))} <a href="https://github.com/AQaddora/usdt-payment-gateway" target="_blank" rel="noopener noreferrer">TronGate</a>${
+  <footer class="foot">${esc(t(forwarder ? "footerForwarder" : "footer"))} <a href="https://github.com/AQaddora/qirsh" target="_blank" rel="noopener noreferrer">Qirsh</a>${
     config.legal
       ? `<span class="foot-legal"><a href="/legal/terms" target="_blank" rel="noopener">${esc(t("terms"))}</a> · <a href="/legal/privacy" target="_blank" rel="noopener">${esc(t("privacy"))}</a></span>`
       : ""

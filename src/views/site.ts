@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import type { Config } from "../config.js";
 import { esc, layout } from "./html.js";
 
-export const REPO_URL = "https://github.com/AQaddora/usdt-payment-gateway";
+export const REPO_URL = "https://github.com/AQaddora/qirsh";
 
 /** Served legal pages, in footer order. The HTML fragments are built from legal/*.md by scripts/build-docs.mjs. */
 export const LEGAL_PAGES = [
@@ -79,7 +79,7 @@ export function siteFooter(config: Config) {
       ${legal ? `<div><b>Legal</b>${legal}</div>` : ""}
     </nav>
   </div>
-  <p class="foot-small">This instance is run by ${esc(operator)}, who is responsible for it. The TronGate software is open source and provided as is under the MIT license, with no warranty. Tether, USDT, TRON, TronLink and TronGrid are trademarks of their owners. TronGate is not affiliated with or endorsed by them.</p>
+  <p class="foot-small">This instance is run by ${esc(operator)}, who is responsible for it. The Qirsh software is open source and provided as is under the MIT license, with no warranty. Tether, USDT, TRON, TronLink and TronGrid are trademarks of their owners. Qirsh is not affiliated with or endorsed by them.</p>
 </div></footer>`;
 }
 

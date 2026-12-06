@@ -1,6 +1,6 @@
-# Contributing to TronGate
+# Contributing to Qirsh
 
-Thanks for helping. TronGate moves real money for real stores, so changes are reviewed with that in mind: small, tested and easy to read beats clever.
+Thanks for helping. Qirsh moves real money for real stores, so changes are reviewed with that in mind: small, tested and easy to read beats clever.
 
 ## Before you start
 
@@ -10,7 +10,7 @@ Thanks for helping. TronGate moves real money for real stores, so changes are re
 ## Set up
 
 ```bash
-git clone https://github.com/AQaddora/usdt-payment-gateway trongate && cd trongate
+git clone https://github.com/AQaddora/qirsh && cd qirsh
 npm ci
 npm test            # unit tests and full payment flows against a fake chain
 npm run typecheck

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="t d">
-  <title id="t">TronGate</title>
+  <title id="t">Qirsh</title>
   <desc id="d">Self-hosted, non-custodial USDT (TRC-20) payment gateway for TRON</desc>
   <defs>
     <radialGradient id="glowA" cx="0.12" cy="0.05" r="0.6"><stop offset="0" stop-color="#26a17b" stop-opacity=".55"/><stop offset="1" stop-color="#26a17b" stop-opacity="0"/></radialGradient>
@@ -17,7 +17,7 @@
   <g transform="translate(72 84)">
     <rect width="60" height="60" rx="17" fill="#26a17b"/>
     <path transform="scale(.9375)" d="M18 20h28v7H36v4.2c6.3.5 11 2 11 3.8s-4.7 3.3-11 3.8V48h-8v-9.2c-6.3-.5-11-2-11-3.8s4.7-3.3 11-3.8V27H18z" fill="#fff"/>
-    <text x="80" y="43" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="38" font-weight="700" fill="#e8edf5" letter-spacing="-1">TronGate</text>
+    <text x="80" y="43" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="38" font-weight="700" fill="#e8edf5" letter-spacing="-1">Qirsh</text>
   </g>
   <text x="72" y="216" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="42" font-weight="750" fill="#e8edf5" letter-spacing="-1.4">Accept USDT on TRON. <tspan fill="#5fd3a6">Keep your keys.</tspan></text>
   <text x="72" y="262" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="21" fill="#8b97ab">Self-hosted · non-custodial · signed webhooks · MIT licensed</text>

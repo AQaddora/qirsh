@@ -1,6 +1,6 @@
 # Configuration
 
-TronGate is configured with environment variables, read from `.env` (Node) or `env_file` (Docker). This page lists every variable that `src/config.ts` accepts, and a test checks that it stays complete. [`.env.example`](../.env.example) has the same variables with comments.
+Qirsh is configured with environment variables, read from `.env` (Node) or `env_file` (Docker). This page lists every variable that `src/config.ts` accepts, and a test checks that it stays complete. [`.env.example`](../.env.example) has the same variables with comments.
 
 The server validates everything at start and exits with a message naming each bad variable, for example `API_SECRET_KEY: must be at least 24 characters`. Booleans accept `true`, `false`, `1`, `0` or empty (false).
 
@@ -11,7 +11,7 @@ The server validates everything at start and exits with a message naming each ba
 | `PORT` | `8080` | Port to listen on |
 | `HOST` | `0.0.0.0` | Address to bind. Use `127.0.0.1` on a bare-metal install behind a proxy. Docker publishes the port on localhost only |
 | `PUBLIC_URL` | `http://localhost:8080` | The public base URL. Used for `checkout_url`; an `https://` URL also makes the session cookie `Secure` |
-| `DATABASE_PATH` | `./data/trongate.db` | SQLite file. Docker sets `/data/trongate.db` |
+| `DATABASE_PATH` | `./data/qirsh.db` | SQLite file. Docker sets `/data/qirsh.db` |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` from a reverse proxy. Only behind a proxy you control |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent` |
 
@@ -22,7 +22,7 @@ The server validates everything at start and exits with a message naming each ba
 | `ADMIN_EMAIL` | | Email of the first admin, created at start if no admin exists. Set together with `ADMIN_PASSWORD` |
 | `ADMIN_PASSWORD` | | Password of that admin, 12 characters or more |
 | `SESSION_TTL_HOURS` | `12` | Dashboard sign-in lifetime, 1 to 720 hours |
-| `BRAND_NAME` | `TronGate` | Gateway name on the dashboard, landing page and legal pages. Checkouts show each project's own name |
+| `BRAND_NAME` | `Qirsh` | Gateway name on the dashboard, landing page and legal pages. Checkouts show each project's own name |
 | `BRAND_COLOR` | `#26a17b` | Gateway colour, `#rrggbb`. Checkouts use each project's own colour |
 
 ## Projects and invoices

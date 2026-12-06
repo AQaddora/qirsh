@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quick start · TronGate docs</title>
+<title>Quick start · Qirsh docs</title>
 <meta name="description" content="This gets a gateway running on your machine against the Nile testnet, creates a project, and takes one invoice from creation to a signed invoice.paid…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -38,8 +38,8 @@
 <h1 id="quick-start">Quick start</h1>
 <p>This gets a gateway running on your machine against the Nile testnet, creates a project, and takes one invoice from creation to a signed <code>invoice.paid</code> webhook. No real money and no wallet software are needed. It takes about five minutes.</p>
 <h2 id="1-get-the-code-and-configure-it"><a class="anchor" href="#1-get-the-code-and-configure-it" aria-hidden="true" tabindex="-1">#</a>1. Get the code and configure it</h2>
-<div class="code" data-lang="bash"><pre><code class="language-bash">git clone https://github.com/AQaddora/usdt-payment-gateway trongate
-cd trongate
+<div class="code" data-lang="bash"><pre><code class="language-bash">git clone https://github.com/AQaddora/qirsh
+cd qirsh
 cp .env.example .env</code></pre></div>
 <p>Open <code>.env</code> and set the first admin account:</p>
 <div class="code" data-lang="ini"><pre><code class="language-ini">ADMIN_EMAIL=you@example.com
@@ -49,7 +49,7 @@ NETWORK=nile</code></pre></div>
 <h2 id="2-start-it"><a class="anchor" href="#2-start-it" aria-hidden="true" tabindex="-1">#</a>2. Start it</h2>
 <p>With Docker:</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">docker compose up -d --build
-docker compose logs -f trongate     # wait for &quot;TronGate is running with N active project(s)&quot;</code></pre></div>
+docker compose logs -f qirsh     # wait for &quot;Qirsh is running with N active project(s)&quot;</code></pre></div>
 <p>Without Docker (Node 22 or later):</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm ci
 npm run dev                          # reads .env, restarts on code changes</code></pre></div>
@@ -73,11 +73,11 @@ npm run dev                          # reads .env, restarts on code changes</cod
 </li>
 <li>Save. The gateway shows the project&#39;s <strong>API key</strong> and <strong>webhook secret</strong> once. Copy both now.</li>
 </ol>
-<div class="code" data-lang="bash"><pre><code class="language-bash">export TRONGATE_URL=http://localhost:8080
-export TRONGATE_API_KEY=&lt;the API key&gt;</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">export QIRSH_URL=http://localhost:8080
+export QIRSH_API_KEY=&lt;the API key&gt;</code></pre></div>
 <h2 id="5-create-an-invoice"><a class="anchor" href="#5-create-an-invoice" aria-hidden="true" tabindex="-1">#</a>5. Create an invoice</h2>
-<div class="code" data-lang="bash"><pre><code class="language-bash">curl -s -X POST $TRONGATE_URL/api/v1/invoices \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot; \
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -s -X POST $QIRSH_URL/api/v1/invoices \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d &#39;{&quot;amount&quot;:&quot;10&quot;,&quot;order_id&quot;:&quot;TEST-1&quot;,&quot;description&quot;:&quot;Quick start test&quot;}&#39;</code></pre></div>
 <p>The response (shortened):</p>
@@ -97,10 +97,10 @@ export TRONGATE_API_KEY=&lt;the API key&gt;</code></pre></div>
 }</code></pre></div>
 <p>Open <code>checkout_url</code> in a browser. You see the hosted checkout with the exact amount, a QR code, the address and a countdown. Add <code>?lang=ar</code> to see the Arabic version.</p>
 <h2 id="6-simulate-the-payment"><a class="anchor" href="#6-simulate-the-payment" aria-hidden="true" tabindex="-1">#</a>6. Simulate the payment</h2>
-<div class="code" data-lang="bash"><pre><code class="language-bash">curl -s -X POST $TRONGATE_URL/api/v1/invoices/&lt;invoice id&gt;/simulate-payment \
-  -H &quot;Authorization: Bearer $TRONGATE_API_KEY&quot;</code></pre></div>
+<div class="code" data-lang="bash"><pre><code class="language-bash">curl -s -X POST $QIRSH_URL/api/v1/invoices/&lt;invoice id&gt;/simulate-payment \
+  -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <p>The invoice becomes <code>paid</code>, the checkout page switches to <em>Payment received</em>, and the gateway sends a signed <code>invoice.paid</code> webhook to your endpoint. You can also press <strong>Simulate paid</strong> next to the invoice in the dashboard.</p>
-<p>Look at the request your endpoint received. It has a <code>TronGate-Signature: t=...,v1=...</code> header and a body like:</p>
+<p>Look at the request your endpoint received. It has a <code>Qirsh-Signature: t=...,v1=...</code> header and a body like:</p>
 <div class="code" data-lang="json"><pre><code class="language-json">{
   &quot;id&quot;: &quot;evt_...&quot;,
   &quot;type&quot;: &quot;invoice.paid&quot;,
@@ -112,11 +112,11 @@ export TRONGATE_API_KEY=&lt;the API key&gt;</code></pre></div>
 <p><code>examples/node-store</code> is a one-product shop in about 100 lines that creates invoices, verifies webhooks and marks orders paid.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">npm run build --prefix sdk
 cd examples/node-store
-TRONGATE_URL=http://localhost:8080 \
-TRONGATE_API_KEY=&lt;the API key&gt; \
-TRONGATE_WEBHOOK_SECRET=&lt;the webhook secret&gt; \
+QIRSH_URL=http://localhost:8080 \
+QIRSH_API_KEY=&lt;the API key&gt; \
+QIRSH_WEBHOOK_SECRET=&lt;the webhook secret&gt; \
 node server.mjs</code></pre></div>
-<p>Set the project&#39;s webhook URL to <code>http://localhost:3000/webhooks/trongate</code> (with <code>ALLOW_PRIVATE_WEBHOOKS=true</code> on the gateway), open <a href="http://localhost:3000" rel="noopener noreferrer">http://localhost:3000</a>, buy the coffee, and simulate the payment.</p>
+<p>Set the project&#39;s webhook URL to <code>http://localhost:3000/webhooks/qirsh</code> (with <code>ALLOW_PRIVATE_WEBHOOKS=true</code> on the gateway), open <a href="http://localhost:3000" rel="noopener noreferrer">http://localhost:3000</a>, buy the coffee, and simulate the payment.</p>
 <h2 id="next-steps"><a class="anchor" href="#next-steps" aria-hidden="true" tabindex="-1">#</a>Next steps</h2>
 <ul>
 <li>Pay a real Nile invoice with TronLink and faucet USDT: <a href="/docs/testing">Testing</a>.</li>
@@ -129,7 +129,7 @@ node server.mjs</code></pre></div>
       <a class="pager-prev" href="/docs/concepts"><span>Previous</span>Concepts</a>
       <a class="pager-next" href="/docs/hosting"><span>Next</span>Hosting</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/quick-start.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/quick-start.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#1-get-the-code-and-configure-it">1. Get the code and configure it</a></li><li><a href="#2-start-it">2. Start it</a></li><li><a href="#3-get-a-webhook-endpoint">3. Get a webhook endpoint</a></li><li><a href="#4-create-a-project">4. Create a project</a></li><li><a href="#5-create-an-invoice">5. Create an invoice</a></li><li><a href="#6-simulate-the-payment">6. Simulate the payment</a></li><li><a href="#7-optional-run-the-demo-store">7. Optional: run the demo store</a></li><li><a href="#next-steps">Next steps</a></li></ul></aside>
 </div>

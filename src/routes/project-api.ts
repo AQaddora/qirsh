@@ -250,7 +250,7 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
     }
     return reply
       .type("text/csv; charset=utf-8")
-      .header("content-disposition", `attachment; filename="trongate-invoices-${new Date().toISOString().slice(0, 10)}.csv"`)
+      .header("content-disposition", `attachment; filename="qirsh-invoices-${new Date().toISOString().slice(0, 10)}.csv"`)
       .send(lines.join("\r\n") + "\r\n");
   });
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Concepts · TronGate docs</title>
+<title>Concepts · Qirsh docs</title>
 <meta name="description" content="This page explains the words the rest of the docs use. Read it once before you run a gateway or integrate a store.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -38,7 +38,7 @@
 <h1 id="concepts">Concepts</h1>
 <p>This page explains the words the rest of the docs use. Read it once before you run a gateway or integrate a store.</p>
 <h2 id="gateway-and-operator"><a class="anchor" href="#gateway-and-operator" aria-hidden="true" tabindex="-1">#</a>Gateway and operator</h2>
-<p>The gateway is one TronGate server: a Node.js process with a SQLite database. It watches the TRON network through TronGrid, serves the hosted checkout at <code>/pay/&lt;invoice id&gt;</code>, the dashboard at <code>/admin</code>, and the API at <code>/api/v1</code>.</p>
+<p>The gateway is one Qirsh server: a Node.js process with a SQLite database. It watches the TRON network through TronGrid, serves the hosted checkout at <code>/pay/&lt;invoice id&gt;</code>, the dashboard at <code>/admin</code>, and the API at <code>/api/v1</code>.</p>
 <p>The operator is whoever runs that server. On a hosted instance the operator is a business that offers the gateway to merchants. On a self-hosted one the operator and the merchant are usually the same person.</p>
 <h2 id="projects"><a class="anchor" href="#projects" aria-hidden="true" tabindex="-1">#</a>Projects</h2>
 <p>A project is one store or app. Each project has:</p>
@@ -54,9 +54,9 @@
 </ul>
 <p>Only one active project may use a given wallet on a given network. Admins can move a project to another wallet or network. Project members cannot.</p>
 <h3 id="the-project-wallet"><a class="anchor" href="#the-project-wallet" aria-hidden="true" tabindex="-1">#</a>The project wallet</h3>
-<p>The wallet belongs to the store, not to the gateway. TronGate only ever knows its public address. An admin either pastes the address of a wallet the store already controls (TronLink, a hardware wallet, Trust Wallet and so on), or lets the dashboard <strong>generate</strong> one. A generated wallet is created in the admin&#39;s browser: a 12-word recovery phrase and its private key, compatible with TronLink (path <code>m/44&#39;/195&#39;/0&#39;/0/0</code>). The admin writes the phrase down and the server receives only the address. The gateway cannot show the phrase again or recover it. For wallets that will hold large amounts, create them in TronLink or on a hardware wallet and paste the address. See the <a href="/docs/operator-guide#choose-the-wallet">Operator guide</a>.</p>
+<p>The wallet belongs to the store, not to the gateway. Qirsh only ever knows its public address. An admin either pastes the address of a wallet the store already controls (TronLink, a hardware wallet, Trust Wallet and so on), or lets the dashboard <strong>generate</strong> one. A generated wallet is created in the admin&#39;s browser: a 12-word recovery phrase and its private key, compatible with TronLink (path <code>m/44&#39;/195&#39;/0&#39;/0/0</code>). The admin writes the phrase down and the server receives only the address. The gateway cannot show the phrase again or recover it. For wallets that will hold large amounts, create them in TronLink or on a hardware wallet and paste the address. See the <a href="/docs/operator-guide#choose-the-wallet">Operator guide</a>.</p>
 <h3 id="the-single-store-project-from-env"><a class="anchor" href="#the-single-store-project-from-env" aria-hidden="true" tabindex="-1">#</a>The single-store project from <code>.env</code></h3>
-<p>If you set <code>MERCHANT_ADDRESS</code> (and usually <code>API_SECRET_KEY</code>, <code>WEBHOOK_URL</code> and <code>WEBHOOK_SECRET</code>), TronGate creates a project called <em>Default</em> from those variables and keeps it in sync with them on every start. Its wallet, network, simulation flag, webhook URL and deposit mode can only be changed in the environment. Its API key is <code>API_SECRET_KEY</code>. This is the simplest way to run one store, and it can live next to projects created in the dashboard.</p>
+<p>If you set <code>MERCHANT_ADDRESS</code> (and usually <code>API_SECRET_KEY</code>, <code>WEBHOOK_URL</code> and <code>WEBHOOK_SECRET</code>), Qirsh creates a project called <em>Default</em> from those variables and keeps it in sync with them on every start. Its wallet, network, simulation flag, webhook URL and deposit mode can only be changed in the environment. Its API key is <code>API_SECRET_KEY</code>. This is the simplest way to run one store, and it can live next to projects created in the dashboard.</p>
 <h2 id="users"><a class="anchor" href="#users" aria-hidden="true" tabindex="-1">#</a>Users</h2>
 <p>People sign in to the dashboard at <code>/admin</code> with an email and a password.</p>
 <div class="table-wrap"><table>
@@ -120,9 +120,9 @@
 </div>
 <p>The usual paths are <code>pending</code> → <code>confirming</code> → <code>paid</code> and <code>pending</code> → <code>expired</code>. There is one more: a transfer sent before the deadline but detected after it still settles the invoice, so an invoice can go from <code>expired</code> to <code>paid</code>. Stores must accept that.</p>
 <h3 id="unconfirmed-and-solidified"><a class="anchor" href="#unconfirmed-and-solidified" aria-hidden="true" tabindex="-1">#</a>Unconfirmed and solidified</h3>
-<p>TRON blocks become irreversible (&quot;solidified&quot;) after about a minute. TronGate shows a transfer as <code>confirming</code> as soon as it sees it, and marks the invoice <code>paid</code> only once the transfer is solidified.</p>
+<p>TRON blocks become irreversible (&quot;solidified&quot;) after about a minute. Qirsh shows a transfer as <code>confirming</code> as soon as it sees it, and marks the invoice <code>paid</code> only once the transfer is solidified.</p>
 <h3 id="unique-amount"><a class="anchor" href="#unique-amount" aria-hidden="true" tabindex="-1">#</a>Unique amount</h3>
-<p>In the default mode every open invoice on a wallet asks for a slightly different amount. TronGate adds up to 0.009999 USDT to the price, so a 49.90 order may ask for <code>49.907423</code>. That fingerprint is how an anonymous transfer is matched to the right invoice. <code>amount</code> is the price you asked for, <code>amount_due</code> is what the customer must send.</p>
+<p>In the default mode every open invoice on a wallet asks for a slightly different amount. Qirsh adds up to 0.009999 USDT to the price, so a 49.90 order may ask for <code>49.907423</code>. That fingerprint is how an anonymous transfer is matched to the right invoice. <code>amount</code> is the price you asked for, <code>amount_due</code> is what the customer must send.</p>
 <h3 id="unmatched-transfers-and-manual-settlement"><a class="anchor" href="#unmatched-transfers-and-manual-settlement" aria-hidden="true" tabindex="-1">#</a>Unmatched transfers and manual settlement</h3>
 <p>A transfer to a project wallet that fits no invoice (wrong amount, too late, a second payment for a paid invoice) is recorded as unmatched. The dashboard lists it under <em>Transfers</em>, and someone can <strong>assign</strong> it to its invoice. That marks the invoice paid with <code>settled_manually: true</code> and records what actually arrived in <code>amount_paid</code>. Underpaid or out-of-window transfers need an extra confirmation (<code>force</code>).</p>
 <p>In forwarder mode the equivalent is <strong>accept</strong>: the invoice is settled with what its deposit address received. Partial, late and duplicate payments need the same extra confirmation.</p>
@@ -170,7 +170,7 @@
 </tbody></table>
 </div>
 <h3 id="unique-amount-flow"><a class="anchor" href="#unique-amount-flow" aria-hidden="true" tabindex="-1">#</a>Unique amount flow</h3>
-<div class="code" data-lang="text"><pre><code class="language-text"> Store backend                 TronGate                        TRON
+<div class="code" data-lang="text"><pre><code class="language-text"> Store backend                 Qirsh                        TRON
  POST /api/v1/invoices  ----&gt;  invoice, amount_due 49.907423
  redirect customer      ----&gt;  /pay/inv_... (QR, TronLink)
                                                           &lt;--- customer sends 49.907423
@@ -182,10 +182,10 @@
 <h3 id="forwarder-flow"><a class="anchor" href="#forwarder-flow" aria-hidden="true" tabindex="-1">#</a>Forwarder flow</h3>
 <div class="code" data-lang="text"><pre><code class="language-text"> Customer               Deposit address (one per invoice)        Project wallet
  sends 49.90 USDT ---&gt;  T... (no contract there yet)
-                        TronGate sees it, waits until it is
+                        Qirsh sees it, waits until it is
                         solidified -&gt; invoice.paid
                                  |
- TronGate fee wallet -&gt; factory.flush(wallet, fee terms, salt, USDT)
+ Qirsh fee wallet -&gt; factory.flush(wallet, fee terms, salt, USDT)
  (pays TRX only)        deploys the forwarder if needed and
                         sends the balance -------------------&gt;   49.90 USDT
                         (minus the network fee, if the            (48.40 if the merchant
@@ -193,7 +193,7 @@
                         -&gt; invoice.swept</code></pre></div>
 <h2 id="deposit-addresses-the-factory-and-sweeps"><a class="anchor" href="#deposit-addresses-the-factory-and-sweeps" aria-hidden="true" tabindex="-1">#</a>Deposit addresses, the factory and sweeps</h2>
 <p>A deposit address is the CREATE2 address of a small forwarder contract (an EIP-1167 clone). It can be computed before anything is deployed (&quot;counterfactual&quot;), so creating an invoice costs nothing on-chain. The project wallet is part of the salt that produces the address, together with the network fee terms (collector, fee token and fee amount). A different wallet or different fee terms give a different address, so whatever lands at a deposit address can only ever be sent to the wallet it was made for, apart from at most the bound fee, once, to the bound collector.</p>
-<p>The factory is the contract that deploys forwarders and moves their balance. It has no owner and no admin functions. Anyone may call <code>flush</code>, and it always pays the bound wallet (and the bound fee, if any). TronGate only uses a factory whose on-chain code matches the committed build in <code>contracts/artifacts/forwarders.json</code>. Details are in <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/contracts/README.md" rel="noopener noreferrer">the contracts README</a> and <a href="/docs/design-forwarders">the design document</a>.</p>
+<p>The factory is the contract that deploys forwarders and moves their balance. It has no owner and no admin functions. Anyone may call <code>flush</code>, and it always pays the bound wallet (and the bound fee, if any). Qirsh only uses a factory whose on-chain code matches the committed build in <code>contracts/artifacts/forwarders.json</code>. Details are in <a href="https://github.com/AQaddora/qirsh/blob/main/contracts/README.md" rel="noopener noreferrer">the contracts README</a> and <a href="/docs/design-forwarders">the design document</a>.</p>
 <p>A sweep is the transaction that moves the funds from a deposit address to the project wallet. Its status appears as <code>sweep.status</code> on the invoice:</p>
 <div class="table-wrap"><table>
 <thead>
@@ -232,13 +232,13 @@
 </div>
 <p><code>sweep</code> is <code>null</code> before anything was queued. Stores fulfil on <code>invoice.paid</code>, never on the sweep: at <code>paid</code> the funds are final and can only go to the project wallet.</p>
 <h2 id="the-fee-wallet"><a class="anchor" href="#the-fee-wallet" aria-hidden="true" tabindex="-1">#</a>The fee wallet</h2>
-<p>The fee wallet is an ordinary TRON account whose private key the server holds (<code>FEE_PAYER_PRIVATE_KEY</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE</code>, or one key file per network with <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code>). It pays the TRX for energy and bandwidth when deposit addresses are swept. It has no role in any contract. Keep a small TRX float in it and nothing else. See <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> for what a stolen fee key can and cannot do.</p>
+<p>The fee wallet is an ordinary TRON account whose private key the server holds (<code>FEE_PAYER_PRIVATE_KEY</code> or <code>FEE_PAYER_PRIVATE_KEY_FILE</code>, or one key file per network with <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code>). It pays the TRX for energy and bandwidth when deposit addresses are swept. It has no role in any contract. Keep a small TRX float in it and nothing else. See <a href="https://github.com/AQaddora/qirsh/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a> for what a stolen fee key can and cannot do.</p>
 <h2 id="network-fees-and-the-fee-collector"><a class="anchor" href="#network-fees-and-the-fee-collector" aria-hidden="true" tabindex="-1">#</a>Network fees and the fee collector</h2>
 <p>The operator can recover the TRX spent on sweeps by charging a <strong>network fee</strong> in USDT per forwarder invoice. It needs a <strong>fee collector</strong>: a wallet of the operator&#39;s, set with <code>FEE_COLLECTOR_ADDRESS</code>, whose key is not on the server. Without a collector there are no fees.</p>
 <p>The fee is set per project (<code>sweep_fee</code>, default <code>SWEEP_FEE_DEFAULT</code>) together with who pays it (<code>sweep_fee_payer</code>): the merchant, by receiving the payment minus the fee, or the customer, by paying the fee on top. The fee, the collector and the project wallet are hashed into each deposit address when the invoice is created. So a deposit address pays at most its bound fee, once, to its bound collector, and everything else only to the project wallet. Later changes to the settings affect new invoices only.</p>
 <p>Invoices show the fee in <code>network_fee</code> and what the wallet receives in <code>amount_net</code>. Stores still fulfil on <code>invoice.paid</code> and compare <code>amount_paid</code> with their own price. See <a href="/docs/network-fees">Network fees</a>.</p>
 <h2 id="webhooks"><a class="anchor" href="#webhooks" aria-hidden="true" tabindex="-1">#</a>Webhooks</h2>
-<p>The gateway POSTs JSON events to the project&#39;s webhook URL, signed with the project&#39;s webhook secret in the <code>TronGate-Signature</code> header.</p>
+<p>The gateway POSTs JSON events to the project&#39;s webhook URL, signed with the project&#39;s webhook secret in the <code>Qirsh-Signature</code> header.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -301,7 +301,7 @@
       <a class="pager-prev" href="/docs"><span>Previous</span>Overview</a>
       <a class="pager-next" href="/docs/quick-start"><span>Next</span>Quick start</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/concepts.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/concepts.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#gateway-and-operator">Gateway and operator</a></li><li><a href="#projects">Projects</a></li><li><a href="#users">Users</a></li><li><a href="#api-keys-and-the-webhook-secret">API keys and the webhook secret</a></li><li><a href="#invoices">Invoices</a></li><li><a href="#deposit-modes">Deposit modes</a></li><li><a href="#deposit-addresses-the-factory-and-sweeps">Deposit addresses, the factory and sweeps</a></li><li><a href="#the-fee-wallet">The fee wallet</a></li><li><a href="#network-fees-and-the-fee-collector">Network fees and the fee collector</a></li><li><a href="#webhooks">Webhooks</a></li><li><a href="#networks">Networks</a></li></ul></aside>
 </div>

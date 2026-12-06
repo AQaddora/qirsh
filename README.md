@@ -1,18 +1,18 @@
-<p align="center"><img src="docs/assets/banner.svg" alt="TronGate: accept USDT on TRON, keep your keys" width="100%"></p>
+<p align="center"><img src="docs/assets/banner.svg" alt="Qirsh: accept USDT on TRON, keep your keys" width="100%"></p>
 
 <p align="center">
 <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-26a17b"></a>
 <a href="package.json"><img alt="Node 22 or newer" src="https://img.shields.io/badge/node-%E2%89%A522-26a17b"></a>
-<a href="https://github.com/AQaddora/usdt-payment-gateway/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/AQaddora/usdt-payment-gateway/actions/workflows/ci.yml/badge.svg"></a>
+<a href="https://github.com/AQaddora/qirsh/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/AQaddora/qirsh/actions/workflows/ci.yml/badge.svg"></a>
 <a href="docs/README.md"><img alt="Docs" src="https://img.shields.io/badge/docs-read-26a17b"></a>
 </p>
 
-TronGate is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's backend creates an invoice, the customer pays on a hosted checkout page, and your store gets a signed webhook when the payment is final. The money goes to your own wallet. The server never holds that wallet's keys.
+Qirsh is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's backend creates an invoice, the customer pays on a hosted checkout page, and your store gets a signed webhook when the payment is final. The money goes to your own wallet. The server never holds that wallet's keys.
 
 One gateway can serve many stores. Each store is a project with its own wallet, network, API keys, webhook and team. Project wallets can be created in your browser (a 12-word phrase you import into TronLink; the server only ever sees the address) or pasted from TronLink or a hardware wallet. Wallet, network and other risky changes ask for your password again and are written to an audit log.
 
 <p align="center">
-<img src="docs/screenshots/landing-desktop-dark.png" width="860" alt="TronGate landing page">
+<img src="docs/screenshots/landing-desktop-dark.png" width="860" alt="Qirsh landing page">
 </p>
 <p align="center">
 <img src="docs/screenshots/checkout.png" width="200" alt="Hosted checkout with QR code, exact amount and live status">
@@ -35,7 +35,7 @@ One gateway can serve many stores. Each store is a project with its own wallet, 
 ## Quick start (60 seconds, Nile testnet)
 
 ```bash
-git clone https://github.com/AQaddora/usdt-payment-gateway trongate && cd trongate
+git clone https://github.com/AQaddora/qirsh && cd qirsh
 cp .env.example .env            # set ADMIN_EMAIL and ADMIN_PASSWORD (12+ characters)
 docker compose up -d --build
 open http://localhost:8080/admin
@@ -45,10 +45,10 @@ Sign in, open Admin, and create a project on the Nile testnet with simulated pay
 
 ```bash
 curl -s http://localhost:8080/api/v1/invoices \
-  -H "Authorization: Bearer $TRONGATE_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $QIRSH_API_KEY" -H "Content-Type: application/json" \
   -d '{"amount":"10","order_id":"TEST-1"}'
 # open checkout_url from the response, then mark it paid without real funds:
-curl -s -X POST http://localhost:8080/api/v1/invoices/<id>/simulate-payment -H "Authorization: Bearer $TRONGATE_API_KEY"
+curl -s -X POST http://localhost:8080/api/v1/invoices/<id>/simulate-payment -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 No Docker? `npm ci && npm run dev` with Node 22 or newer. The full walk-through is in [docs/quick-start.md](docs/quick-start.md).
@@ -56,7 +56,7 @@ No Docker? `npm ci && npm run dev` with Node 22 or newer. The full walk-through 
 ## How it works
 
 ```text
- Store backend                 TronGate                         TRON
+ Store backend                 Qirsh                         TRON
  POST /api/v1/invoices  ──▶  invoice 49.907423 USDT
  redirect the customer  ──▶  /pay/inv_… (QR, TronLink)   ──▶  customer sends 49.907423
                              watches your address        ◀──  transfer to your wallet
@@ -99,10 +99,10 @@ If you run an instance for other people, `legal/` has templates for the terms of
 
 ## Use it with a coding agent
 
-This repo is a Claude Code plugin marketplace with three skills: [`trongate-integrate`](skills/trongate-integrate/SKILL.md), [`trongate-deploy`](skills/trongate-deploy/SKILL.md) and [`trongate-test-payments`](skills/trongate-test-payments/SKILL.md).
+This repo is a Claude Code plugin marketplace with three skills: [`qirsh-integrate`](skills/qirsh-integrate/SKILL.md), [`qirsh-deploy`](skills/qirsh-deploy/SKILL.md) and [`qirsh-test-payments`](skills/qirsh-test-payments/SKILL.md).
 
 ```text
-/plugin install trongate --marketplace AQaddora/usdt-payment-gateway
+/plugin install qirsh --marketplace AQaddora/qirsh
 ```
 
 Other agents can start from [AGENTS.md](AGENTS.md).
@@ -113,4 +113,4 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fi
 
 ## License
 
-[MIT](LICENSE). TronGate is a personal open-source project. Tether, USDT, TRON, TronLink and TronGrid are trademarks of their owners, and this project is not affiliated with them; see [NOTICE](NOTICE).
+[MIT](LICENSE). Qirsh is a personal open-source project. Tether, USDT, TRON, TronLink and TronGrid are trademarks of their owners, and this project is not affiliated with them; see [NOTICE](NOTICE).

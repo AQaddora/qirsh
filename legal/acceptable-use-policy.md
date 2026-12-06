@@ -1,5 +1,5 @@
 <!-- template-note:start -->
-> **Template, not legal advice.** This is a starting point for operators of a TronGate instance. It was not written by a lawyer: have it reviewed by a lawyer in your jurisdiction, adjust the list to the businesses you accept, and fill in every placeholder.
+> **Template, not legal advice.** This is a starting point for operators of a Qirsh instance. It was not written by a lawyer: have it reviewed by a lawyer in your jurisdiction, adjust the list to the businesses you accept, and fill in every placeholder.
 <!-- template-note:end -->
 
 # Acceptable Use Policy

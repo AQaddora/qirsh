@@ -1,11 +1,11 @@
 {
-  "name": "trongate",
-  "owner": { "name": "TronGate contributors" },
+  "name": "qirsh",
+  "owner": { "name": "Qirsh contributors" },
   "plugins": [
     {
-      "name": "trongate",
+      "name": "qirsh",
       "source": "./",
-      "description": "Integrate, deploy and test the TronGate USDT (TRC-20) payment gateway."
+      "description": "Integrate, deploy and test the Qirsh USDT (TRC-20) payment gateway."
     }
   ]
 }

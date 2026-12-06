@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configuration · TronGate docs</title>
-<meta name="description" content="TronGate is configured with environment variables, read from .env (Node) or env_file (Docker). This page lists every variable that src/config.ts accepts,…">
+<title>Configuration · Qirsh docs</title>
+<meta name="description" content="Qirsh is configured with environment variables, read from .env (Node) or env_file (Docker). This page lists every variable that src/config.ts accepts, and a…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
@@ -14,12 +14,12 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>
       <a href="/docs/hosting">Self-host</a>
-      <a href="https://github.com/AQaddora/usdt-payment-gateway" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
     </nav>
   </div>
 </header>
@@ -36,7 +36,7 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="configuration">Configuration</h1>
-<p>TronGate is configured with environment variables, read from <code>.env</code> (Node) or <code>env_file</code> (Docker). This page lists every variable that <code>src/config.ts</code> accepts, and a test checks that it stays complete. <a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/.env.example" rel="noopener noreferrer"><code>.env.example</code></a> has the same variables with comments.</p>
+<p>Qirsh is configured with environment variables, read from <code>.env</code> (Node) or <code>env_file</code> (Docker). This page lists every variable that <code>src/config.ts</code> accepts, and a test checks that it stays complete. <a href="https://github.com/AQaddora/qirsh/blob/main/.env.example" rel="noopener noreferrer"><code>.env.example</code></a> has the same variables with comments.</p>
 <p>The server validates everything at start and exits with a message naming each bad variable, for example <code>API_SECRET_KEY: must be at least 24 characters</code>. Booleans accept <code>true</code>, <code>false</code>, <code>1</code>, <code>0</code> or empty (false).</p>
 <h2 id="server"><a class="anchor" href="#server" aria-hidden="true" tabindex="-1">#</a>Server</h2>
 <div class="table-wrap"><table>
@@ -64,8 +64,8 @@
 </tr>
 <tr>
 <td><code>DATABASE_PATH</code></td>
-<td><code>./data/trongate.db</code></td>
-<td>SQLite file. Docker sets <code>/data/trongate.db</code></td>
+<td><code>./data/qirsh.db</code></td>
+<td>SQLite file. Docker sets <code>/data/qirsh.db</code></td>
 </tr>
 <tr>
 <td><code>TRUST_PROXY</code></td>
@@ -105,7 +105,7 @@
 </tr>
 <tr>
 <td><code>BRAND_NAME</code></td>
-<td><code>TronGate</code></td>
+<td><code>Qirsh</code></td>
 <td>Gateway name on the dashboard, landing page and legal pages. Checkouts show each project&#39;s own name</td>
 </tr>
 <tr>
@@ -404,13 +404,13 @@
 </tr>
 </tbody></table>
 </div>
-<p>The legal pages are templates. Have a lawyer review them before you rely on them. The source is in <a href="https://github.com/AQaddora/usdt-payment-gateway/tree/main/legal" rel="noopener noreferrer"><code>legal/</code></a>.</p>
+<p>The legal pages are templates. Have a lawyer review them before you rely on them. The source is in <a href="https://github.com/AQaddora/qirsh/tree/main/legal" rel="noopener noreferrer"><code>legal/</code></a>.</p>
 
     <nav class="pager" aria-label="Previous and next page">
       <a class="pager-prev" href="/docs/hosting"><span>Previous</span>Hosting</a>
       <a class="pager-next" href="/docs/operator-guide"><span>Next</span>Operator guide</a>
     </nav>
-    <p class="edit"><a href="https://github.com/AQaddora/usdt-payment-gateway/blob/main/docs/configuration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/configuration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
   <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li></ul></aside>
 </div>

@@ -12,7 +12,7 @@ import { CLONE_CODE_HASH, COLLECTOR, FACTORY, FakeChain, FEE_PAYER, FEE_PAYER_KE
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const OTHER_WALLET = "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs";
 const ADMIN = { email: "admin@example.com", password: "correct-horse-battery" };
-const csrf = { "x-trongate-csrf": "1" };
+const csrf = { "x-qirsh-csrf": "1" };
 const MIN = 60_000;
 
 type T = Awaited<ReturnType<typeof setup>>;
@@ -965,7 +965,7 @@ describe("forwarder mode: projects and dashboard", () => {
   });
 
   it("migrates a v4 database: old invoices stay in amount mode and still settle", async () => {
-    const path = join(mkdtempSync(join(tmpdir(), "trongate-")), "v4.db");
+    const path = join(mkdtempSync(join(tmpdir(), "qirsh-")), "v4.db");
     const v4 = openDatabase(path, { targetVersion: 4 });
     expect(v4.pragma("user_version", { simple: true })).toBe(4);
     const now = Date.parse("2026-01-01T00:00:00Z");
@@ -1454,7 +1454,7 @@ describe("forwarder mode: deposit addresses of the previous contract version", (
   });
 
   it("migrates a v5 database: forwarder invoices and factories become version 1, and nothing crashes", async () => {
-    const path = join(mkdtempSync(join(tmpdir(), "trongate-")), "v5.db");
+    const path = join(mkdtempSync(join(tmpdir(), "qirsh-")), "v5.db");
     const v5 = openDatabase(path, { targetVersion: 5 });
     expect(v5.pragma("user_version", { simple: true })).toBe(5);
     const now = Date.parse("2026-01-01T00:00:00Z");

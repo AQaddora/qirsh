@@ -1,15 +1,15 @@
-// A tiny demo store that sells one product for USDT via TronGate.
+// A tiny demo store that sells one product for USDT via Qirsh.
 // Zero dependencies: run `npm run build --prefix ../../sdk` once, then `node server.mjs`.
 //
-// Env: TRONGATE_URL, TRONGATE_API_KEY, TRONGATE_WEBHOOK_SECRET, PORT (default 3000), STORE_URL
+// Env: QIRSH_URL, QIRSH_API_KEY, QIRSH_WEBHOOK_SECRET, PORT (default 3000), STORE_URL
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { TronGate, constructWebhookEvent } from "../../sdk/dist/index.js";
+import { Qirsh, constructWebhookEvent } from "../../sdk/dist/index.js";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const STORE_URL = process.env.STORE_URL ?? `http://localhost:${PORT}`;
-const gateway = new TronGate({ baseUrl: process.env.TRONGATE_URL ?? "http://localhost:8080", apiKey: process.env.TRONGATE_API_KEY ?? "" });
-const WEBHOOK_SECRET = process.env.TRONGATE_WEBHOOK_SECRET ?? "";
+const gateway = new Qirsh({ baseUrl: process.env.QIRSH_URL ?? "http://localhost:8080", apiKey: process.env.QIRSH_API_KEY ?? "" });
+const WEBHOOK_SECRET = process.env.QIRSH_WEBHOOK_SECRET ?? "";
 
 /** Stand-in for your database. */
 const orders = new Map();
@@ -59,11 +59,11 @@ createServer(async (req, res) => {
       return res.end();
     }
 
-    if (req.method === "POST" && url.pathname === "/webhooks/trongate") {
+    if (req.method === "POST" && url.pathname === "/webhooks/qirsh") {
       const raw = await readBody(req); // raw bytes: required for signature verification
       let event;
       try {
-        event = constructWebhookEvent(raw, req.headers["trongate-signature"], WEBHOOK_SECRET);
+        event = constructWebhookEvent(raw, req.headers["qirsh-signature"], WEBHOOK_SECRET);
       } catch {
         res.writeHead(400);
         return res.end("bad signature");

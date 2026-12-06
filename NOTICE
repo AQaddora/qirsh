@@ -1,9 +1,9 @@
-TronGate
-Copyright (c) 2026 TronGate contributors
+Qirsh
+Copyright (c) 2026 Qirsh contributors
 
-TronGate is released under the MIT License. See the LICENSE file.
+Qirsh is released under the MIT License. See the LICENSE file.
 
-TronGate is a personal open-source project, published from Palestine by an
+Qirsh is a personal open-source project, published from Palestine by an
 individual author. There is no company behind it. The software is provided
 "as is", with no warranty and no liability, and the author has no service
 relationship with anyone who runs it, uses it, or pays through it.
@@ -15,19 +15,19 @@ Trademarks
 "TRC-20", "TronLink", "TronGrid" and "Tronscan" are trademarks of their
 respective owners. Other names may be trademarks of their respective owners.
 
-TronGate is an independent open-source project. It is not affiliated with,
+Qirsh is an independent open-source project. It is not affiliated with,
 endorsed by or sponsored by Tether, the TRON DAO, the TRON Foundation,
 TronLink or TronGrid. These names are used only to describe what the
 software works with.
 
-The MIT License covers the TronGate code. It grants no right to use these
-trademarks, or the TronGate name, to suggest that a hosted instance is run
-or endorsed by their owners or by the TronGate author.
+The MIT License covers the Qirsh code. It grants no right to use these
+trademarks, or the Qirsh name, to suggest that a hosted instance is run
+or endorsed by their owners or by the Qirsh author.
 
 Hosted instances
 ----------------
 
-Anyone may run TronGate. The author does not operate, monitor or support
+Anyone may run Qirsh. The author does not operate, monitor or support
 instances run by others and is not responsible for them. The operator of an
 instance alone is responsible for it, its users and its legal compliance,
 including AML/KYC checks, sanctions screening and tax. Template legal documents for operators are in legal/.
@@ -35,7 +35,7 @@ including AML/KYC checks, sanctions screening and tax. Template legal documents 
 Third-party software
 --------------------
 
-TronGate depends on these runtime packages, each under its own license:
+Qirsh depends on these runtime packages, each under its own license:
 
   fastify               MIT
   @fastify/rate-limit   MIT

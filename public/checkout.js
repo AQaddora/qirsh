@@ -1,4 +1,4 @@
-// TronGate hosted checkout. No dependencies, no inline scripts (strict CSP).
+// Qirsh hosted checkout. No dependencies, no inline scripts (strict CSP).
 (() => {
   const body = document.body;
   const card = document.getElementById("card");

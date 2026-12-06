@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { Marked, Renderer } from "marked";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const REPO_URL = "https://github.com/AQaddora/usdt-payment-gateway";
+const REPO_URL = "https://github.com/AQaddora/qirsh";
 const OUT_DOCS = "public/docs";
 const OUT_LEGAL = "public/legal";
 
@@ -152,7 +152,7 @@ function docPage(page, index) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · TronGate docs</title>
+<title>${esc(title)} · Qirsh docs</title>
 <meta name="description" content="${esc(description)}">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -163,7 +163,7 @@ function docPage(page, index) {
 <a class="skip" href="#content">Skip to content</a>
 <header class="site-top">
   <div class="site-top-in">
-    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>TronGate <b>docs</b></span></a>
+    <a class="logo" href="/docs"><span class="logo-mark" aria-hidden="true">₮</span><span>Qirsh <b>docs</b></span></a>
     <nav class="top-links" aria-label="Site">
       <a href="/docs/integration">Integrate</a>
       <a href="/docs/api">API</a>

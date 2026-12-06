@@ -5,8 +5,8 @@ This gets a gateway running on your machine against the Nile testnet, creates a 
 ## 1. Get the code and configure it
 
 ```bash
-git clone https://github.com/AQaddora/usdt-payment-gateway trongate
-cd trongate
+git clone https://github.com/AQaddora/qirsh
+cd qirsh
 cp .env.example .env
 ```
 
@@ -26,7 +26,7 @@ With Docker:
 
 ```bash
 docker compose up -d --build
-docker compose logs -f trongate     # wait for "TronGate is running with N active project(s)"
+docker compose logs -f qirsh     # wait for "Qirsh is running with N active project(s)"
 ```
 
 Without Docker (Node 22 or later):
@@ -65,15 +65,15 @@ If you want to receive the webhook on your own machine instead, run the demo sto
 4. Save. The gateway shows the project's **API key** and **webhook secret** once. Copy both now.
 
 ```bash
-export TRONGATE_URL=http://localhost:8080
-export TRONGATE_API_KEY=<the API key>
+export QIRSH_URL=http://localhost:8080
+export QIRSH_API_KEY=<the API key>
 ```
 
 ## 5. Create an invoice
 
 ```bash
-curl -s -X POST $TRONGATE_URL/api/v1/invoices \
-  -H "Authorization: Bearer $TRONGATE_API_KEY" \
+curl -s -X POST $QIRSH_URL/api/v1/invoices \
+  -H "Authorization: Bearer $QIRSH_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"amount":"10","order_id":"TEST-1","description":"Quick start test"}'
 ```
@@ -102,13 +102,13 @@ Open `checkout_url` in a browser. You see the hosted checkout with the exact amo
 ## 6. Simulate the payment
 
 ```bash
-curl -s -X POST $TRONGATE_URL/api/v1/invoices/<invoice id>/simulate-payment \
-  -H "Authorization: Bearer $TRONGATE_API_KEY"
+curl -s -X POST $QIRSH_URL/api/v1/invoices/<invoice id>/simulate-payment \
+  -H "Authorization: Bearer $QIRSH_API_KEY"
 ```
 
 The invoice becomes `paid`, the checkout page switches to *Payment received*, and the gateway sends a signed `invoice.paid` webhook to your endpoint. You can also press **Simulate paid** next to the invoice in the dashboard.
 
-Look at the request your endpoint received. It has a `TronGate-Signature: t=...,v1=...` header and a body like:
+Look at the request your endpoint received. It has a `Qirsh-Signature: t=...,v1=...` header and a body like:
 
 ```json
 {
@@ -128,13 +128,13 @@ The dashboard's **Webhooks** tab shows each delivery with its status code.
 ```bash
 npm run build --prefix sdk
 cd examples/node-store
-TRONGATE_URL=http://localhost:8080 \
-TRONGATE_API_KEY=<the API key> \
-TRONGATE_WEBHOOK_SECRET=<the webhook secret> \
+QIRSH_URL=http://localhost:8080 \
+QIRSH_API_KEY=<the API key> \
+QIRSH_WEBHOOK_SECRET=<the webhook secret> \
 node server.mjs
 ```
 
-Set the project's webhook URL to `http://localhost:3000/webhooks/trongate` (with `ALLOW_PRIVATE_WEBHOOKS=true` on the gateway), open http://localhost:3000, buy the coffee, and simulate the payment.
+Set the project's webhook URL to `http://localhost:3000/webhooks/qirsh` (with `ALLOW_PRIVATE_WEBHOOKS=true` on the gateway), open http://localhost:3000, buy the coffee, and simulate the payment.
 
 ## Next steps
 
