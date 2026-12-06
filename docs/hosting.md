@@ -257,6 +257,16 @@ If you use forwarder mode and upgrade from a version without network fees, deplo
 
 Also watch the dashboard for unmatched transfers and failed webhooks. Logs are JSON lines (pino) on stdout, with the level set by `LOG_LEVEL`.
 
+## A static project website
+
+The landing page and docs can also be published without a running gateway, for example on Cloudflare Pages or GitHub Pages:
+
+```bash
+SITE_URL=https://example.org SIGN_IN_URL=https://pay.example.org/admin npm run site:export
+```
+
+This writes `dist-site/` with `index.html`, `docs/*.html`, the assets and a `_headers` file with the same security headers the gateway sends. Links to the legal pages point at the templates in the repository, because those pages belong to whoever runs an instance. Set `LEGAL_PAGES=true` to export them filled from the usual `OPERATOR_*` variables instead.
+
 ## Scaling
 
 Run one instance per database. The watcher, the webhook outbox and the sweeper assume a single writer, and SQLite is a single file. If you need separate mainnet and testnet environments, run two instances with two databases (and, in forwarder mode, two fee keys).

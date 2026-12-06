@@ -9,3 +9,4 @@ data/
 !.env.example
 coverage/
 .claude/
+dist-site/
