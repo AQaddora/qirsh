@@ -41,6 +41,7 @@ Stores need no change. Fulfil on `invoice.paid` and compare `amount_paid` with y
 - Credit can be applied to a `pending` invoice that nothing has been sent to yet, once per invoice.
 - In forwarder mode a partial application leaves at least `SWEEP_MIN_AMOUNT` plus the invoice's network fee to be sent, so the deposit address is still worth sweeping. When the balance covers the whole invoice, a customer-paid network fee is not charged: nothing is swept.
 - In unique-amount mode the credit covers the order amount, and a new unique offset is drawn for the remainder.
+- Credit applied to an invoice that then expires unpaid goes back to the balance an hour after expiry, once the invoice can no longer settle on its own. If the merchant accepts a late payment for it after that, only what arrived on-chain counts as paid.
 - A withdrawal must be more than the fee, at most the balance, and not to the store's own wallet.
 - A broadcast withdrawal that the network has not seen after 30 minutes is treated as failed and the balance returns.
 

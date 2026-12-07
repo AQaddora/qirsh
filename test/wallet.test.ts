@@ -272,6 +272,31 @@ describe("paying from the wallet at checkout", () => {
     expect(balanceOf(t)).toBe(0);
   });
 
+  it("returns the credit when the invoice expires unpaid, once it can no longer settle", async () => {
+    const t = await walletSetup();
+    await overpay(t, "10", "12.5");
+    const { body: inv } = await t.createInvoice({ amount: "5", ttl_minutes: 5 });
+    const s = await payerSession(t);
+    expect((await s.post(`/pay/${inv.id}/wallet/apply`)).statusCode).toBe(200);
+    expect(balanceOf(t)).toBe(0);
+    t.clock.now += 6 * MIN;
+    await t.watcher.tick();
+    expect(t.invoices.get(inv.id)!.status).toBe("expired");
+    // Within the late-settlement window a transfer sent in time can still settle it, so the credit stays.
+    await t.wallet.poll();
+    expect(balanceOf(t)).toBe(0);
+    t.clock.now += 61 * MIN;
+    await t.wallet.poll();
+    expect(balanceOf(t)).toBe(2_500_000);
+    expect(t.invoices.get(inv.id)!.wallet_applied).toBe(0);
+    const last = t.wallet.entries(t.projectId, PAYER).at(-1)!;
+    expect(last).toMatchObject({ kind: "reversal", amount: 2_500_000, invoice_id: inv.id, note: "expired" });
+    // Running again changes nothing.
+    await t.wallet.poll();
+    expect(balanceOf(t)).toBe(2_500_000);
+    expect(t.wallet.entries(t.projectId, PAYER)).toHaveLength(3);
+  });
+
   it("refuses to apply to invoices that are not open, already partly paid, or of another store", async () => {
     const t = await walletSetup();
     await overpay(t, "10", "12.5");

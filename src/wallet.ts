@@ -454,8 +454,39 @@ export class WalletService {
     return this.getWithdrawal(id)!;
   }
 
-  /** Follows broadcast withdrawals to their end: sent, or failed with the balance returned. */
+  /**
+   * Credit applied to an invoice that expired unpaid goes back to the payer once the invoice can no longer settle
+   * (an hour after expiry, the late-settlement window). Until then a transfer sent in time still settles it with
+   * the credit counted.
+   */
+  returnExpiredCredits(): number {
+    let n = 0;
+    for (const inv of this.invoices.expiredWithWalletCredit()) {
+      this.db.transaction(() => {
+        // The account the credit was taken from: the invoice's "payment" entry.
+        const account = this.db
+          .prepare("SELECT a.* FROM wallet_entries e JOIN wallet_accounts a ON a.id = e.account_id WHERE e.invoice_id = ? AND e.kind = 'payment'")
+          .get(inv.id) as AccountRow | undefined;
+        if (!account) {
+          this.log.error({ invoiceId: inv.id }, "expired invoice holds wallet credit with no payment entry");
+          return;
+        }
+        if (!this.invoices.clearWalletCredit(inv.id)) return;
+        this.post(account, "reversal", inv.wallet_applied, { invoiceId: inv.id, note: "expired" });
+        n++;
+      })();
+    }
+    if (n) this.log.info({ count: n }, "wallet credit of expired invoices returned");
+    return n;
+  }
+
+  /** Follows broadcast withdrawals to their end (sent, or failed with the balance returned), and returns expired credit. */
   async poll(): Promise<void> {
+    try {
+      this.returnExpiredCredits();
+    } catch (err) {
+      this.log.warn({ err: (err as Error).message }, "could not return expired wallet credit");
+    }
     if (!this.chain) return;
     const open = this.db.prepare("SELECT * FROM wallet_withdrawals WHERE status = 'broadcast'").all() as WithdrawalRow[];
     for (const w of open) {

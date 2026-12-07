@@ -334,7 +334,7 @@ export class InvoiceService {
   stats(project: Pick<ProjectRow, "id" | "network">) {
     const rows = this.db
       .prepare(
-        "SELECT status, COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due) - wallet_applied),0) AS volume FROM invoices WHERE project_id = ? GROUP BY status",
+        "SELECT status, COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid - wallet_applied, amount_due)),0) AS volume FROM invoices WHERE project_id = ? GROUP BY status",
       )
       .all(project.id) as { status: InvoiceStatus; count: number; volume: number }[];
     const by = Object.fromEntries(rows.map((r) => [r.status, r]));
@@ -343,7 +343,7 @@ export class InvoiceService {
     const since = this.now() - 24 * 60 * 60_000;
     const last24h = this.db
       .prepare(
-        "SELECT COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due) - wallet_applied),0) AS volume FROM invoices WHERE project_id = ? AND status='paid' AND paid_at >= ?",
+        "SELECT COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid - wallet_applied, amount_due)),0) AS volume FROM invoices WHERE project_id = ? AND status='paid' AND paid_at >= ?",
       )
       .get(project.id, since) as { count: number; volume: number };
     const d = this.config.networks[project.network].token.decimals;
@@ -452,6 +452,22 @@ export class InvoiceService {
       if (res.changes === 0) throw new InvoiceError("Invoice changed, try again.", 409, "wallet_not_applicable");
       return this.get(id)!;
     })();
+  }
+
+  /**
+   * Expired invoices that still hold wallet credit and can no longer settle (the late-settlement window closed).
+   * The wallet returns their credit and clears it here, so a payment accepted by hand later counts only what
+   * arrived on-chain.
+   */
+  expiredWithWalletCredit(): InvoiceRow[] {
+    return this.db
+      .prepare("SELECT * FROM invoices WHERE status = 'expired' AND wallet_applied > 0 AND expires_at < ?")
+      .all(this.now() - LATE_SETTLEMENT_WINDOW_MS) as InvoiceRow[];
+  }
+
+  /** Clears the credit an expired invoice held (after the wallet returned it). */
+  clearWalletCredit(id: string): boolean {
+    return this.db.prepare("UPDATE invoices SET wallet_applied = 0, updated_at = ? WHERE id = ? AND status = 'expired' AND wallet_applied > 0").run(this.now(), id).changes > 0;
   }
 
   /**
