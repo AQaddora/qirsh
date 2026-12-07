@@ -20,6 +20,7 @@ import type { ProjectRow, ProjectService } from "./projects.js";
 import { isValidTronAddress } from "./tron/address.js";
 import { verifyMessageV2 } from "./tron/message.js";
 import type { SignedTx, UnsignedTx } from "./tron/rpc.js";
+import { TronRpcError } from "./tron/rpc.js";
 import { recoverSignerAddress } from "./tron/signer.js";
 import { TxVerificationError, verifyTriggerTx } from "./tron/tx.js";
 import { transferCallData, TRANSFER_SELECTORS, type WithdrawalChain } from "./tron/withdraw-chain.js";
@@ -115,24 +116,37 @@ export class WalletService {
     const project = this.projects.get(inv.project_id);
     const from = inv.from_address;
     if (!project || !isValidTronAddress(from) || from === inv.pay_address || from === project.merchant_address) return undefined;
+    // A deposit address paid by several senders: the surplus is not one person's money. Left to the merchant.
+    const senders = (
+      this.db.prepare("SELECT COUNT(DISTINCT from_address) AS n FROM transfers WHERE invoice_id = ? AND confirmed = 1").get(inv.id) as { n: number }
+    ).n;
+    if (senders > 1) {
+      this.log.warn({ invoiceId: inv.id, senders, surplus }, "overpayment from several senders is not credited automatically");
+      return undefined;
+    }
     return this.db.transaction(() => {
       const already = this.db.prepare("SELECT 1 FROM wallet_entries WHERE invoice_id = ? AND kind = 'overpayment'").get(inv.id);
       if (already) return undefined;
-      const account = this.accountFor(project, inv.token_contract, from);
+      const account = this.accountFor({ ...project, network: inv.network }, inv.token_contract, from);
       const entry = this.post(account, "overpayment", surplus, { invoiceId: inv.id });
       this.log.info({ invoiceId: inv.id, address: from, amount: surplus }, "overpayment credited to the payer's wallet");
       return entry;
     })();
   }
 
-  balance(projectId: string, address: string): number {
-    const row = this.db.prepare("SELECT balance FROM wallet_accounts WHERE project_id = ? AND address = ?").get(projectId, address) as { balance: number } | undefined;
+  /** The payer's balance at a store, in the token of `network` (the project's current one unless an invoice says otherwise). */
+  balance(project: Pick<ProjectRow, "id" | "network">, address: string, tokenContract = this.config.networks[project.network].token.contract): number {
+    const row = this.db
+      .prepare("SELECT balance FROM wallet_accounts WHERE project_id = ? AND network = ? AND token_contract = ? AND address = ?")
+      .get(project.id, project.network, tokenContract, address) as { balance: number } | undefined;
     return row?.balance ?? 0;
   }
 
-  /** Every customer balance at a store, largest first. */
-  accounts(projectId: string): AccountRow[] {
-    return this.db.prepare("SELECT * FROM wallet_accounts WHERE project_id = ? AND balance > 0 ORDER BY balance DESC, created_at").all(projectId) as AccountRow[];
+  /** Every customer balance at a store on its current network and token, largest first. */
+  accounts(project: Pick<ProjectRow, "id" | "network">): AccountRow[] {
+    return this.db
+      .prepare("SELECT * FROM wallet_accounts WHERE project_id = ? AND network = ? AND token_contract = ? AND balance > 0 ORDER BY balance DESC, created_at")
+      .all(project.id, project.network, this.config.networks[project.network].token.contract) as AccountRow[];
   }
 
   /** A payer's accounts across stores (only ones that ever had a credit). */
@@ -158,8 +172,10 @@ export class WalletService {
       .all(address, limit) as (EntryRow & { project_id: string })[];
   }
 
-  private accountFor(project: ProjectRow, tokenContract: string, address: string): AccountRow {
-    const existing = this.db.prepare("SELECT * FROM wallet_accounts WHERE project_id = ? AND address = ?").get(project.id, address) as AccountRow | undefined;
+  private accountFor(project: Pick<ProjectRow, "id" | "network">, tokenContract: string, address: string): AccountRow {
+    const existing = this.db
+      .prepare("SELECT * FROM wallet_accounts WHERE project_id = ? AND network = ? AND token_contract = ? AND address = ?")
+      .get(project.id, project.network, tokenContract, address) as AccountRow | undefined;
     if (existing) return existing;
     const now = this.now();
     const row: AccountRow = { id: newId("wa"), project_id: project.id, network: project.network, token_contract: tokenContract, address, balance: 0, created_at: now, updated_at: now };
@@ -212,6 +228,7 @@ export class WalletService {
       "",
       "Sign to prove you control this address. This does not send a transaction and costs nothing.",
       "",
+      `Site: ${this.config.publicUrl}`,
       `Address: ${address}`,
       `Nonce: ${nonce}`,
       `Issued: ${new Date(this.now()).toISOString()}`,
@@ -255,7 +272,7 @@ export class WalletService {
 
   /** What the checkout can offer: the payer's balance at this store and how much of it this invoice can take. */
   offer(inv: InvoiceRow, address: string) {
-    const balance = this.balance(inv.project_id, address);
+    const balance = this.balance({ id: inv.project_id, network: inv.network }, address, inv.token_contract);
     const { amount, full } = this.invoices.walletApplicable(inv, balance);
     const d = this.decimals(inv.network);
     return {
@@ -272,10 +289,11 @@ export class WalletService {
     const project = this.projects.get(inv.project_id);
     if (!project) throw new InvoiceError("Invoice not found.", 404, "not_found");
     return this.db.transaction(() => {
-      const balance = this.balance(inv.project_id, address);
+      const scope = { id: inv.project_id, network: inv.network };
+      const balance = this.balance(scope, address, inv.token_contract);
       const { amount } = this.invoices.walletApplicable(this.invoices.get(inv.id)!, balance);
       if (amount <= 0) throw new InvoiceError("Nothing from the wallet can be applied to this invoice.", 409, "wallet_not_applicable");
-      const account = this.accountFor(project, inv.token_contract, address);
+      const account = this.accountFor(scope, inv.token_contract, address);
       this.post(account, "payment", -amount, { invoiceId: inv.id });
       const updated = this.invoices.applyWalletCredit(inv.id, amount, address);
       this.log.info({ invoiceId: inv.id, address, amount, paid: updated.status === "paid" }, "wallet credit applied to an invoice");
@@ -298,7 +316,7 @@ export class WalletService {
       fee: formatAmount(fee, d),
       net: formatAmount(Math.max(0, amount - fee), d),
       currency: this.config.networks[project.network].token.symbol,
-      balance: formatAmount(this.balance(project.id, address), d),
+      balance: formatAmount(this.balance(project, address), d),
     };
   }
 
@@ -311,7 +329,7 @@ export class WalletService {
     if (toAddress === project.merchant_address) throw new InvoiceError("That is the store's own wallet.", 400, "invalid_request");
     if (amount <= fee) throw new InvoiceError(`The amount must be more than the ${formatAmount(fee, d)} network fee.`, 400, "amount_too_small");
     return this.db.transaction(() => {
-      if (amount > this.balance(project.id, address)) throw new InvoiceError("Not enough balance.", 400, "insufficient_balance");
+      if (amount > this.balance(project, address)) throw new InvoiceError("Not enough balance.", 400, "insufficient_balance");
       const account = this.accountFor(project, this.config.networks[project.network].token.contract, address);
       const now = this.now();
       const row: WithdrawalRow = {
@@ -445,11 +463,27 @@ export class WalletService {
       signer = undefined;
     }
     if (signer !== project.merchant_address) throw new InvoiceError("The signature is not from this project's wallet.", 400, "wrong_signer");
-    await this.chain.broadcast(project.network, { txID: txId, raw_data: signed.raw_data, raw_data_hex: signed.raw_data_hex, visible: true, signature: [signature!] });
+    // Claim the withdrawal before the node call: a cancel, a reject or a second submit racing the broadcast must
+    // lose, or the payer could be paid on-chain and refunded at the same time.
     const now = this.now();
-    this.db
+    const claimed = this.db
       .prepare("UPDATE wallet_withdrawals SET status = 'broadcast', tx_id = ?, broadcast_at = ?, updated_at = ? WHERE id = ? AND status = 'requested'")
       .run(txId, now, now, id);
+    if (claimed.changes === 0) throw new InvoiceError(`This withdrawal is ${this.getWithdrawal(id)?.status ?? "gone"}.`, 409, "invalid_state");
+    try {
+      await this.chain.broadcast(project.network, { txID: txId, raw_data: signed.raw_data, raw_data_hex: signed.raw_data_hex, visible: true, signature: [signature!] });
+    } catch (err) {
+      if (err instanceof TronRpcError && !err.retryable) {
+        // The node refused it outright: nothing is in flight, the merchant can try again.
+        this.db
+          .prepare("UPDATE wallet_withdrawals SET status = 'requested', tx_id = NULL, broadcast_at = NULL, updated_at = ? WHERE id = ? AND status = 'broadcast' AND tx_id = ?")
+          .run(this.now(), id, txId);
+        throw new InvoiceError(`The network refused the transaction: ${err.message}`, 502, "broadcast_failed");
+      }
+      // Fate unknown (timeout, busy node): stays `broadcast`; poll() settles it, or returns the balance after 30 minutes.
+      this.log.warn({ withdrawalId: id, txId, err: (err as Error).message }, "withdrawal broadcast outcome unknown");
+      throw new InvoiceError("The network did not answer. The withdrawal is being followed; do not send it again.", 502, "broadcast_unknown");
+    }
     this.log.info({ withdrawalId: id, txId }, "withdrawal broadcast");
     return this.getWithdrawal(id)!;
   }

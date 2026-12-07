@@ -294,7 +294,8 @@ const MIGRATIONS: string[] = [
     balance        INTEGER NOT NULL DEFAULT 0,
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL,
-    UNIQUE (project_id, address)
+    -- A balance is in one token on one network: a project that moves networks starts from zero there.
+    UNIQUE (project_id, network, token_contract, address)
   );
   CREATE INDEX idx_wallet_accounts_address ON wallet_accounts(address);
 

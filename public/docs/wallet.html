@@ -91,12 +91,14 @@
 <p>Stores need no change. Fulfil on <code>invoice.paid</code> and compare <code>amount_paid</code> with your price, as before. A store that wants to show &quot;you have store credit&quot; can read <code>amount_overpaid</code>.</p>
 <h2 id="rules"><a class="anchor" href="#rules" aria-hidden="true" tabindex="-1">#</a>Rules</h2>
 <ul>
+<li>A balance belongs to one address at one store, in one token on one network. A store that moves to another network starts from zero there; the old balance stays visible to the payer, labelled with its network.</li>
+<li>A deposit address that several senders paid is not credited automatically: the surplus is not one person&#39;s money. The merchant sees the overpaid invoice and settles it by other means.</li>
 <li>Credit can be applied to a <code>pending</code> invoice that nothing has been sent to yet, once per invoice.</li>
 <li>In forwarder mode a partial application leaves at least <code>SWEEP_MIN_AMOUNT</code> plus the invoice&#39;s network fee to be sent, so the deposit address is still worth sweeping. When the balance covers the whole invoice, a customer-paid network fee is not charged: nothing is swept.</li>
 <li>In unique-amount mode the credit covers the order amount, and a new unique offset is drawn for the remainder.</li>
 <li>Credit applied to an invoice that then expires unpaid goes back to the balance an hour after expiry, once the invoice can no longer settle on its own. If the merchant accepts a late payment for it after that, only what arrived on-chain counts as paid.</li>
 <li>A withdrawal must be more than the fee, at most the balance, and not to the store&#39;s own wallet.</li>
-<li>A broadcast withdrawal that the network has not seen after 30 minutes is treated as failed and the balance returns.</li>
+<li>A withdrawal is marked <code>broadcast</code> before the transaction is sent, so a cancel, a rejection or a second send that races the node call is refused. If the node refuses the transaction outright, it goes back to <code>requested</code>; if the node does not answer, it stays <code>broadcast</code> and is followed. A broadcast withdrawal that the network has not seen after 30 minutes is treated as failed and the balance returns.</li>
 </ul>
 <h2 id="configuration"><a class="anchor" href="#configuration" aria-hidden="true" tabindex="-1">#</a>Configuration</h2>
 <div class="table-wrap"><table>
@@ -121,7 +123,7 @@
 </div>
 <h2 id="security-notes"><a class="anchor" href="#security-notes" aria-hidden="true" tabindex="-1">#</a>Security notes</h2>
 <ul>
-<li>Signing in to <code>/wallet</code> is a <a href="https://github.com/tronprotocol/tips/blob/master/tip-191.md" rel="noopener noreferrer">TIP-191</a> message signature over a server challenge that names the address, a random nonce and the time. The challenge is good for 10 minutes and once. The session lasts 30 minutes and is a bearer token kept in the browser tab.</li>
+<li>Signing in to <code>/wallet</code> is a <a href="https://github.com/tronprotocol/tips/blob/master/tip-191.md" rel="noopener noreferrer">TIP-191</a> message signature over a server challenge that names the gateway&#39;s public URL, the address, a random nonce and the time, so the wallet shows where the signature will be used. The challenge is good for 10 minutes and once. The session lasts 30 minutes and is a bearer token kept in the browser tab.</li>
 <li>A withdrawal transaction is rebuilt from what the gateway asked for and compared byte for byte before TronLink sees it and again when the signed copy comes back (the same check as sweeps, <code>src/tron/tx.ts</code>). Its only allowed call is <code>transfer(address,uint256)</code> from the project wallet to the requested address for the requested amount. The signature must recover to the project wallet.</li>
 <li>The server signs nothing here. The fee payer key, if any, is not involved.</li>
 </ul>

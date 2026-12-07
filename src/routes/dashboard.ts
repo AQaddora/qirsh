@@ -230,7 +230,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
             enabled: wallet.enabled,
             withdraw_fee: formatAmount(wallet.withdrawFee(p.network), d),
             fee_limit_trx: formatAmount(config.forwarder.sweepFeeLimitSun, 6),
-            accounts: wallet.accounts(p.id).map((a) => wallet.accountToJson(a)),
+            accounts: wallet.accounts(p).map((a) => wallet.accountToJson(a)),
             withdrawals: wallet.withdrawalsOf(p.id).map((w) => wallet.withdrawalToJson(w)),
           };
         });

@@ -38,12 +38,14 @@ Stores need no change. Fulfil on `invoice.paid` and compare `amount_paid` with y
 
 ## Rules
 
+- A balance belongs to one address at one store, in one token on one network. A store that moves to another network starts from zero there; the old balance stays visible to the payer, labelled with its network.
+- A deposit address that several senders paid is not credited automatically: the surplus is not one person's money. The merchant sees the overpaid invoice and settles it by other means.
 - Credit can be applied to a `pending` invoice that nothing has been sent to yet, once per invoice.
 - In forwarder mode a partial application leaves at least `SWEEP_MIN_AMOUNT` plus the invoice's network fee to be sent, so the deposit address is still worth sweeping. When the balance covers the whole invoice, a customer-paid network fee is not charged: nothing is swept.
 - In unique-amount mode the credit covers the order amount, and a new unique offset is drawn for the remainder.
 - Credit applied to an invoice that then expires unpaid goes back to the balance an hour after expiry, once the invoice can no longer settle on its own. If the merchant accepts a late payment for it after that, only what arrived on-chain counts as paid.
 - A withdrawal must be more than the fee, at most the balance, and not to the store's own wallet.
-- A broadcast withdrawal that the network has not seen after 30 minutes is treated as failed and the balance returns.
+- A withdrawal is marked `broadcast` before the transaction is sent, so a cancel, a rejection or a second send that races the node call is refused. If the node refuses the transaction outright, it goes back to `requested`; if the node does not answer, it stays `broadcast` and is followed. A broadcast withdrawal that the network has not seen after 30 minutes is treated as failed and the balance returns.
 
 ## Configuration
 
@@ -54,7 +56,7 @@ Stores need no change. Fulfil on `invoice.paid` and compare `amount_paid` with y
 
 ## Security notes
 
-- Signing in to `/wallet` is a [TIP-191](https://github.com/tronprotocol/tips/blob/master/tip-191.md) message signature over a server challenge that names the address, a random nonce and the time. The challenge is good for 10 minutes and once. The session lasts 30 minutes and is a bearer token kept in the browser tab.
+- Signing in to `/wallet` is a [TIP-191](https://github.com/tronprotocol/tips/blob/master/tip-191.md) message signature over a server challenge that names the gateway's public URL, the address, a random nonce and the time, so the wallet shows where the signature will be used. The challenge is good for 10 minutes and once. The session lasts 30 minutes and is a bearer token kept in the browser tab.
 - A withdrawal transaction is rebuilt from what the gateway asked for and compared byte for byte before TronLink sees it and again when the signed copy comes back (the same check as sweeps, `src/tron/tx.ts`). Its only allowed call is `transfer(address,uint256)` from the project wallet to the requested address for the requested amount. The signature must recover to the project wallet.
 - The server signs nothing here. The fee payer key, if any, is not involved.
 

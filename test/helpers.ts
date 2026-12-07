@@ -319,6 +319,8 @@ export class FakeWithdrawalChain implements WithdrawalChain {
   /** txId -> fate reported by transferStatus. Unset after a broadcast means success. */
   fates = new Map<string, TransferStatus>();
   broadcastError?: Error;
+  /** When set, broadcast() waits for it first (simulates a slow node while something else happens). */
+  broadcastGate?: Promise<void>;
 
   async buildTokenTransfer(p: { network: Network; owner: string; token: string; to: string; amount: bigint; feeLimitSun: number; data: Uint8Array }): Promise<UnsignedTx> {
     const timestamp = this.now();
@@ -338,6 +340,7 @@ export class FakeWithdrawalChain implements WithdrawalChain {
   }
 
   async broadcast(_network: Network, tx: SignedTx): Promise<void> {
+    if (this.broadcastGate) await this.broadcastGate;
     if (this.broadcastError) throw this.broadcastError;
     this.broadcasts.push(tx);
   }

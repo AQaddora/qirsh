@@ -7,7 +7,8 @@ import { fromHex, toHex } from "../src/tron/abi.js";
 import { addressFromPrivateKey } from "../src/tron/address.js";
 import { signMessageV2 } from "../src/tron/message.js";
 import type { SignedTx, UnsignedTx } from "../src/tron/rpc.js";
-import { setup } from "./helpers.js";
+import { TronRpcError } from "../src/tron/rpc.js";
+import { CUSTOMER, setup } from "./helpers.js";
 
 /** The store's wallet in these tests has a key, so a withdrawal can be signed the way TronLink would. */
 const MERCHANT_KEY = fromHex("0000000000000000000000000000000000000000000000000000000000000002", 32);
@@ -58,7 +59,7 @@ async function overpay(t: T & { projectId: string }, amount: string, paid: strin
   return (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${inv.id}`, headers: t.auth })).json();
 }
 
-const balanceOf = (t: T & { projectId: string }, address = PAYER) => t.wallet.balance(t.projectId, address);
+const balanceOf = (t: T & { projectId: string }, address = PAYER) => t.wallet.balance(t.projects.get(t.projectId)!, address);
 
 /** Signs a prepared withdrawal transaction the way TronLink's `tronWeb.trx.sign` does. */
 function signTx(tx: UnsignedTx, key: Uint8Array): SignedTx {
@@ -111,7 +112,33 @@ describe("overpayments are credited to the payer's wallet", () => {
     // Simulated payments have no real sender.
     const sim = await t.app.inject({ method: "POST", url: `/api/v1/invoices/${inv.id}/simulate-payment`, headers: t.auth });
     expect(sim.statusCode).toBe(200);
-    expect(t.wallet.accounts(t.projectId)).toHaveLength(0);
+    expect(t.wallet.accounts(t.projects.get(t.projectId)!)).toHaveLength(0);
+  });
+
+  it("does not credit a deposit address that several senders paid: the surplus is nobody's in particular", async () => {
+    const t = await walletSetup();
+    const { body: inv } = await t.createInvoice({ amount: "10" });
+    t.chain.pay(inv, "5", { from: CUSTOMER });
+    t.chain.pay(inv, "10", { from: PAYER, at: t.clock.now + 1000 });
+    await t.watcher.tick();
+    const row = t.invoices.get(inv.id)!;
+    expect(row.status).toBe("paid");
+    expect(row.amount_paid).toBe(15_000_000);
+    expect(balanceOf(t)).toBe(0);
+    expect(balanceOf(t, CUSTOMER)).toBe(0);
+  });
+
+  it("keeps a balance on the network and token it was earned on", async () => {
+    const t = await walletSetup();
+    await overpay(t, "10", "12.5");
+    const project = t.projects.get(t.projectId)!;
+    expect(t.wallet.accounts(project)).toHaveLength(1);
+    // The store moves to mainnet: test USDT credit must not pay for or withdraw real USDT.
+    expect(t.wallet.balance({ id: project.id, network: "mainnet" }, PAYER)).toBe(0);
+    expect(t.wallet.accounts({ id: project.id, network: "mainnet" })).toEqual([]);
+    const s = await payerSession(t);
+    const me = (await s.get("/wallet/me")).json();
+    expect(me.accounts[0].network).toBe("tron-nile"); // still visible to the payer, labelled with its network
   });
 
   it("credits a unique-amount invoice settled by hand with a larger transfer", async () => {
@@ -447,10 +474,63 @@ describe("withdrawing the balance", () => {
     expect(entries.map((x) => x.kind)).toContain("reversal");
   });
 
+  it("claims the withdrawal before the node call, so a cancel or a second send during the broadcast loses", async () => {
+    const t = await walletSetup();
+    await overpay(t, "10", "13");
+    const s = await payerSession(t);
+    const d = await dashboard(t);
+    await d.reauth();
+    const w = (await s.post("/wallet/withdrawals", { project_id: t.projectId, to_address: EXTERNAL, amount: "2" })).json();
+    const { tx } = (await d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/prepare`)).json();
+    let release!: () => void;
+    t.withdrawals.broadcastGate = new Promise<void>((r) => (release = r));
+    const inFlight = d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/submit`, { tx: signTx(tx, MERCHANT_KEY) });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(t.wallet.getWithdrawal(w.id)!.status).toBe("broadcast");
+    expect((await s.post(`/wallet/withdrawals/${w.id}/cancel`)).statusCode).toBe(409);
+    expect((await d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/reject`)).statusCode).toBe(409);
+    expect((await d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/submit`, { tx: signTx(tx, MERCHANT_KEY) })).statusCode).toBe(409);
+    release();
+    expect((await inFlight).statusCode).toBe(200);
+    expect(t.withdrawals.broadcasts).toHaveLength(1);
+    await t.wallet.poll();
+    expect(t.wallet.getWithdrawal(w.id)!.status).toBe("sent");
+    expect(balanceOf(t)).toBe(1_000_000);
+  });
+
+  it("returns a refused transaction to requested, and keeps an unanswered one as broadcast", async () => {
+    const t = await walletSetup();
+    await overpay(t, "10", "13");
+    const s = await payerSession(t);
+    const d = await dashboard(t);
+    await d.reauth();
+    const w = (await s.post("/wallet/withdrawals", { project_id: t.projectId, to_address: EXTERNAL, amount: "2" })).json();
+    const { tx } = (await d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/prepare`)).json();
+    // The node refused it: nothing is in flight.
+    t.withdrawals.broadcastError = new TronRpcError("broadcast CONTRACT_VALIDATE_ERROR: balance is not sufficient", "CONTRACT_VALIDATE_ERROR", false);
+    const refused = await d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/submit`, { tx: signTx(tx, MERCHANT_KEY) });
+    expect(refused.statusCode).toBe(502);
+    expect(refused.json().error.code).toBe("broadcast_failed");
+    expect(t.wallet.getWithdrawal(w.id)).toMatchObject({ status: "requested", tx_id: null });
+    // The node did not answer: the transaction may be in the pool, so it is followed rather than re-sent.
+    t.withdrawals.broadcastError = new TronRpcError("TronGrid request failed: timeout", "network", true);
+    const unknown = await d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/submit`, { tx: signTx(tx, MERCHANT_KEY) });
+    expect(unknown.statusCode).toBe(502);
+    expect(unknown.json().error.code).toBe("broadcast_unknown");
+    expect(t.wallet.getWithdrawal(w.id)).toMatchObject({ status: "broadcast", tx_id: tx.txID });
+    expect((await d.post(`/projects/${t.projectId}/wallet/withdrawals/${w.id}/prepare`)).statusCode).toBe(409);
+    expect(balanceOf(t)).toBe(1_000_000);
+    // Never seen on chain: the balance comes back after the timeout.
+    t.clock.now += 31 * MIN;
+    await t.wallet.poll();
+    expect(t.wallet.getWithdrawal(w.id)!.status).toBe("failed");
+    expect(balanceOf(t)).toBe(3_000_000);
+  });
+
   it("can be turned off", async () => {
     const t = await walletSetup({ PAYER_WALLET: "false" });
     await overpay(t, "10", "13");
-    expect(t.wallet.accounts(t.projectId)).toHaveLength(0);
+    expect(t.wallet.accounts(t.projects.get(t.projectId)!)).toHaveLength(0);
     expect((await t.app.inject({ method: "GET", url: "/wallet" })).statusCode).toBe(404);
     expect((await t.app.inject({ method: "POST", url: "/wallet/challenge", payload: { address: PAYER } })).statusCode).toBe(404);
     const page = await t.app.inject({ method: "GET", url: `/pay/${(await t.createInvoice({ amount: "1" })).body.id}` });
