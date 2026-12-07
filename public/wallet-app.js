@@ -117,7 +117,8 @@
   $("connect").addEventListener("click", connect);
   $("signout").addEventListener("click", () => { setSession(null); render(null); });
   $("wd-project").addEventListener("change", quote);
-  $("withdraw-form").elements.amount.addEventListener("input", () => { clearTimeout(quote.timer); quote.timer = setTimeout(quote, 300); });
+  let quoteTimer;
+  $("withdraw-form").elements.amount.addEventListener("input", () => { clearTimeout(quoteTimer); quoteTimer = setTimeout(quote, 300); });
   $("withdraw-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.target;
