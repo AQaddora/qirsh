@@ -31,6 +31,7 @@ export const NAV = [
     { file: "configuration.md", slug: "configuration", label: "Configuration" },
     { file: "operator-guide.md", slug: "operator-guide", label: "Operator guide" },
     { file: "network-fees.md", slug: "network-fees", label: "Network fees" },
+    { file: "wallet.md", slug: "wallet", label: "Payer wallet" },
   ] },
   { group: "Integrate a store", pages: [
     { file: "integration.md", slug: "integration", label: "Integration guide" },

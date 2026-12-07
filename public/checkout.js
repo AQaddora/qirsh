@@ -128,7 +128,12 @@
   // ---------- TronLink (optional, uses the wallet's injected tronWeb) ----------
   const tlButton = document.getElementById("tronlink");
   const findTronWeb = () => window.tronLink?.tronWeb || window.tronWeb;
-  const showTronLink = () => { if (findTronWeb() || window.tronLink) tlButton.hidden = false; };
+  const walletButton = document.getElementById("wallet-pay");
+  const showTronLink = () => {
+    if (!(findTronWeb() || window.tronLink)) return;
+    tlButton.hidden = false;
+    if (walletButton && body.dataset.wallet === "1") walletButton.hidden = false;
+  };
   window.addEventListener("load", () => setTimeout(showTronLink, 400));
   showTronLink();
 
@@ -147,6 +152,62 @@
       showToast(err?.message || t("cancelled"));
     } finally {
       tlButton.disabled = false;
+    }
+  });
+
+  // ---------- pay from the payer wallet (store credit from an earlier overpayment) ----------
+  // One TronLink signature proves the address; the server tells what the balance covers, and applies it on confirm.
+  async function postJson(url, payload, token) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(payload || {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+    return data;
+  }
+  walletButton?.addEventListener("click", async () => {
+    walletButton.disabled = true;
+    try {
+      if (window.tronLink?.request) await window.tronLink.request({ method: "tron_requestAccounts" });
+      const tw = findTronWeb();
+      const address = tw?.defaultAddress?.base58;
+      if (!tw || !address) throw new Error(t("unlockTronLink"));
+      const ch = await postJson("/wallet/challenge", { address });
+      showToast(t("walletSigning"));
+      const signature = await tw.trx.signMessageV2(ch.message);
+      const { token } = await postJson("/wallet/session", { address, nonce: ch.nonce, signature });
+      const offerRes = await fetch(`/pay/${encodeURIComponent(invoiceId)}/wallet`, { headers: { authorization: `Bearer ${token}` } });
+      const offer = await offerRes.json();
+      if (!offerRes.ok) throw new Error(offer.error?.message || `HTTP ${offerRes.status}`);
+      const symbol = body.dataset.symbol || "USDT";
+      if (offer.applicable === "0") { showToast(t("walletNone", { address: `${address.slice(0, 6)}…${address.slice(-4)}` })); return; }
+      const question = offer.full
+        ? t("walletOfferFull", { amount: offer.applicable, symbol })
+        : t("walletOffer", { amount: offer.applicable, symbol, remaining: offer.remaining });
+      if (!window.confirm(question)) return;
+      const inv = await postJson(`/pay/${encodeURIComponent(invoiceId)}/wallet/apply`, {}, token);
+      showToast(t("walletApplied"));
+      if (inv.status === "pending") {
+        // The on-chain amount changed: show it as the amount to send (both modes), then keep polling.
+        body.dataset.amount = inv.amount_due;
+        remaining = inv.amount_remaining;
+        const btn = document.getElementById("amount-btn");
+        btn.dataset.copy = inv.amount_due;
+        const [w, f = ""] = inv.amount_due.split(".");
+        const num = btn.querySelector(".num");
+        num.textContent = "";
+        num.append(`${w}.`, Object.assign(document.createElement("span"), { textContent: f.padEnd(2, "0") }));
+        document.getElementById("amount-label").textContent = t("sendRemaining");
+        walletButton.hidden = true;
+      }
+      render(inv);
+      poll();
+    } catch (err) {
+      showToast(err?.message || t("cancelled"));
+    } finally {
+      walletButton.disabled = false;
     }
   });
 

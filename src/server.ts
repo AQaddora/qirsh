@@ -11,10 +11,13 @@ import { requireApiKey } from "./routes/auth.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { installErrorHandler, projectRoutes } from "./routes/project-api.js";
 import { publicRoutes } from "./routes/public.js";
+import { walletRoutes } from "./routes/wallet.js";
 import { Sweeper } from "./sweeper.js";
 import { TronForwarderChain, type ForwarderChain } from "./tron/forwarder-chain.js";
 import { TronGridClient, type TransferSource } from "./tron/trongrid.js";
+import { TronWithdrawalChain, type WithdrawalChain } from "./tron/withdraw-chain.js";
 import { UserService } from "./users.js";
+import { WalletService } from "./wallet.js";
 import { PaymentWatcher } from "./watcher.js";
 import { WebhookDispatcher } from "./webhooks.js";
 
@@ -27,6 +30,8 @@ export interface AppOptions {
   webhookFetch?: typeof fetch;
   /** Override the forwarder chain port (tests use FakeChain). Defaults to TronForwarderChain over TronGrid. */
   forwarderChain?: ForwarderChain;
+  /** Override the chain port for payer-wallet withdrawals (tests). Defaults to TronWithdrawalChain over TronGrid. */
+  withdrawalChain?: WithdrawalChain;
   /** Override fetch used by the default TronForwarderChain (tests). */
   rpcFetch?: typeof fetch;
   now?: () => number;
@@ -88,9 +93,16 @@ export async function buildApp(opts: AppOptions) {
 
   const audit = new AuditLog(db, opts.now);
   const reauth = new ReauthService(db, opts.now);
-  const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth };
+  // The payer wallet: overpayments become store credit. Withdrawals go through the node without any key here.
+  const withdrawalChain = opts.withdrawalChain ?? new TronWithdrawalChain(config, { fetch: opts.rpcFetch, now: opts.now });
+  const wallet = new WalletService(db, config, invoices, projects, withdrawalChain, app.log, opts.now);
+  invoices.onEvent((invoice, event) => {
+    if (event === "invoice.paid") wallet.creditOverpayment(invoice);
+  });
+  const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth, wallet };
   await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
   await app.register(publicRoutes, deps);
+  await app.register(walletRoutes, deps);
   await app.register(
     async (api) => {
       api.addHook("onRequest", requireApiKey(projects));
@@ -101,5 +113,5 @@ export async function buildApp(opts: AppOptions) {
   );
   await app.register(dashboardRoutes, { prefix: "/dashboard/api", ...deps });
 
-  return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth };
+  return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth, wallet };
 }

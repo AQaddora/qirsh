@@ -78,6 +78,7 @@ export function adminPage(config: Config) {
       <button class="tab active" data-tab="invoices">Invoices</button>
       <button class="tab" data-tab="transfers">Transfers</button>
       <button class="tab" data-tab="webhooks">Webhooks</button>
+      <button class="tab" data-tab="wallet">Refunds</button>
       <button class="tab" data-tab="settings">Settings</button>
       <button class="tab" data-tab="integrate">Integrate</button>
     </nav>
@@ -118,6 +119,22 @@ export function adminPage(config: Config) {
         <tbody id="webhooks"></tbody>
       </table></div>
       <p class="empty" id="webhooks-empty" hidden>No webhook events yet.</p>
+    </section>
+
+    <section class="panel" data-panel="wallet" hidden>
+      <p class="panel-note" id="wallet-note">What customers overpaid stays in your wallet and becomes their balance here. They can spend it at their next checkout, or ask to withdraw it: you send the withdrawal from your wallet with TronLink, and the network fee comes out of their balance.</p>
+      <h3 class="sub-head">Withdrawal requests</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Customer</th><th>To</th><th class="r">Amount</th><th class="r">Fee</th><th class="r">Sends</th><th>Status</th><th>Requested</th><th></th></tr></thead>
+        <tbody id="wallet-withdrawals"></tbody>
+      </table></div>
+      <p class="empty" id="wallet-withdrawals-empty" hidden>No withdrawal requests.</p>
+      <h3 class="sub-head">Customer balances</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Customer address</th><th class="r">Balance</th><th>Updated</th></tr></thead>
+        <tbody id="wallet-accounts"></tbody>
+      </table></div>
+      <p class="empty" id="wallet-accounts-empty" hidden>No customer has a balance at this store.</p>
     </section>
 
     <section class="panel panel-pad" data-panel="settings" hidden>

@@ -13,7 +13,10 @@ import {
   type PreparedFlush,
   type TxStatus,
 } from "../src/tron/forwarder-chain.js";
-import { TronRpcError } from "../src/tron/rpc.js";
+import { TronRpcError, type SignedTx, type UnsignedTx } from "../src/tron/rpc.js";
+import { encodeTriggerRaw } from "../src/tron/tx.js";
+import type { TransferStatus, WithdrawalChain } from "../src/tron/withdraw-chain.js";
+import { sha256 } from "@noble/hashes/sha2";
 import { withIds, type Trc20Transfer, type TransferQuery, type TransferSource } from "../src/tron/trongrid.js";
 
 type RawTransfer = Omit<Trc20Transfer, "id">;
@@ -103,10 +106,10 @@ export class FakeChain implements TransferSource, ForwarderChain {
     return { transfers: withIds(list.slice(0, this.pageLimit)), complete: list.length <= this.pageLimit };
   }
 
-  send(opts: { value: string; at: number; txId?: string; confirmed?: boolean; token?: string; to?: string }) {
+  send(opts: { value: string; at: number; txId?: string; confirmed?: boolean; token?: string; to?: string; from?: string }) {
     const t: RawTransfer = {
       txId: opts.txId ?? `tx${Math.random().toString(16).slice(2)}`,
-      from: CUSTOMER,
+      from: opts.from ?? CUSTOMER,
       to: opts.to ?? MERCHANT,
       tokenContract: opts.token ?? "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf",
       value: opts.value,
@@ -123,8 +126,8 @@ export class FakeChain implements TransferSource, ForwarderChain {
   }
 
   /** A customer pays `value` (decimal, 6 decimals) to an invoice's address. */
-  pay(invoice: { pay_address: string }, value: string, opts: { at?: number; confirmed?: boolean; txId?: string } = {}): RawTransfer {
-    return this.send({ value: toUnits(value), at: opts.at ?? this.now(), confirmed: opts.confirmed, txId: opts.txId, to: invoice.pay_address });
+  pay(invoice: { pay_address: string }, value: string, opts: { at?: number; confirmed?: boolean; txId?: string; from?: string } = {}): RawTransfer {
+    return this.send({ value: toUnits(value), at: opts.at ?? this.now(), confirmed: opts.confirmed, txId: opts.txId, to: invoice.pay_address, from: opts.from });
   }
 
   /** Token balance: confirmed (+ unconfirmed when !solid) in, minus what left the address. */
@@ -305,6 +308,50 @@ export class FakeChain implements TransferSource, ForwarderChain {
   }
 }
 
+/**
+ * In-memory withdrawal port: builds canonical TRC-20 transfer transactions (so tx.ts accepts them), records what was
+ * broadcast, and reports the fate a test assigns (success by default).
+ */
+export class FakeWithdrawalChain implements WithdrawalChain {
+  now: () => number = Date.now;
+  built: UnsignedTx[] = [];
+  broadcasts: SignedTx[] = [];
+  /** txId -> fate reported by transferStatus. Unset after a broadcast means success. */
+  fates = new Map<string, TransferStatus>();
+  broadcastError?: Error;
+  /** When set, broadcast() waits for it first (simulates a slow node while something else happens). */
+  broadcastGate?: Promise<void>;
+
+  async buildTokenTransfer(p: { network: Network; owner: string; token: string; to: string; amount: bigint; feeLimitSun: number; data: Uint8Array }): Promise<UnsignedTx> {
+    const timestamp = this.now();
+    const raw = encodeTriggerRaw({
+      refBlockBytes: Uint8Array.from([0x12, 0x34]),
+      refBlockHash: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]),
+      expiration: timestamp + 60_000,
+      timestamp,
+      feeLimit: BigInt(p.feeLimitSun),
+      owner: p.owner,
+      contract: p.token,
+      data: p.data,
+    });
+    const tx: UnsignedTx = { txID: toHex(sha256(raw)), raw_data_hex: toHex(raw), raw_data: { fake: true }, visible: true };
+    this.built.push(tx);
+    return tx;
+  }
+
+  async broadcast(_network: Network, tx: SignedTx): Promise<void> {
+    if (this.broadcastGate) await this.broadcastGate;
+    if (this.broadcastError) throw this.broadcastError;
+    this.broadcasts.push(tx);
+  }
+
+  async transferStatus(_network: Network, txId: string): Promise<TransferStatus> {
+    const fate = this.fates.get(txId);
+    if (fate) return fate;
+    return this.broadcasts.some((b) => b.txID === txId) ? { state: "success" } : { state: "unknown" };
+  }
+}
+
 function toUnits(amount: string): string {
   const [w, f = ""] = amount.split(".");
   return (BigInt(w!) * 1_000_000n + BigInt(f.padEnd(6, "0"))).toString();
@@ -334,6 +381,8 @@ export async function setup(env: Record<string, string> = {}, opts: { forwarder?
   const db = openDatabase(":memory:");
   const chain = new FakeChain();
   chain.now = () => clock.now;
+  const withdrawals = new FakeWithdrawalChain();
+  withdrawals.now = () => clock.now;
   const delivered: { url: string; headers: Record<string, string>; body: string }[] = [];
   let webhookStatus = 200;
   const webhookFetch = (async (url: string | URL, init?: RequestInit) => {
@@ -346,6 +395,7 @@ export async function setup(env: Record<string, string> = {}, opts: { forwarder?
     db,
     transferSource: chain,
     forwarderChain: opts.forwarder ? chain : undefined,
+    withdrawalChain: withdrawals,
     rpcFetch: (async () => {
       throw new Error("tests never hit TronGrid");
     }) as typeof fetch,
@@ -366,6 +416,7 @@ export async function setup(env: Record<string, string> = {}, opts: { forwarder?
     config,
     db,
     chain,
+    withdrawals,
     clock,
     auth,
     delivered,

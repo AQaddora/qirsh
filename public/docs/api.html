@@ -24,13 +24,13 @@
   </div>
 </header>
 <details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
-<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li><li><a href="/docs/wallet">Payer wallet</a></li></ul>
 <p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
 <div class="docs-layout">
   <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
-<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li><li><a href="/docs/wallet">Payer wallet</a></li></ul>
 <p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
@@ -307,7 +307,7 @@
 <tr>
 <td><code>tx_id</code>, <code>tx_url</code></td>
 <td>string or null</td>
-<td>The transaction that settled the invoice and its explorer link</td>
+<td>The transaction that settled the invoice and its explorer link. <code>null</code> for an invoice paid entirely from the payer&#39;s wallet balance</td>
 </tr>
 <tr>
 <td><code>from_address</code></td>
@@ -317,7 +317,17 @@
 <tr>
 <td><code>amount_paid</code></td>
 <td>string or null</td>
-<td>What was actually received once paid. Can differ from <code>amount_due</code> after a manual settlement or an overpayment</td>
+<td>What settled the invoice once paid: the on-chain transfer plus <code>wallet_applied</code>. Can differ from <code>amount_due</code> after a manual settlement or an overpayment</td>
+</tr>
+<tr>
+<td><code>wallet_applied</code></td>
+<td>string</td>
+<td>Store credit from the payer&#39;s wallet applied to this invoice (<code>&quot;0&quot;</code> normally). <code>amount_due</code> is what was still expected on-chain after it. See <a href="/docs/wallet">Payer wallet</a></td>
+</tr>
+<tr>
+<td><code>amount_overpaid</code></td>
+<td>string</td>
+<td>Once paid: what arrived above <code>amount_due</code>. It is credited to the payer&#39;s balance at this store, not refunded. <code>&quot;0&quot;</code> otherwise</td>
 </tr>
 <tr>
 <td><code>settled_manually</code></td>
@@ -685,6 +695,51 @@
 </tr>
 <tr>
 <td><code>GET</code></td>
+<td><code>/wallet</code></td>
+<td>The payer wallet page (HTML) when <code>PAYER_WALLET=true</code>. See <a href="/docs/wallet">Payer wallet</a></td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/wallet/challenge</code></td>
+<td><code>{ &quot;address&quot; }</code> → <code>{ &quot;nonce&quot;, &quot;message&quot;, &quot;expires_at&quot; }</code>: a text for the wallet to sign (10 minutes, once)</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/wallet/session</code></td>
+<td><code>{ &quot;address&quot;, &quot;nonce&quot;, &quot;signature&quot; }</code> → <code>{ &quot;token&quot;, &quot;expires_at&quot; }</code>: a 30-minute bearer token when the TIP-191 signature recovers to the address</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/wallet/me</code></td>
+<td>Bearer token. The payer&#39;s balances per store, history and withdrawals</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/wallet/withdrawals/quote?project_id=&amp;amount=</code></td>
+<td>Bearer token. <code>{ &quot;amount&quot;, &quot;fee&quot;, &quot;net&quot;, &quot;currency&quot;, &quot;balance&quot; }</code></td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/wallet/withdrawals</code></td>
+<td>Bearer token. <code>{ &quot;project_id&quot;, &quot;to_address&quot;, &quot;amount&quot; }</code> → the withdrawal (<code>201</code>). <code>amount</code> must exceed the fee and fit the balance</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/wallet/withdrawals/:id/cancel</code></td>
+<td>Bearer token. Takes a <code>requested</code> withdrawal back; the balance returns</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/pay/:id/wallet</code></td>
+<td>Bearer token. <code>{ &quot;balance&quot;, &quot;applicable&quot;, &quot;remaining&quot;, &quot;full&quot; }</code>: what the payer&#39;s balance at this store can do for the invoice</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/pay/:id/wallet/apply</code></td>
+<td>Bearer token. Applies it and returns the invoice as <code>/pay/:id/status</code> does. <code>409 wallet_not_applicable</code> when nothing can be applied</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
 <td><code>/health</code></td>
 <td>Watcher and sweeper health (below)</td>
 </tr>
@@ -917,6 +972,8 @@
 </tbody></table>
 </div>
 <p>The log never stores secrets. It refuses any value shaped like a private key, an API key or a webhook secret. Entries are kept until the operator deletes them from the database.</p>
+<h3 id="payer-wallet-refunds-tab"><a class="anchor" href="#payer-wallet-refunds-tab" aria-hidden="true" tabindex="-1">#</a>Payer wallet (Refunds tab)</h3>
+<p>Members of a project read <code>GET /dashboard/api/projects/:pid/wallet</code>: <code>{ enabled, withdraw_fee, fee_limit_trx, accounts: [...], withdrawals: [...] }</code>. A withdrawal request is sent in two steps, both behind <a href="#password-re-entry">password re-entry</a>: <code>POST .../wallet/withdrawals/:id/prepare</code> returns <code>{ withdrawal, tx, expires_at }</code> where <code>tx</code> is the node-built, verified TRC-20 transfer for TronLink&#39;s <code>tronWeb.trx.sign(tx)</code>; <code>POST .../wallet/withdrawals/:id/submit</code> with <code>{ &quot;tx&quot;: &lt;the signed transaction&gt; }</code> checks the bytes and that the signature is the project wallet&#39;s, broadcasts, and answers the withdrawal as <code>broadcast</code>. <code>POST .../wallet/withdrawals/:id/reject</code> with an optional <code>{ &quot;reason&quot; }</code> returns the balance to the customer. Both write to the activity log (<code>wallet.withdrawal_sent</code>, <code>wallet.withdrawal_rejected</code>).</p>
 <h3 id="network-fee-settings"><a class="anchor" href="#network-fee-settings" aria-hidden="true" tabindex="-1">#</a>Network fee settings</h3>
 <p><code>PATCH /projects/:pid/settings</code> and <code>PATCH /admin/projects/:pid</code> take <code>sweep_fee</code> (a decimal string, or <code>null</code> to follow <code>SWEEP_FEE_DEFAULT</code>) and <code>sweep_fee_payer</code> (<code>merchant</code> or <code>customer</code>) from admins. <code>PUT /admin/settings</code> with <code>{ &quot;trx_usdt_rate&quot;: &quot;0.28&quot; }</code> (or <code>null</code>) sets the TRX price used for the fee recommendation, and <code>GET /admin/forwarder</code> returns the fee wallet status and the per-project fee report. Examples are in <a href="/docs/network-fees#settings">Network fees</a>.</p>
 

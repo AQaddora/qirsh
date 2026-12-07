@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, onSendHookHandler } from "fastify";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import QRCode from "qrcode";
 import type { Config } from "../config.js";
@@ -60,6 +60,17 @@ interface Deps {
   sweeper: Sweeper;
 }
 
+/** Security headers for every public page: no sniffing, no referrer, the strict CSP and no caching on HTML. */
+export const securityHeaders: onSendHookHandler = async (_req, reply, payload) => {
+  reply.header("x-content-type-options", "nosniff");
+  reply.header("referrer-policy", "no-referrer");
+  if (String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
+    reply.header("content-security-policy", CSP);
+    reply.header("cache-control", "no-store");
+  }
+  return payload;
+};
+
 export async function publicRoutes(app: FastifyInstance, { config, invoices, projects, watcher, sweeper }: Deps) {
   /** The checkout shows the project's (store's) name and colour, not the gateway's. */
   const checkoutContext = (inv: InvoiceRow): CheckoutContext => {
@@ -69,6 +80,7 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
       network: inv.network,
       token: config.networks[inv.network].token,
       legal: config.site.legalPages,
+      wallet: config.wallet.enabled,
     };
   };
 
@@ -80,15 +92,7 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
   // Committed third-party bundles (public/vendor/wallet-kit.js), served as /assets/vendor/<file>.
   for (const [name, file] of loadDir(new URL("vendor/", PUBLIC_DIR), [".js"])) assets.set(`vendor/${name}`, file);
 
-  app.addHook("onSend", async (_req, reply, payload) => {
-    reply.header("x-content-type-options", "nosniff");
-    reply.header("referrer-policy", "no-referrer");
-    if (String(reply.getHeader("content-type") ?? "").startsWith("text/html")) {
-      reply.header("content-security-policy", CSP);
-      reply.header("cache-control", "no-store");
-    }
-    return payload;
-  });
+  app.addHook("onSend", securityHeaders);
 
   app.get<{ Params: { file: string } }>("/assets/:file", async (req, reply) => {
     const asset = assets.get(req.params.file);

@@ -8,7 +8,9 @@ import { AmountError, formatAmount, parseAmount, parseRate, sunToTokenUnits, typ
 import { projectSweepFee, type ProjectInput, type ProjectRow, type ProjectService } from "../projects.js";
 import { isValidTronAddress } from "../tron/address.js";
 import type { ForwarderChain } from "../tron/forwarder-chain.js";
+import type { SignedTx } from "../tron/rpc.js";
 import { generatePassword, type UserService } from "../users.js";
+import type { WalletService } from "../wallet.js";
 import { CSRF_HEADER, readCookie, requireAdmin, requireSession, SESSION_COOKIE, sessionCookie } from "./auth.js";
 import { httpUrlSchema, installErrorHandler, projectRoutes, projectToJson, type ProjectApiDeps } from "./project-api.js";
 import type { ReauthService } from "../reauth.js";
@@ -29,6 +31,7 @@ interface Deps extends ProjectApiDeps {
   forwarderChain?: ForwarderChain;
   audit: AuditLog;
   reauth: ReauthService;
+  wallet: WalletService;
 }
 
 const tronAddress = z.string().trim().refine(isValidTronAddress, "must be a valid TRON address (T...)");
@@ -80,7 +83,7 @@ const toInput = (b: z.infer<typeof AdminSettings>): ProjectInput => ({
 const Password = z.string().min(12, "must be at least 12 characters").max(200);
 
 export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
-  const { config, projects, users, invoices, watcher, sweeper, forwarders, audit, reauth } = deps;
+  const { config, projects, users, invoices, watcher, sweeper, forwarders, audit, reauth, wallet } = deps;
   const security = { config, projects, audit, reauth };
   const secureCookie = config.publicUrl.startsWith("https://");
   installErrorHandler(app);
@@ -217,6 +220,51 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           }
           recordAudit(audit, req, { projectId: req.project!.id, action: "project.api_key_revoked", target: key!.id, old: key!.prefix, new: active.length === 1 ? "no active keys" : null });
           return { ok: true };
+        });
+
+        // ---------- payer wallet: customer balances at this store and their withdrawal requests ----------
+        scope.get("/wallet", async (req) => {
+          const p = req.project!;
+          const d = config.networks[p.network].token.decimals;
+          return {
+            enabled: wallet.enabled,
+            withdraw_fee: formatAmount(wallet.withdrawFee(p.network), d),
+            fee_limit_trx: formatAmount(config.forwarder.sweepFeeLimitSun, 6),
+            accounts: wallet.accounts(p).map((a) => wallet.accountToJson(a)),
+            withdrawals: wallet.withdrawalsOf(p.id).map((w) => wallet.withdrawalToJson(w)),
+          };
+        });
+
+        /** Builds the transfer for TronLink. Sending money out of the project wallet needs a fresh password. */
+        scope.post<{ Params: { wid: string } }>("/wallet/withdrawals/:wid/prepare", async (req) => {
+          requireReauth(reauth, req);
+          const { withdrawal, tx, expires_at } = await wallet.prepareWithdrawal(req.project!, req.params.wid);
+          return { withdrawal: wallet.withdrawalToJson(withdrawal), tx, expires_at };
+        });
+
+        scope.post<{ Params: { wid: string } }>("/wallet/withdrawals/:wid/submit", async (req) => {
+          requireReauth(reauth, req);
+          const { tx } = z
+            .object({
+              tx: z.object({ txID: z.string().max(64), raw_data_hex: z.string().max(20_000), raw_data: z.unknown(), visible: z.literal(true), signature: z.array(z.string().max(200)).min(1).max(1) }),
+            })
+            .parse(req.body);
+          const w = await wallet.submitWithdrawal(req.project!, req.params.wid, tx as SignedTx);
+          const d = config.networks[w.network].token.decimals;
+          recordAudit(audit, req, {
+            projectId: w.project_id,
+            action: "wallet.withdrawal_sent",
+            target: w.id,
+            new: `${formatAmount(w.net, d)} ${config.networks[w.network].token.symbol} to ${w.to_address}`,
+          });
+          return wallet.withdrawalToJson(w);
+        });
+
+        scope.post<{ Params: { wid: string } }>("/wallet/withdrawals/:wid/reject", async (req) => {
+          const { reason } = z.object({ reason: z.string().trim().max(200).optional() }).parse(req.body ?? {});
+          const w = wallet.rejectWithdrawal(req.project!, req.params.wid, reason);
+          recordAudit(audit, req, { projectId: w.project_id, action: "wallet.withdrawal_rejected", target: w.id, new: reason ?? null });
+          return wallet.withdrawalToJson(w);
         });
       },
       { prefix: "/projects/:pid" },

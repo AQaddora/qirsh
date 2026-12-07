@@ -242,7 +242,8 @@ export class PaymentWatcher {
       if (inv.status === "paid") return { ok: false, code: "invalid_state", message: "Invoice not found or already paid." };
       if (!force) {
         const warnings: string[] = [];
-        if (t.amount < inv.amount_base) warnings.push("the transfer is less than the invoice amount");
+        // After wallet credit was applied, the on-chain part is what is left of the order amount.
+        if (t.amount < inv.amount_base - inv.wallet_applied) warnings.push("the transfer is less than the invoice amount");
         if (t.block_timestamp < inv.created_at - 120_000 || t.block_timestamp > inv.expires_at) {
           warnings.push("the transfer was sent outside the invoice's payment window");
         }

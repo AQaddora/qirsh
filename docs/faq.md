@@ -62,7 +62,7 @@ Qirsh only counts the configured token contract (USDT TRC-20) on TRON. USDT sent
 
 ## How do refunds work?
 
-Qirsh does not send refunds. You send them from your own wallet, like any other transfer. The dashboard shows each payment's sender (`from_address`), but that may be an exchange's hot wallet, so ask the customer for a refund address.
+Overpayments are not refunded: the extra becomes the customer's balance at your store, which they spend at their next checkout or withdraw from `/wallet` (you send the withdrawal with TronLink from the **Refunds** tab, and the network fee comes out of their balance). See [Payer wallet](wallet.md). Any other refund you send from your own wallet, like any other transfer. The dashboard shows each payment's sender (`from_address`), but that may be an exchange's hot wallet, so ask the customer for a refund address.
 
 ## What happens if the customer pays after the invoice expired?
 

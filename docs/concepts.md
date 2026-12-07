@@ -156,6 +156,10 @@ The fee is set per project (`sweep_fee`, default `SWEEP_FEE_DEFAULT`) together w
 
 Invoices show the fee in `network_fee` and what the wallet receives in `amount_net`. Stores still fulfil on `invoice.paid` and compare `amount_paid` with their own price. See [Network fees](network-fees.md).
 
+## The payer wallet
+
+What a customer pays above an invoice's `amount_due` is not lost and not a refund the merchant has to send: it becomes a balance in the customer's name (the address they paid from) at that store. The customer proves the address with a TronLink message signature on `/wallet` or on the checkout, spends the balance at the next checkout of the same store (`amount_due` shrinks, or the invoice is paid at once), or asks for a withdrawal. The merchant sends withdrawals from the dashboard with TronLink; the network fee comes out of the customer's balance. The balance is bookkeeping between a store and its customer; the money stays in the project wallet until it is sent. `PAYER_WALLET=false` turns it off. See [Payer wallet](wallet.md).
+
 ## Webhooks
 
 The gateway POSTs JSON events to the project's webhook URL, signed with the project's webhook secret in the `Qirsh-Signature` header.

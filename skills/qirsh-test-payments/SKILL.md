@@ -66,7 +66,9 @@ Simulated payments still work in forwarder mode (they settle the invoice and fir
 | Partial, then top-up | send 4, then 6 | after 4: stays `pending`, `amount_received: "4"`, checkout says "Received 4 of 10… send the remaining 6"; after 6: paid, swept once |
 | Partial at expiry | `ttl_minutes: 5`, send 4, wait | `invoice.expired` with `amount_received: "4"`; below `SWEEP_STRAY_MIN_AMOUNT` the sweep shows `held`; **Accept** asks for confirmation (underpaid), then sends `invoice.paid` with `settled_manually: true`, `amount_paid: "4"` — the store must not ship a 10 USDT order for it |
 | Late payment | let an invoice expire, then pay the full amount | stays `expired`, shows *paid late*; not settled until someone presses **Accept** |
-| Overpayment | send 12 to a 10 invoice | `paid` with `amount_paid: "12"`; tagged *overpaid* |
+| Overpayment | send 12 to a 10 invoice | `paid` with `amount_paid: "12"` and `amount_overpaid: "2"`; the 2 is the sender's balance at this store (`/wallet`, dashboard *Refunds*) |
+| Pay from wallet | after an overpayment, open a new checkout with the same TronLink account, press *Pay from your wallet balance* | the amount to send shrinks by the balance (or the invoice is `paid` at once with `tx_id: null`); `wallet_applied` set, `amount_paid` includes it |
+| Withdrawal | on `/wallet`, request 2 to another address | quote shows the fee; after *Send with TronLink* in *Refunds* the withdrawal is `sent` and the address received 2 minus `WALLET_WITHDRAW_FEE` |
 | Extra payment after paid | send 5 more to a paid invoice's address | attributed to the invoice (not *unmatched*); held or swept depending on `SWEEP_STRAY_MIN_AMOUNT` |
 | Duplicate order | re-issue an order after expiry, pay the new invoice, then pay the old address | old invoice is not settled automatically (duplicate), shown for refund |
 | Customer pays the wallet directly | send to the project wallet instead of `pay_address` | listed as *unmatched* (forwarder invoices never match by amount) |

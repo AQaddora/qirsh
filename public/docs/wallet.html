@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payer wallet · Qirsh docs</title>
+<meta name="description" content="The payer wallet turns overpayments into store credit. When a customer pays more than an invoice asked for, the extra lands in the store&#39;s wallet with the…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li><li><a href="/docs/wallet" aria-current="page">Payer wallet</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li><li><a href="/docs/wallet" aria-current="page">Payer wallet</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="payer-wallet">Payer wallet</h1>
+<p>The payer wallet turns overpayments into store credit. When a customer pays more than an invoice asked for, the extra lands in the store&#39;s wallet with the rest of the payment. Instead of a refund the merchant has to send back on-chain, Qirsh records it as a balance in the customer&#39;s name at that store. The customer can spend it at their next checkout of the same store, or withdraw it later. The network fee of a withdrawal comes out of their balance.</p>
+<p>This page is for operators and merchants. The customer-facing page is <code>/wallet</code> on your gateway.</p>
+<h2 id="how-it-works"><a class="anchor" href="#how-it-works" aria-hidden="true" tabindex="-1">#</a>How it works</h2>
+<ol>
+<li><strong>Credit.</strong> An invoice becomes <code>paid</code> with <code>amount_paid</code> above <code>amount_due</code>. The difference is credited to the address the payment came from (<code>from_address</code>), at that project. The invoice shows it as <code>amount_overpaid</code>; the webhook carries it too. Exact payments, simulated payments and transfers from the store&#39;s own addresses credit nothing. Each invoice is credited once.</li>
+<li><strong>Spend.</strong> On the checkout of the same store, the customer presses <strong>Pay from your wallet balance</strong>, TronLink asks them to sign a short text (no transaction, no cost), and the checkout shows what the balance covers. On confirmation the credit is taken from the balance and <code>amount_due</code> becomes what is still to send on-chain. If the balance covers the whole invoice, it is <code>paid</code> at once, with <code>tx_id: null</code> and <code>wallet_applied</code> equal to the amount. The store gets the usual <code>invoice.paid</code> webhook.</li>
+<li><strong>Withdraw.</strong> On <code>/wallet</code> the customer signs in the same way, sees their balances per store and history, and asks for a withdrawal to a TRON address. The page quotes the fee before they confirm: they receive the amount minus <code>WALLET_WITHDRAW_FEE</code>. The request appears in the store&#39;s dashboard under <strong>Refunds</strong>. A merchant presses <strong>Send with TronLink</strong>: the gateway builds the TRC-20 transfer, checks the node&#39;s bytes, TronLink signs it with the project wallet, the gateway checks that the signature is the project wallet&#39;s and broadcasts it. When the network confirms it the withdrawal is <code>sent</code>. If it fails, or the store rejects it, or the customer cancels it before it is sent, the full amount including the fee returns to the balance.</li>
+</ol>
+<p>The balance is bookkeeping between a store and its customer. The money itself stays in the project wallet until the merchant sends a withdrawal. Qirsh still holds no merchant keys, and no customer key ever reaches it.</p>
+<h2 id="who-the-balance-belongs-to"><a class="anchor" href="#who-the-balance-belongs-to" aria-hidden="true" tabindex="-1">#</a>Who the balance belongs to</h2>
+<p>The balance is tied to the address that sent the payment, per store. To use it, the customer must be able to sign a message with that address: TronLink, a wallet app with a dApp browser, or anything that implements <code>signMessageV2</code>. A customer who paid from an exchange account cannot sign for the exchange&#39;s hot wallet, so that balance stays unclaimed; the merchant can still see it under <strong>Refunds</strong> and settle it by other means. Tell customers to pay from a wallet they control. The checkout says so under the wallet button.</p>
+<h2 id="what-the-merchant-sees"><a class="anchor" href="#what-the-merchant-sees" aria-hidden="true" tabindex="-1">#</a>What the merchant sees</h2>
+<p>The <strong>Refunds</strong> tab of a project lists every customer balance and every withdrawal request. Each request shows the customer address, the destination, the amount taken from the balance, the fee kept by the store, and what is sent on-chain. <strong>Send with TronLink</strong> needs a fresh password (like changing the wallet) and the browser&#39;s TronLink to be on the project wallet&#39;s account. <strong>Reject</strong> returns the balance with an optional reason the customer sees. Sent withdrawals and rejections are written to the activity log.</p>
+<p>The fee limit of the transfer transaction is <code>SWEEP_FEE_LIMIT_TRX</code> (default 50 TRX); a TRC-20 transfer normally burns 6 to 14 TRX. The fee the customer pays (<code>WALLET_WITHDRAW_FEE</code>, in USDT) is the store&#39;s to keep, to cover that TRX. Set it a little above what a transfer costs you at the current TRX price; the <em>Fee wallet</em> tab&#39;s measured sweep costs are a fair guide.</p>
+<h2 id="the-invoice-fields"><a class="anchor" href="#the-invoice-fields" aria-hidden="true" tabindex="-1">#</a>The invoice fields</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>amount</code></td>
+<td>The order amount, unchanged</td>
+</tr>
+<tr>
+<td><code>amount_due</code></td>
+<td>What is (still) expected on-chain. It shrinks when wallet credit is applied, and is <code>&quot;0&quot;</code> for an invoice paid entirely from the balance</td>
+</tr>
+<tr>
+<td><code>wallet_applied</code></td>
+<td>Credit taken from the payer&#39;s balance for this invoice</td>
+</tr>
+<tr>
+<td><code>amount_paid</code></td>
+<td>What settled the invoice: the on-chain transfer plus <code>wallet_applied</code>. This is still the number to compare with your price</td>
+</tr>
+<tr>
+<td><code>amount_overpaid</code></td>
+<td>What arrived above <code>amount_due</code>, credited to the payer&#39;s balance. <code>&quot;0&quot;</code> otherwise</td>
+</tr>
+<tr>
+<td><code>amount_net</code></td>
+<td>What the project wallet received on-chain for this invoice, minus the network fee</td>
+</tr>
+<tr>
+<td><code>tx_id</code></td>
+<td><code>null</code> when the invoice was paid entirely from the balance</td>
+</tr>
+</tbody></table>
+</div>
+<p>Stores need no change. Fulfil on <code>invoice.paid</code> and compare <code>amount_paid</code> with your price, as before. A store that wants to show &quot;you have store credit&quot; can read <code>amount_overpaid</code>.</p>
+<h2 id="rules"><a class="anchor" href="#rules" aria-hidden="true" tabindex="-1">#</a>Rules</h2>
+<ul>
+<li>A balance belongs to one address at one store, in one token on one network. A store that moves to another network starts from zero there; the old balance stays visible to the payer, labelled with its network.</li>
+<li>A deposit address that several senders paid is not credited automatically: the surplus is not one person&#39;s money. The merchant sees the overpaid invoice and settles it by other means.</li>
+<li>Credit can be applied to a <code>pending</code> invoice that nothing has been sent to yet, once per invoice.</li>
+<li>In forwarder mode a partial application leaves at least <code>SWEEP_MIN_AMOUNT</code> plus the invoice&#39;s network fee to be sent, so the deposit address is still worth sweeping. When the balance covers the whole invoice, a customer-paid network fee is not charged: nothing is swept.</li>
+<li>In unique-amount mode the credit covers the order amount, and a new unique offset is drawn for the remainder.</li>
+<li>Credit applied to an invoice that then expires unpaid goes back to the balance an hour after expiry, once the invoice can no longer settle on its own. If the merchant accepts a late payment for it after that, only what arrived on-chain counts as paid.</li>
+<li>A withdrawal must be more than the fee, at most the balance, and not to the store&#39;s own wallet.</li>
+<li>A withdrawal is marked <code>broadcast</code> before the transaction is sent, so a cancel, a rejection or a second send that races the node call is refused. If the node refuses the transaction outright, it goes back to <code>requested</code>; if the node does not answer, it stays <code>broadcast</code> and is followed. A broadcast withdrawal that the network has not seen after 30 minutes is treated as failed and the balance returns.</li>
+</ul>
+<h2 id="configuration"><a class="anchor" href="#configuration" aria-hidden="true" tabindex="-1">#</a>Configuration</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>PAYER_WALLET</code></td>
+<td><code>true</code></td>
+<td>Turns the feature on: credits, the <code>/wallet</code> page, the checkout button and the Refunds tab. <code>false</code> keeps existing balances readable in the dashboard but credits nothing new</td>
+</tr>
+<tr>
+<td><code>WALLET_WITHDRAW_FEE</code></td>
+<td><code>3</code></td>
+<td>The network fee a withdrawal costs the customer, in token units. Kept by the store</td>
+</tr>
+</tbody></table>
+</div>
+<h2 id="security-notes"><a class="anchor" href="#security-notes" aria-hidden="true" tabindex="-1">#</a>Security notes</h2>
+<ul>
+<li>Signing in to <code>/wallet</code> is a <a href="https://github.com/tronprotocol/tips/blob/master/tip-191.md" rel="noopener noreferrer">TIP-191</a> message signature over a server challenge that names the gateway&#39;s public URL, the address, a random nonce and the time, so the wallet shows where the signature will be used. The challenge is good for 10 minutes and once. The session lasts 30 minutes and is a bearer token kept in the browser tab.</li>
+<li>A withdrawal transaction is rebuilt from what the gateway asked for and compared byte for byte before TronLink sees it and again when the signed copy comes back (the same check as sweeps, <code>src/tron/tx.ts</code>). Its only allowed call is <code>transfer(address,uint256)</code> from the project wallet to the requested address for the requested amount. The signature must recover to the project wallet.</li>
+<li>The server signs nothing here. The fee payer key, if any, is not involved.</li>
+</ul>
+<h2 id="testing-on-nile"><a class="anchor" href="#testing-on-nile" aria-hidden="true" tabindex="-1">#</a>Testing on Nile</h2>
+<ol>
+<li>Create a forwarder-mode (or unique-amount) invoice for 10 USDT and pay 12.5 from TronLink. The invoice is <code>paid</code> with <code>amount_paid: &quot;12.5&quot;</code> and <code>amount_overpaid: &quot;2.5&quot;</code>.</li>
+<li>Open <code>/wallet</code>, connect the same TronLink account and sign. The balance shows 2.5 at that store.</li>
+<li>Create a second invoice for 5 and open its checkout in the same browser. <strong>Pay from your wallet balance</strong> offers 2.5; after confirming, the amount to send is 2.5. Pay it; the invoice is <code>paid</code> with <code>amount_paid: &quot;5&quot;</code> and <code>wallet_applied: &quot;2.5&quot;</code>.</li>
+<li>Overpay once more, then on <code>/wallet</code> request a withdrawal of 2 to another address. The quote shows the fee. In the dashboard&#39;s <strong>Refunds</strong> tab, press <strong>Send with TronLink</strong> with the project wallet&#39;s account and sign. After a minute the withdrawal is <code>sent</code> and the other address received 2 minus the fee.</li>
+</ol>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/network-fees"><span>Previous</span>Network fees</a>
+      <a class="pager-next" href="/docs/integration"><span>Next</span>Integration guide</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/wallet.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#how-it-works">How it works</a></li><li><a href="#who-the-balance-belongs-to">Who the balance belongs to</a></li><li><a href="#what-the-merchant-sees">What the merchant sees</a></li><li><a href="#the-invoice-fields">The invoice fields</a></li><li><a href="#rules">Rules</a></li><li><a href="#configuration">Configuration</a></li><li><a href="#security-notes">Security notes</a></li><li><a href="#testing-on-nile">Testing on Nile</a></li></ul></aside>
+</div>
+</body>
+</html>

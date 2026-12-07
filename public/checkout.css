@@ -161,3 +161,8 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round
 @media (max-width: 380px) { .amount .num { font-size: 31px; } .card { padding: 24px 16px 20px; } }
 .foot-legal { display: block; margin-top: 6px; }
 .foot-legal a { color: var(--muted); }
+
+/* Pay from the payer wallet (store credit) */
+.btn-wallet { margin-top: 10px; }
+.wallet-note { color: var(--muted); font-size: 12px; margin: 10px 0 0; text-align: center; }
+.wallet-note a { color: inherit; text-decoration: underline; }
