@@ -27,6 +27,7 @@ One gateway can serve many stores. Each store is a project with its own wallet, 
 - A hosted checkout with a QR code, copy buttons, a countdown, live status and Pay with TronLink, in English and Arabic, light and dark.
 - Two ways to match payments, chosen per project: a unique amount on your one wallet (`49.907423`), or a deposit address per invoice with a round amount (`49.90`) that a contract sweeps to your wallet.
 - Invoices settle only when the transfer is solidified. Webhooks are HMAC-signed and retried for about two days.
+- Overpayments become the customer's balance at your store: they spend it at the next checkout or withdraw it (you send it with TronLink; the network fee comes out of their balance). No key is involved.
 - An admin console for projects and users, a dashboard per project with stats, CSV export and manual reconciliation.
 - A small REST API, a zero-dependency Node SDK, and skills that teach coding agents to integrate it.
 - A landing page, these docs at `/docs`, and legal page templates at `/legal`, all served by the gateway itself.
@@ -81,6 +82,7 @@ Your store fulfils orders on `invoice.paid` only, after checking the signature o
 | [API reference](docs/api.md) · [Webhooks](docs/webhooks.md) · [Node SDK](docs/sdk.md) | Every route, event and helper |
 | [Testing](docs/testing.md) | Simulated payments, Nile transfers and the edge cases a store must handle |
 | [Network fees](docs/network-fees.md) | Per-project sweep fees in forwarder mode (draft) |
+| [Payer wallet](docs/wallet.md) | Overpayments as store credit: spend at the next checkout, withdraw with the fee taken from the balance |
 | [FAQ](docs/faq.md) · [Troubleshooting](docs/troubleshooting.md) | Answers and fixes |
 
 A running gateway serves the same docs at `/docs`.

@@ -24,13 +24,13 @@
   </div>
 </header>
 <details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
-<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li><li><a href="/docs/wallet">Payer wallet</a></li></ul>
 <p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
 <div class="docs-layout">
   <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
-<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li><li><a href="/docs/wallet">Payer wallet</a></li></ul>
 <p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
@@ -359,10 +359,32 @@
 <h3 id="rules-checked-at-start"><a class="anchor" href="#rules-checked-at-start" aria-hidden="true" tabindex="-1">#</a>Rules checked at start</h3>
 <ul>
 <li><code>DEPOSIT_MODE=forwarder</code> needs a fee key for <code>NETWORK</code> (general or per-network) and <code>FORWARDER_FACTORY_&lt;NETWORK&gt;</code>.</li>
-<li>TRX amounts take at most 6 decimals. <code>SWEEP_MIN_AMOUNT</code>, <code>SWEEP_STRAY_MIN_AMOUNT</code> and <code>SWEEP_FEE_DEFAULT</code> take at most the token&#39;s decimals. <code>TRX_USDT_RATE</code> must be a positive decimal.</li>
+<li>TRX amounts take at most 6 decimals. <code>SWEEP_MIN_AMOUNT</code>, <code>SWEEP_STRAY_MIN_AMOUNT</code>, <code>SWEEP_FEE_DEFAULT</code> and <code>WALLET_WITHDRAW_FEE</code> take at most the token&#39;s decimals. <code>TRX_USDT_RATE</code> must be a positive decimal.</li>
 <li>A fee collector must not be a fee wallet, the token contract, the forwarder factory or <code>MERCHANT_ADDRESS</code>.</li>
 <li>If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning naming the <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code> variables to set.</li>
 </ul>
+<h2 id="payer-wallet"><a class="anchor" href="#payer-wallet" aria-hidden="true" tabindex="-1">#</a>Payer wallet</h2>
+<p>Overpayments become store credit the customer can spend at the next checkout or withdraw. See <a href="/docs/wallet">Payer wallet</a>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>PAYER_WALLET</code></td>
+<td><code>true</code></td>
+<td>Credit overpayments to the payer&#39;s balance, serve <code>/wallet</code>, offer <strong>Pay from your wallet balance</strong> on checkouts and the <strong>Refunds</strong> tab in the dashboard. <code>false</code> turns all of that off</td>
+</tr>
+<tr>
+<td><code>WALLET_WITHDRAW_FEE</code></td>
+<td><code>3</code></td>
+<td>Network fee a withdrawal costs the customer, in token units (for example <code>2.5</code>). It stays with the store, which burns the TRX. The transfer&#39;s fee limit is <code>SWEEP_FEE_LIMIT_TRX</code></td>
+</tr>
+</tbody></table>
+</div>
 <h2 id="landing-and-legal-pages"><a class="anchor" href="#landing-and-legal-pages" aria-hidden="true" tabindex="-1">#</a>Landing and legal pages</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -412,7 +434,7 @@
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/configuration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#payer-wallet">Payer wallet</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li></ul></aside>
 </div>
 </body>
 </html>

@@ -4,6 +4,10 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ## Unreleased
 
+### Added
+
+- **Payer wallet** (`PAYER_WALLET`, default `true`): what a customer pays above `amount_due` is credited to their sending address as a balance at that store instead of being a refund the merchant owes on-chain. The customer signs in at `/wallet` with a TronLink message signature (TIP-191, no key reaches the server), sees balances per store and history, spends the balance from the checkout's **Pay from your wallet balance** button, and requests withdrawals with the network fee (`WALLET_WITHDRAW_FEE`, default `3` USDT) taken from the balance and shown before confirming. Merchants see balances and requests in the new **Refunds** tab and send a withdrawal with TronLink: the gateway builds the TRC-20 transfer, verifies the node's bytes, checks the signature is the project wallet's and broadcasts it. Failed, rejected and cancelled withdrawals return the full amount to the balance. Invoices gain `wallet_applied` and `amount_overpaid`; `amount_paid` includes credit applied from the wallet, and `tx_id` is `null` for an invoice paid entirely from it. Schema v8. See `docs/wallet.md`.
+
 ## 0.1.0 - 2026-12-06
 
 First public release. Tested on the Nile testnet from a phone: exact, partial, over- and fee-paid payments in forwarder mode, and unique amounts.

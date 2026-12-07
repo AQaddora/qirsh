@@ -121,9 +121,11 @@ Behind a reverse proxy, set `TRUST_PROXY=true` so limits apply per real client I
 | `description` | string or null | Shown to the customer |
 | `metadata` | object or null | Your data, never shown to the customer |
 | `success_url`, `cancel_url` | string or null | Redirect targets |
-| `tx_id`, `tx_url` | string or null | The transaction that settled the invoice and its explorer link |
+| `tx_id`, `tx_url` | string or null | The transaction that settled the invoice and its explorer link. `null` for an invoice paid entirely from the payer's wallet balance |
 | `from_address` | string or null | The sender of that transaction |
-| `amount_paid` | string or null | What was actually received once paid. Can differ from `amount_due` after a manual settlement or an overpayment |
+| `amount_paid` | string or null | What settled the invoice once paid: the on-chain transfer plus `wallet_applied`. Can differ from `amount_due` after a manual settlement or an overpayment |
+| `wallet_applied` | string | Store credit from the payer's wallet applied to this invoice (`"0"` normally). `amount_due` is what was still expected on-chain after it. See [Payer wallet](wallet.md) |
+| `amount_overpaid` | string | Once paid: what arrived above `amount_due`. It is credited to the payer's balance at this store, not refunded. `"0"` otherwise |
 | `settled_manually` | boolean | `true` when a person settled it from the dashboard (assigning a transfer, or **Accept** in forwarder mode) |
 | `locale` | string or null | `en`, `ar`, or null for "use the browser's language" |
 | `created_at`, `expires_at`, `paid_at` | string or null | ISO 8601 timestamps |
@@ -499,6 +501,15 @@ These need no API key.
 | `GET` | `/pay/:id` | The hosted checkout (HTML). `?lang=en` or `?lang=ar` picks the language. Unknown ids get a 404 page |
 | `GET` | `/pay/:id/status` | The invoice as the checkout sees it (JSON, below). Rate-limited to 120 per minute |
 | `GET` | `/pay/:id/qr.svg` | QR code of `pay_address` |
+| `GET` | `/wallet` | The payer wallet page (HTML) when `PAYER_WALLET=true`. See [Payer wallet](wallet.md) |
+| `POST` | `/wallet/challenge` | `{ "address" }` → `{ "nonce", "message", "expires_at" }`: a text for the wallet to sign (10 minutes, once) |
+| `POST` | `/wallet/session` | `{ "address", "nonce", "signature" }` → `{ "token", "expires_at" }`: a 30-minute bearer token when the TIP-191 signature recovers to the address |
+| `GET` | `/wallet/me` | Bearer token. The payer's balances per store, history and withdrawals |
+| `GET` | `/wallet/withdrawals/quote?project_id=&amount=` | Bearer token. `{ "amount", "fee", "net", "currency", "balance" }` |
+| `POST` | `/wallet/withdrawals` | Bearer token. `{ "project_id", "to_address", "amount" }` → the withdrawal (`201`). `amount` must exceed the fee and fit the balance |
+| `POST` | `/wallet/withdrawals/:id/cancel` | Bearer token. Takes a `requested` withdrawal back; the balance returns |
+| `GET` | `/pay/:id/wallet` | Bearer token. `{ "balance", "applicable", "remaining", "full" }`: what the payer's balance at this store can do for the invoice |
+| `POST` | `/pay/:id/wallet/apply` | Bearer token. Applies it and returns the invoice as `/pay/:id/status` does. `409 wallet_not_applicable` when nothing can be applied |
 | `GET` | `/health` | Watcher and sweeper health (below) |
 | `GET` | `/admin` | The dashboard (sign-in page) |
 | `GET` | `/assets/:file` | Static CSS, JS and images from `public/` |
@@ -669,6 +680,10 @@ The change is recorded in the activity log as `project.wallet_changed`.
 | `auth.reauth_failed` | A wrong password on a password re-entry |
 
 The log never stores secrets. It refuses any value shaped like a private key, an API key or a webhook secret. Entries are kept until the operator deletes them from the database.
+
+### Payer wallet (Refunds tab)
+
+Members of a project read `GET /dashboard/api/projects/:pid/wallet`: `{ enabled, withdraw_fee, fee_limit_trx, accounts: [...], withdrawals: [...] }`. A withdrawal request is sent in two steps, both behind [password re-entry](#password-re-entry): `POST .../wallet/withdrawals/:id/prepare` returns `{ withdrawal, tx, expires_at }` where `tx` is the node-built, verified TRC-20 transfer for TronLink's `tronWeb.trx.sign(tx)`; `POST .../wallet/withdrawals/:id/submit` with `{ "tx": <the signed transaction> }` checks the bytes and that the signature is the project wallet's, broadcasts, and answers the withdrawal as `broadcast`. `POST .../wallet/withdrawals/:id/reject` with an optional `{ "reason" }` returns the balance to the customer. Both write to the activity log (`wallet.withdrawal_sent`, `wallet.withdrawal_rejected`).
 
 ### Network fee settings
 

@@ -13,6 +13,7 @@ Qirsh is a self-hosted payment gateway for USDT on TRON (TRC-20). Your store's b
 - [Configuration](configuration.md): every environment variable, its default and its limits.
 - [Operator guide](operator-guide.md): the admin console, projects and their wallets, users, API keys, password confirmation, the activity log, forwarder setup, the admin CLI.
 - [Network fees](network-fees.md): the per-project USDT fee that covers forwarder sweeps, who pays it, and how it is bound to each deposit address.
+- [Payer wallet](wallet.md): overpayments become store credit the customer spends at the next checkout or withdraws, with the network fee taken from their balance.
 
 ## Integrate a store
 

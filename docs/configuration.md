@@ -101,9 +101,18 @@ Changing any of these affects new invoices only. Each invoice keeps the fee and 
 ### Rules checked at start
 
 - `DEPOSIT_MODE=forwarder` needs a fee key for `NETWORK` (general or per-network) and `FORWARDER_FACTORY_<NETWORK>`.
-- TRX amounts take at most 6 decimals. `SWEEP_MIN_AMOUNT`, `SWEEP_STRAY_MIN_AMOUNT` and `SWEEP_FEE_DEFAULT` take at most the token's decimals. `TRX_USDT_RATE` must be a positive decimal.
+- TRX amounts take at most 6 decimals. `SWEEP_MIN_AMOUNT`, `SWEEP_STRAY_MIN_AMOUNT`, `SWEEP_FEE_DEFAULT` and `WALLET_WITHDRAW_FEE` take at most the token's decimals. `TRX_USDT_RATE` must be a positive decimal.
 - A fee collector must not be a fee wallet, the token contract, the forwarder factory or `MERCHANT_ADDRESS`.
 - If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning naming the `FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK>` variables to set.
+
+## Payer wallet
+
+Overpayments become store credit the customer can spend at the next checkout or withdraw. See [Payer wallet](wallet.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `PAYER_WALLET` | `true` | Credit overpayments to the payer's balance, serve `/wallet`, offer **Pay from your wallet balance** on checkouts and the **Refunds** tab in the dashboard. `false` turns all of that off |
+| `WALLET_WITHDRAW_FEE` | `3` | Network fee a withdrawal costs the customer, in token units (for example `2.5`). It stays with the store, which burns the TRX. The transfer's fee limit is `SWEEP_FEE_LIMIT_TRX` |
 
 ## Landing and legal pages
 
