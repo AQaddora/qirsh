@@ -68,6 +68,9 @@ export interface InvoiceRow {
   fee_collector: string | null;
   /** Fee the address has paid to the collector so far. */
   fee_paid: number;
+  // --- payer wallet (v8)
+  /** Store credit applied from the payer's wallet. amount_due is what is (still) expected on-chain. */
+  wallet_applied: number;
 }
 
 export interface CreateInvoiceInput {
@@ -331,7 +334,7 @@ export class InvoiceService {
   stats(project: Pick<ProjectRow, "id" | "network">) {
     const rows = this.db
       .prepare(
-        "SELECT status, COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due)),0) AS volume FROM invoices WHERE project_id = ? GROUP BY status",
+        "SELECT status, COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due) - wallet_applied),0) AS volume FROM invoices WHERE project_id = ? GROUP BY status",
       )
       .all(project.id) as { status: InvoiceStatus; count: number; volume: number }[];
     const by = Object.fromEntries(rows.map((r) => [r.status, r]));
@@ -340,7 +343,7 @@ export class InvoiceService {
     const since = this.now() - 24 * 60 * 60_000;
     const last24h = this.db
       .prepare(
-        "SELECT COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due)),0) AS volume FROM invoices WHERE project_id = ? AND status='paid' AND paid_at >= ?",
+        "SELECT COUNT(*) AS count, COALESCE(SUM(COALESCE(amount_paid, amount_due) - wallet_applied),0) AS volume FROM invoices WHERE project_id = ? AND status='paid' AND paid_at >= ?",
       )
       .get(project.id, since) as { count: number; volume: number };
     const d = this.config.networks[project.network].token.decimals;
@@ -386,13 +389,69 @@ export class InvoiceService {
     const res = this.db
       .prepare(
         `UPDATE invoices SET status='paid', tx_id=?, from_address=?, paid_at=?, updated_at=?,
-           amount_paid=COALESCE(?, amount_due), settled_manually=?
+           amount_paid=COALESCE(?, amount_due) + wallet_applied, settled_manually=?
          WHERE id=? AND status IN ('pending','confirming','expired') AND tx_id IS NULL`,
       )
       .run(txId, fromAddress, now, now, opts.amountPaid ?? null, opts.manual ? 1 : 0, id);
     const paid = this.afterTransition(res.changes, id, "invoice.paid");
     if (paid) this.supersedeSiblings(paid);
     return paid;
+  }
+
+  /**
+   * How much of the payer's wallet balance an invoice can take right now, and whether that settles it. Only a
+   * pending invoice that nothing has been sent to yet, once. In forwarder mode the on-chain remainder must stay
+   * worth sweeping (the minimum plus the bound fee), and a customer-paid sweep fee is not charged when nothing
+   * is swept. In unique-amount mode the order amount is covered; the dust offset is re-drawn for the remainder.
+   */
+  walletApplicable(inv: InvoiceRow, balance: number): { amount: number; full: boolean } {
+    const none = { amount: 0, full: false };
+    if (inv.status !== "pending" || inv.tx_id != null || inv.wallet_applied > 0 || balance <= 0) return none;
+    const forwarder = inv.deposit_mode === "forwarder";
+    if (forwarder && inv.amount_detected > 0) return none;
+    const customerFee = forwarder && inv.fee_payer === "customer" ? inv.fee_amount : 0;
+    const outstanding = forwarder ? inv.amount_due - customerFee : inv.amount_base;
+    if (balance >= outstanding) return { amount: outstanding, full: true };
+    let amount = balance;
+    if (forwarder) {
+      const floor = Math.max(sweepMinimums(this.config, inv.network).min, 1) + inv.fee_amount;
+      amount = Math.min(amount, inv.amount_due - floor);
+    }
+    return amount > 0 ? { amount, full: false } : none;
+  }
+
+  /**
+   * Takes `amount` of store credit for an invoice (the caller debits the wallet in the same transaction). A full
+   * cover settles the invoice at once with no transaction; otherwise amount_due becomes the on-chain remainder.
+   */
+  applyWalletCredit(id: string, amount: number, payer: string): InvoiceRow {
+    return this.db.transaction(() => {
+      const inv = this.get(id);
+      if (!inv) throw new InvoiceError("Invoice not found.", 404, "not_found");
+      const applicable = this.walletApplicable(inv, amount);
+      if (!Number.isSafeInteger(amount) || amount <= 0 || applicable.amount !== amount) {
+        throw new InvoiceError("The wallet balance cannot be applied to this invoice.", 409, "wallet_not_applicable");
+      }
+      const now = this.now();
+      if (applicable.full) {
+        const res = this.db
+          .prepare(
+            `UPDATE invoices SET status='paid', amount_due=0, wallet_applied=?, amount_paid=?, from_address=?, paid_at=?, updated_at=?
+             WHERE id=? AND status='pending' AND tx_id IS NULL AND wallet_applied=0`,
+          )
+          .run(amount, amount, payer, now, now, id);
+        const paid = this.afterTransition(res.changes, id, "invoice.paid");
+        if (!paid) throw new InvoiceError("Invoice changed, try again.", 409, "wallet_not_applicable");
+        this.supersedeSiblings(paid);
+        return paid;
+      }
+      const due = inv.deposit_mode === "forwarder" ? inv.amount_due - amount : this.allocateUniqueAmount(inv.pay_address, inv.token_contract, inv.amount_base - amount, now);
+      const res = this.db
+        .prepare("UPDATE invoices SET amount_due=?, wallet_applied=?, updated_at=? WHERE id=? AND status='pending' AND tx_id IS NULL AND wallet_applied=0")
+        .run(due, amount, now, id);
+      if (res.changes === 0) throw new InvoiceError("Invoice changed, try again.", 409, "wallet_not_applicable");
+      return this.get(id)!;
+    })();
   }
 
   /**

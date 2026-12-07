@@ -22,8 +22,11 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
      * "customer" it is included in amount_due; with payer "merchant" it comes out of what the wallet receives.
      */
     network_fee: fee > 0 ? { amount: formatAmount(fee, d), payer: (inv.fee_payer ?? "merchant") as "merchant" | "customer", collector: inv.fee_collector! } : null,
-    /** What the project wallet receives for this invoice: amount_paid (amount_due until it is paid) minus the network fee. */
-    amount_net: formatAmount(Math.max(0, (inv.amount_paid ?? inv.amount_due) - fee), d),
+    /**
+     * What the project wallet receives on-chain for this invoice: amount_paid minus the part that came from the
+     * payer's wallet balance (amount_due until it is paid), minus the network fee.
+     */
+    amount_net: formatAmount(Math.max(0, (inv.amount_paid == null ? inv.amount_due : inv.amount_paid - inv.wallet_applied) - fee), d),
     currency: net.token.symbol,
     network: inv.network === "mainnet" ? "tron" : `tron-${inv.network}`,
     token_contract: inv.token_contract,
@@ -36,7 +39,12 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
     tx_id: inv.tx_id,
     tx_url: inv.tx_id ? `${net.explorerTxUrl}${inv.tx_id}` : null,
     from_address: inv.from_address,
+    /** What settled the invoice: the on-chain transfer plus wallet_applied. Compare this with your price. */
     amount_paid: inv.amount_paid == null ? null : formatAmount(inv.amount_paid, d),
+    /** Store credit from the payer's wallet applied to this invoice. amount_due is what was still due on-chain. */
+    wallet_applied: formatAmount(inv.wallet_applied, d),
+    /** What arrived above amount_due once paid. It is credited to the payer's wallet at this store, not refunded. */
+    amount_overpaid: formatAmount(inv.amount_paid == null ? 0 : Math.max(0, inv.amount_paid - inv.wallet_applied - inv.amount_due), d),
     settled_manually: Boolean(inv.settled_manually),
     locale: inv.locale,
     created_at: iso(inv.created_at),
@@ -85,7 +93,11 @@ export function invoiceToPublicJson(inv: InvoiceRow, config: Config) {
   return {
     id: full.id,
     status: full.status,
+    /** The order amount. amount_due is what to send on-chain (less after wallet credit; more with a customer-paid fee). */
+    amount: full.amount,
     amount_due: full.amount_due,
+    amount_paid: full.amount_paid,
+    wallet_applied: full.wallet_applied,
     /** Shown on the checkout only when the customer pays it (it is part of amount_due). */
     network_fee: full.network_fee?.payer === "customer" ? { amount: full.network_fee.amount } : null,
     currency: full.currency,

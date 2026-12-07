@@ -241,3 +241,9 @@ label.radio input { margin-top: 4px; flex: none; }
 .net-block h4.sub { margin: 14px 0 8px; font-size: 13px; color: var(--muted); }
 .fee-settings { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 .fee-settings h4 { margin: 0 0 6px; }
+
+/* Refunds tab (payer wallet) */
+.sub-head { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; }
+.st-sent { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.st-requested, .st-broadcast { color: var(--warn, #b7791f); background: color-mix(in srgb, var(--warn, #b7791f) 15%, transparent); }
+.st-rejected, .st-cancelled { color: var(--off); background: color-mix(in srgb, var(--off) 15%, transparent); }

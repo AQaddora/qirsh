@@ -120,6 +120,10 @@ const EnvShape = z.object({
     FORWARDER_MAX_OPEN_INVOICES: z.coerce.number().int().min(1).max(1_000_000).default(2000),
     FEE_WALLET_MIN_TRX: decimal("FEE_WALLET_MIN_TRX").default("100"),
     DEPOSIT_MODE: z.enum(["amount", "forwarder"]).default("amount"),
+    // --- Payer wallet: overpayments become a balance the customer can spend at the next checkout or withdraw.
+    PAYER_WALLET: boolOn,
+    /** Network fee taken from the payer's balance for a withdrawal, in token units. The store keeps it for the TRX it burns. */
+    WALLET_WITHDRAW_FEE: decimal("WALLET_WITHDRAW_FEE").default("3"),
     // --- Public site: landing page, docs and legal pages.
     LANDING_PAGE: boolOn,
     LEGAL_PAGES: boolOn,
@@ -265,7 +269,15 @@ export interface Config {
   allowPrivateWebhooks: boolean;
   logLevel: string;
   forwarder: ForwarderConfig;
+  wallet: WalletConfig;
   site: SiteConfig;
+}
+
+/** The payer wallet (PAYER_WALLET): store credit from overpayments. */
+export interface WalletConfig {
+  enabled: boolean;
+  /** WALLET_WITHDRAW_FEE: token units (decimal string) a withdrawal costs the payer. */
+  withdrawFee: string;
 }
 
 /** The public pages around the gateway: landing page and legal pages. */
@@ -337,7 +349,7 @@ export function loadConfig(
       ];
     }),
   ) as Record<Network, NetworkInfo>;
-  for (const key of ["SWEEP_MIN_AMOUNT", "SWEEP_STRAY_MIN_AMOUNT", "SWEEP_FEE_DEFAULT"] as const) {
+  for (const key of ["SWEEP_MIN_AMOUNT", "SWEEP_STRAY_MIN_AMOUNT", "SWEEP_FEE_DEFAULT", "WALLET_WITHDRAW_FEE"] as const) {
     if (safeParse(env[key], networks[env.NETWORK].token.decimals) === undefined) {
       throw new Error(`Invalid configuration:\n  - ${key}: has more decimals than the token`);
     }
@@ -400,6 +412,7 @@ export function loadConfig(
       maxOpenInvoices: env.FORWARDER_MAX_OPEN_INVOICES,
       feeWalletMinSun: parseAmount(env.FEE_WALLET_MIN_TRX, 6),
     },
+    wallet: { enabled: env.PAYER_WALLET, withdrawFee: env.WALLET_WITHDRAW_FEE },
     site: {
       landingPage: env.LANDING_PAGE,
       legalPages: env.LEGAL_PAGES,
@@ -457,6 +470,11 @@ export function feePayerFor(config: Config, network: Network): FeePayerConfig | 
 /** True when at least one network has a fee payer key. */
 export function hasFeePayer(config: Config): boolean {
   return Object.keys(config.forwarder.feePayers).length > 0;
+}
+
+/** WALLET_WITHDRAW_FEE in base units of a network's token. */
+export function walletWithdrawFee(config: Config, network: Network): number {
+  return parseAmount(config.wallet.withdrawFee, config.networks[network].token.decimals);
 }
 
 /** SWEEP_FEE_DEFAULT in base units of a network's token. */

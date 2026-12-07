@@ -163,7 +163,7 @@
       state.view = "project";
       const wanted = kind === "p" ? a : safeGet(LAST_PROJECT);
       state.projectId = projects.some((p) => p.id === wanted) ? wanted : projects[0].id;
-      state.tab = ["invoices", "transfers", "webhooks", "settings", "integrate"].includes(b) ? b : "invoices";
+      state.tab = ["invoices", "transfers", "webhooks", "wallet", "settings", "integrate"].includes(b) ? b : "invoices";
       safeSet(LAST_PROJECT, state.projectId);
     }
     render();
@@ -412,6 +412,65 @@
       <td class="dim">${esc(ago(t.block_time))}</td></tr>`).join("");
   }
 
+  // ---------- payer wallet: customer balances and withdrawal requests ----------
+  async function loadWallet() {
+    const d = await papi("/wallet");
+    const sym = symbol();
+    if (!d.enabled) $("wallet-note").textContent = "The payer wallet is off on this server (PAYER_WALLET=false). Balances below are from before it was turned off.";
+    $("wallet-withdrawals-empty").hidden = d.withdrawals.length > 0;
+    $("wallet-withdrawals").innerHTML = d.withdrawals.map((w) => `<tr>
+      <td class="mono dim" title="${esc(w.address)}">${esc(short(w.address))}</td>
+      <td class="mono dim" title="${esc(w.to_address)}">${esc(short(w.to_address))}</td>
+      <td class="amt">${esc(w.amount)} <span class="dim">${esc(sym)}</span></td>
+      <td class="amt dim">${esc(w.fee)}</td>
+      <td class="amt"><b>${esc(w.net)}</b> <span class="dim">${esc(sym)}</span></td>
+      <td><span class="status st-${esc(w.status)}">${esc(w.status)}</span>${w.tx_url ? ` <a class="mono" href="${esc(w.tx_url)}" target="_blank" rel="noopener">tx</a>` : ""}${w.error ? `<div class="dim small">${esc(w.error)}</div>` : ""}</td>
+      <td class="dim">${esc(ago(w.created_at))}</td>
+      <td>${w.status === "requested" ? `<button class="btn btn-xs btn-primary" data-wd-send="${esc(w.id)}">Send with TronLink</button> <button class="btn btn-xs btn-ghost" data-wd-reject="${esc(w.id)}">Reject</button>` : ""}</td></tr>`).join("");
+    $("wallet-accounts-empty").hidden = d.accounts.length > 0;
+    $("wallet-accounts").innerHTML = d.accounts.map((a) => `<tr>
+      <td class="mono">${esc(a.address)}</td>
+      <td class="amt">${esc(a.balance)} <span class="dim">${esc(sym)}</span></td>
+      <td class="dim">${esc(ago(a.updated_at))}</td></tr>`).join("");
+  }
+
+  /** The store sends a withdrawal: the gateway builds and checks the transfer, TronLink signs it, the gateway broadcasts. */
+  async function sendWithdrawal(id, button) {
+    button.disabled = true;
+    try {
+      if (window.tronLink?.request) await window.tronLink.request({ method: "tron_requestAccounts" });
+      const tw = window.tronLink?.tronWeb || window.tronWeb;
+      const signer = tw?.defaultAddress?.base58;
+      if (!tw || !signer) throw new Error("Unlock TronLink and try again.");
+      if (signer !== project().pay_address) throw new Error(`TronLink is on ${short(signer)}, but this project's wallet is ${short(project().pay_address)}. Switch accounts in TronLink.`);
+      const { tx, withdrawal } = await papi(`/wallet/withdrawals/${encodeURIComponent(id)}/prepare`, { method: "POST" });
+      toast(`Sign the transfer of ${withdrawal.net} ${symbol()} in TronLink…`);
+      const signed = await tw.trx.sign(tx);
+      await papi(`/wallet/withdrawals/${encodeURIComponent(id)}/submit`, { method: "POST", body: { tx: { txID: signed.txID, raw_data_hex: signed.raw_data_hex, raw_data: signed.raw_data, visible: true, signature: signed.signature } } });
+      toast("Sent. The status updates when the network confirms it.");
+    } catch (err) {
+      toast(err.message || "Cancelled");
+    } finally {
+      button.disabled = false;
+      loadWallet().catch(() => {});
+    }
+  }
+
+  $("wallet-withdrawals").addEventListener("click", async (e) => {
+    const send = e.target.closest("[data-wd-send]");
+    if (send) return sendWithdrawal(send.dataset.wdSend, send);
+    const reject = e.target.closest("[data-wd-reject]");
+    if (!reject) return;
+    const reason = window.prompt("Reason shown to the customer (optional). Their balance is returned.");
+    if (reason === null) return;
+    try {
+      await papi(`/wallet/withdrawals/${encodeURIComponent(reject.dataset.wdReject)}/reject`, { method: "POST", body: { reason: reason.trim() || undefined } });
+      await loadWallet();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
   async function loadWebhooks() {
     const { data, configured } = await papi("/webhooks");
     $("wh-note").innerHTML = configured
@@ -578,6 +637,7 @@
         if (state.tab === "invoices") jobs.push(loadInvoices());
         if (state.tab === "transfers") jobs.push(loadTransfers());
         if (state.tab === "webhooks") jobs.push(loadWebhooks());
+        if (state.tab === "wallet") jobs.push(loadWallet());
         if (state.tab === "settings" && force) jobs.push(loadSettings());
       }
       if (state.view === "admin") jobs.push(state.atab === "users" ? loadAdminUsers() : state.atab === "fee-wallet" ? loadAdminFeeWallet() : state.atab === "activity" ? loadAdminActivity() : loadAdminProjects());

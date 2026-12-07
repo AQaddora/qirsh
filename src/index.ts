@@ -5,13 +5,14 @@ import { buildApp } from "./server.js";
 async function main() {
   const config = loadConfig();
   const db = openDatabase(config.databasePath);
-  const { app, watcher, webhooks, projects, users, sweeper, forwarders } = await buildApp({ config, db });
+  const { app, watcher, webhooks, projects, users, sweeper, forwarders, wallet } = await buildApp({ config, db });
 
   // Verify configured forwarder factories in the background; the sweeper retries every 5 minutes while one is missing.
   void forwarders.refresh();
   watcher.start();
   webhooks.start();
   sweeper.start();
+  wallet.start();
   await app.listen({ port: config.port, host: config.host });
   const active = projects.list().filter((p) => p.status === "active");
   app.log.info({ projects: active.length }, `Qirsh is running with ${active.length} active project(s). Dashboard: ${config.publicUrl}/admin`);
@@ -23,6 +24,7 @@ async function main() {
     const collector = config.networks[n].feeCollector;
     if (collector) app.log.info({ network: n, collector, defaultFee: config.forwarder.sweepFeeDefault }, "sweep fees are collected on this network");
   }
+  if (config.wallet.enabled) app.log.info({ withdrawFee: config.wallet.withdrawFee }, `payer wallet is on: overpayments become store credit (${config.publicUrl}/wallet)`);
   const sharedKey = sharedFeeKeyWarning(config);
   if (sharedKey) app.log.warn(sharedKey);
   if (!users.hasAdmin()) {
@@ -34,6 +36,7 @@ async function main() {
     watcher.stop();
     webhooks.stop();
     sweeper.stop();
+    wallet.stop();
     await app.close();
     db.close();
     process.exit(0);

@@ -8,6 +8,8 @@ export interface CheckoutContext extends Branded {
   token: NetworkInfo["token"];
   /** Link the gateway's Terms and Privacy pages in the footer (LEGAL_PAGES). */
   legal?: boolean;
+  /** The payer wallet is on: offer "pay from balance" and link /wallet (PAYER_WALLET). */
+  wallet?: boolean;
 }
 import type { Translator } from "./i18n.js";
 
@@ -77,6 +79,15 @@ ${BG}
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v12H3z"/><path d="M16 13h2"/><path d="M3 7l3-4h12l3 4"/></svg>
         ${esc(t("payWithTronLink"))}
       </button>
+      ${
+        config.wallet
+          ? `<button class="btn btn-ghost btn-wallet" id="wallet-pay" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1"/></svg>
+        ${esc(t("walletPay"))}
+      </button>
+      <p class="wallet-note small">${esc(t("walletNote"))} <a href="/wallet" target="_blank" rel="noopener">${esc(t("walletLink"))}</a>.</p>`
+          : ""
+      }
 
       <ol class="steps">
         <li class="step" data-step="pending"><i></i>${esc(t("stepPending"))}</li>
@@ -95,7 +106,7 @@ ${BG}
     <div class="view view-paid">
       <div class="check"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg></div>
       <h2>${esc(t("paidTitle"))}</h2>
-      <p class="paid-amt" dir="ltr">${esc(inv.amount_due)} ${esc(symbol)}</p>
+      <p class="paid-amt" dir="ltr">${esc(inv.amount_paid ?? inv.amount_due)} ${esc(symbol)}</p>
       <a class="link-muted" id="txlink" target="_blank" rel="noopener noreferrer" ${inv.tx_url ? `href="${esc(inv.tx_url)}"` : "hidden"}>${esc(t("viewTx"))}</a>
       <a class="btn btn-primary" id="return" hidden>${esc(t("returnToStore"))}</a>
       <p class="redirect-note" id="redirect-note" hidden>${esc(t("redirecting"))}</p>
@@ -131,6 +142,8 @@ ${BG}
       `data-decimals="${config.token.decimals}"`,
       `data-contract="${esc(config.token.contract)}"`,
       `data-network="${esc(config.network)}"`,
+      `data-wallet="${config.wallet ? "1" : "0"}"`,
+      `data-symbol="${esc(symbol)}"`,
       `data-i18n="${esc(JSON.stringify(i18n.clientMessages))}"`,
     ].join(" "),
   });

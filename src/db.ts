@@ -281,6 +281,63 @@ const MIGRATIONS: string[] = [
     reauth_until INTEGER NOT NULL
   );
   `,
+  `
+  -- v8: the payer wallet. What a customer overpaid stays in the store's wallet and becomes a balance in the
+  -- customer's name (their sending address) at that store: spendable at the next checkout, withdrawable later.
+  -- The ledger is the truth; balance is the running total.
+  CREATE TABLE wallet_accounts (
+    id             TEXT PRIMARY KEY,
+    project_id     TEXT NOT NULL REFERENCES projects(id),
+    network        TEXT NOT NULL,
+    token_contract TEXT NOT NULL,
+    address        TEXT NOT NULL,
+    balance        INTEGER NOT NULL DEFAULT 0,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL,
+    UNIQUE (project_id, address)
+  );
+  CREATE INDEX idx_wallet_accounts_address ON wallet_accounts(address);
+
+  CREATE TABLE wallet_entries (
+    id            TEXT PRIMARY KEY,
+    account_id    TEXT NOT NULL REFERENCES wallet_accounts(id),
+    kind          TEXT NOT NULL CHECK (kind IN ('overpayment','payment','withdrawal','withdrawal_fee','reversal')),
+    amount        INTEGER NOT NULL,            -- signed, base units
+    balance_after INTEGER NOT NULL,
+    invoice_id    TEXT REFERENCES invoices(id),
+    withdrawal_id TEXT,
+    note          TEXT,
+    created_at    INTEGER NOT NULL
+  );
+  CREATE INDEX idx_wallet_entries_account ON wallet_entries(account_id, created_at);
+  -- An invoice is credited once and spent from once.
+  CREATE UNIQUE INDEX idx_wallet_entries_invoice ON wallet_entries(invoice_id, kind) WHERE invoice_id IS NOT NULL;
+
+  CREATE TABLE wallet_withdrawals (
+    id           TEXT PRIMARY KEY,
+    account_id   TEXT NOT NULL REFERENCES wallet_accounts(id),
+    project_id   TEXT NOT NULL,
+    network      TEXT NOT NULL,
+    address      TEXT NOT NULL,               -- the payer
+    to_address   TEXT NOT NULL,
+    amount       INTEGER NOT NULL,            -- taken from the balance
+    fee          INTEGER NOT NULL,            -- kept by the store for the TRX it burns
+    net          INTEGER NOT NULL,            -- sent on-chain
+    status       TEXT NOT NULL CHECK (status IN ('requested','broadcast','sent','failed','rejected','cancelled')),
+    tx_id        TEXT,
+    error        TEXT,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    broadcast_at INTEGER,
+    sent_at      INTEGER
+  );
+  CREATE INDEX idx_wallet_withdrawals_project ON wallet_withdrawals(project_id, created_at);
+  CREATE INDEX idx_wallet_withdrawals_account ON wallet_withdrawals(account_id, created_at);
+  CREATE INDEX idx_wallet_withdrawals_open ON wallet_withdrawals(status) WHERE status IN ('requested','broadcast');
+
+  -- Credit taken from the payer's wallet for this invoice. amount_due is what is still expected on-chain.
+  ALTER TABLE invoices ADD COLUMN wallet_applied INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 /** Schema version this build migrates to. */
