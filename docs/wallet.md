@@ -54,6 +54,23 @@ Stores need no change. Fulfil on `invoice.paid` and compare `amount_paid` with y
 | `PAYER_WALLET` | `true` | Turns the feature on: credits, the `/wallet` page, the checkout button and the Refunds tab. `false` keeps existing balances readable in the dashboard but credits nothing new |
 | `WALLET_WITHDRAW_FEE` | `3` | The network fee a withdrawal costs the customer, in token units. Kept by the store |
 
+## The Qirsh Wallet app
+
+The Qirsh Wallet iOS app reads the same ledger as JSON at `/app/v1/wallet`. It signs the same challenge with the wallet key on the phone, so the server still never sees a key. The session token from `/app/v1/wallet/session` is the bearer for the other paths. There is no email sign-in here.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/app/v1/wallet/challenge` | `{ address }` | `{ nonce, message, expires_at }` |
+| POST | `/app/v1/wallet/session` | `{ address, nonce, signature }` | `{ session_token, expires_at }` (30 minutes) |
+| GET | `/app/v1/wallet/balances` | | `{ address, data: [ { project_id, store_name, balance, currency, network, token_contract, withdraw_fee, updated_at } ] }` |
+| GET | `/app/v1/wallet/history?project_id=` | | `{ data: [ { id, project_id, kind, amount, balance_after, invoice_id, withdrawal_id, at } ] }`, newest first |
+| GET | `/app/v1/wallet/withdrawals` | | `{ data: [withdrawal] }` |
+| POST | `/app/v1/wallet/withdrawals` | `{ project_id, amount, to_address }` | the withdrawal, with `id`, `fee` and `status` (`201`) |
+| POST | `/app/v1/wallet/withdrawals?quote=1` | same | `{ quote: true, amount, fee, net, currency, balance }`. Nothing is stored |
+| POST | `/app/v1/wallet/withdrawals/:id/cancel` | | the withdrawal, `cancelled` |
+
+History amounts are signed: credits are positive and debits negative. `kind` is `overpayment`, `payment`, `withdrawal`, `withdrawal_fee` or `reversal`. The app shows the fee from a `?quote=1` call before the payer confirms. These paths use the same service and rules as `/wallet`, and they are off when `PAYER_WALLET=false`.
+
 ## Security notes
 
 - Signing in to `/wallet` is a [TIP-191](https://github.com/tronprotocol/tips/blob/master/tip-191.md) message signature over a server challenge that names the gateway's public URL, the address, a random nonce and the time, so the wallet shows where the signature will be used. The challenge is good for 10 minutes and once. The session lasts 30 minutes and is a bearer token kept in the browser tab.

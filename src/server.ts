@@ -11,6 +11,7 @@ import { requireApiKey } from "./routes/auth.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { installErrorHandler, projectRoutes } from "./routes/project-api.js";
 import { publicRoutes } from "./routes/public.js";
+import { appWalletRoutes } from "./routes/app-wallet.js";
 import { walletRoutes } from "./routes/wallet.js";
 import { Sweeper } from "./sweeper.js";
 import { TronForwarderChain, type ForwarderChain } from "./tron/forwarder-chain.js";
@@ -112,6 +113,7 @@ export async function buildApp(opts: AppOptions) {
     { prefix: "/api/v1" },
   );
   await app.register(dashboardRoutes, { prefix: "/dashboard/api", ...deps });
+  await app.register(appWalletRoutes, { prefix: "/app/v1", ...deps });
 
   return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth, wallet };
 }
