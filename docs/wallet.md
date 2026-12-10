@@ -68,6 +68,7 @@ The Qirsh Wallet iOS app reads the same ledger as JSON at `/app/v1/wallet`. It s
 | POST | `/app/v1/wallet/withdrawals` | `{ project_id, amount, to_address }` | the withdrawal, with `id`, `fee` and `status` (`201`) |
 | POST | `/app/v1/wallet/withdrawals?quote=1` | same | `{ quote: true, amount, fee, net, currency, balance }`. Nothing is stored |
 | POST | `/app/v1/wallet/withdrawals/:id/cancel` | | the withdrawal, `cancelled` |
+| PUT | `/app/v1/wallet/push` | `{ apns_token, environment }` | `{ ok, push_enabled }`. See [App API](app-api.md#push-notifications) |
 
 History amounts are signed: credits are positive and debits negative. `kind` is `overpayment`, `payment`, `withdrawal`, `withdrawal_fee` or `reversal`. The app shows the fee from a `?quote=1` call before the payer confirms. These paths use the same service and rules as `/wallet`, and they are off when `PAYER_WALLET=false`.
 

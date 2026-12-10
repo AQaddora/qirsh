@@ -18,6 +18,10 @@ export type AuditAction =
   | "user.password_reset"
   | "wallet.withdrawal_sent"
   | "wallet.withdrawal_rejected"
+  | "app.login"
+  | "app.device_linked"
+  | "app.device_unlinked"
+  | "app.reauth_failed"
   | "auth.reauth_failed";
 
 export interface AuditRow {

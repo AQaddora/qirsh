@@ -165,9 +165,20 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
       const inv = invoices.get(req.params.id);
       if (!inv) return reply.code(404).send({ error: { code: "not_found", message: "Invoice not found." } });
       reply.header("cache-control", "no-store");
-      return invoiceToPublicJson(inv, config);
+      const { token } = config.networks[inv.network];
+      // Wallets (Qirsh Wallet, design section 5.7) check the network and token before building a transfer.
+      return { ...invoiceToPublicJson(inv, config), tron_network: inv.network, token_contract: inv.token_contract, token_decimals: token.decimals };
     },
   );
+
+  /** Universal links for the Qirsh Wallet app: checkout URLs open its review screen. 404 while APPLE_APP_IDS is empty. */
+  app.get("/.well-known/apple-app-site-association", async (_req, reply) => {
+    if (!config.apps.appleAppIds.length) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
+    return reply
+      .type("application/json")
+      .header("cache-control", "public, max-age=3600")
+      .send(JSON.stringify({ applinks: { details: [{ appIDs: config.apps.appleAppIds, components: [{ "/": "/pay/*" }] }] } }));
+  });
 
   app.get<{ Params: { id: string } }>("/pay/:id/qr.svg", async (req, reply) => {
     const inv = invoices.get(req.params.id);

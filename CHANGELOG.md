@@ -8,6 +8,15 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 - **Payer wallet** (`PAYER_WALLET`, default `true`): what a customer pays above `amount_due` is credited to their sending address as a balance at that store instead of being a refund the merchant owes on-chain. The customer signs in at `/wallet` with a TronLink message signature (TIP-191, no key reaches the server), sees balances per store and history, spends the balance from the checkout's **Pay from your wallet balance** button, and requests withdrawals with the network fee (`WALLET_WITHDRAW_FEE`, default `3` USDT) taken from the balance and shown before confirming. Merchants see balances and requests in the new **Refunds** tab and send a withdrawal with TronLink: the gateway builds the TRC-20 transfer, verifies the node's bytes, checks the signature is the project wallet's and broadcasts it. Failed, rejected and cancelled withdrawals return the full amount to the balance. Invoices gain `wallet_applied` and `amount_overpaid`; `amount_paid` includes credit applied from the wallet, and `tx_id` is `null` for an invoice paid entirely from it. Schema v8. See `docs/wallet.md`.
 - Payer ledger JSON for the Qirsh Wallet app at `/app/v1/wallet`: TIP-191 session, balances per store, history, withdrawal quote, request and cancel. Same `WalletService`, no new writer.
+- App API at `/app/v1` for the Qirsh iOS apps ([docs](docs/app-api.md)): sign-in with a device P-256 key, rotating refresh tokens that need a signed single-use nonce, `/me`, re-authentication, unlinking, rate limits and audit rows (schema v8).
+- Merchant reads for Qirsh Business: today's sales in the merchant's time zone, invoices with `display_status` (pending, partial, confirming, paid, overpaid, expired), invoice events, payments and sweeps, and point-of-sale invoices through the same invoice service as the API.
+- Push notifications over APNs (HTTP/2, ES256 token from a `.p8`, no new dependency) for paid, partial and overpaid invoices. Payloads carry no amounts or addresses. Off until `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_PATH` are set.
+- With the payer wallet: `GET /app/v1/projects/:pid/refunds` (customers' withdrawal requests, read-only), `display_status: "refunded"`, and `PUT /app/v1/wallet/push` with a `wallet.credit` notification when an overpayment becomes credit. Schema v10.
+- `GET /pay/:id/status` returns `tron_network`, `token_contract` and `token_decimals`. `/.well-known/apple-app-site-association` is served from `APPLE_APP_IDS`.
+
+### Changed
+
+- Disabling a user, a password change and a password reset also unlink the user's app devices.
 
 ## 0.1.0 - 2026-12-06
 

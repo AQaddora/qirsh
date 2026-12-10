@@ -61,6 +61,7 @@ Match on `code`, not on `message`. The codes:
 | Every route, per client IP | 300 requests per minute |
 | `GET /pay/:id/status` | 120 per minute |
 | Dashboard sign-in | 10 per minute |
+| App sign-in and refresh (`/app/v1/login`, `/app/v1/token`) | 10 per minute |
 
 Behind a reverse proxy, set `TRUST_PROXY=true` so limits apply per real client IP instead of per proxy.
 
@@ -510,6 +511,7 @@ These need no API key.
 | `POST` | `/wallet/withdrawals/:id/cancel` | Bearer token. Takes a `requested` withdrawal back; the balance returns |
 | `GET` | `/pay/:id/wallet` | Bearer token. `{ "balance", "applicable", "remaining", "full" }`: what the payer's balance at this store can do for the invoice |
 | `POST` | `/pay/:id/wallet/apply` | Bearer token. Applies it and returns the invoice as `/pay/:id/status` does. `409 wallet_not_applicable` when nothing can be applied |
+| `GET` | `/.well-known/apple-app-site-association` | Universal links for Qirsh Wallet, from `APPLE_APP_IDS`. `404` while that is empty |
 | `GET` | `/health` | Watcher and sweeper health (below) |
 | `GET` | `/admin` | The dashboard (sign-in page) |
 | `GET` | `/assets/:file` | Static CSS, JS and images from `public/` |
@@ -542,11 +544,14 @@ A subset that is safe to show the payer. It never includes `metadata`, `order_id
   "amount_received": "0",
   "amount_detected": "0",
   "amount_remaining": "49.907423",
-  "server_time": "2026-12-04T07:01:10.000Z"
+  "server_time": "2026-12-04T07:01:10.000Z",
+  "tron_network": "mainnet",
+  "token_contract": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "token_decimals": 6
 }
 ```
 
-`success_url` is only filled in once the invoice is paid. In forwarder mode `amount_detected` includes unconfirmed transfers and `amount_remaining` is what is still missing. `network_fee` is `{ "amount": "1.5" }` only when the customer pays the fee (it is part of `amount_due`, and the checkout shows it as a separate line); otherwise `null`. The collector address is never shown to the payer.
+`success_url` is only filled in once the invoice is paid. In forwarder mode `amount_detected` includes unconfirmed transfers and `amount_remaining` is what is still missing. `network_fee` is `{ "amount": "1.5" }` only when the customer pays the fee (it is part of `amount_due`, and the checkout shows it as a separate line); otherwise `null`. The collector address is never shown to the payer. `tron_network`, `token_contract` and `token_decimals` let a wallet app check the network and token before it builds the transfer.
 
 ### `GET /health`
 
@@ -569,6 +574,8 @@ Status `200` while the chain watcher works, `503` when polling has been failing 
 ## The dashboard API
 
 `/dashboard/api/*` is the dashboard's own API. It uses the `tg_session` cookie from `POST /dashboard/api/login`, and every request that changes something must also send the header `X-Qirsh-CSRF: 1` (else `403 csrf`). It changes with the dashboard. Don't build store integrations on it. Use `/api/v1` with an API key.
+
+The Qirsh iOS apps have their own API at `/app/v1`. See the [App API](app-api.md).
 
 The routes below are documented because operators script them or meet their errors in the dashboard. Paths are relative to `/dashboard/api`. `/admin/*` routes answer `403` to members.
 
