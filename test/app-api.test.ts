@@ -402,11 +402,11 @@ describe("checkout for wallets", () => {
   });
 
   it("serves the apple-app-site-association file from APPLE_APP_IDS, and 404 without it", async () => {
-    const t = await appSetup({ APPLE_APP_IDS: "32TFJ9ARXT.online.qirsh.wallet" });
+    const t = await appSetup({ APPLE_APP_IDS: "32TFJ9ARXT.online.qirsh.wallet, 32TFJ9ARXT.online.qirsh.business" });
     const res = await t.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" });
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
-    expect(res.json()).toEqual({ applinks: { details: [{ appIDs: ["32TFJ9ARXT.online.qirsh.wallet"], components: [{ "/": "/pay/*" }] }] } });
+    expect(res.json()).toEqual({ applinks: { details: [{ appIDs: ["32TFJ9ARXT.online.qirsh.wallet", "32TFJ9ARXT.online.qirsh.business"], components: [{ "/": "/pay/*" }] }] } });
     const off = await appSetup();
     expect((await off.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).statusCode).toBe(404);
     await expect(appSetup({ APPLE_APP_IDS: "online.qirsh.wallet" })).rejects.toThrow(/APPLE_APP_IDS/);

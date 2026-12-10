@@ -101,4 +101,4 @@ Push is off until `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_PATH` are set (see
 
 `GET /pay/:id/status` also returns `tron_network` (`mainnet`, `nile` or `shasta`), `token_contract` and `token_decimals`. A wallet checks them before it builds a transfer.
 
-`GET /.well-known/apple-app-site-association` lets iOS open checkout links (`/pay/*`) in Qirsh Wallet. The app ids come from `APPLE_APP_IDS`. While that is empty the path answers `404`.
+`GET /.well-known/apple-app-site-association` lets iOS open checkout links (`/pay/*`) in the Qirsh apps. The app ids come from `APPLE_APP_IDS`, for example `32TFJ9ARXT.online.qirsh.wallet,32TFJ9ARXT.online.qirsh.business`, and every id gets `/pay/*`. iOS opens the first installed app in the list, so put the wallet first. While the variable is empty the path answers `404`.

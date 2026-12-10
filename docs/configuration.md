@@ -111,7 +111,7 @@ All optional. See the [App API](app-api.md).
 
 | Variable | Default | Description |
 |---|---|---|
-| `APPLE_APP_IDS` | | Comma-separated app ids (`TEAMID.bundle.id`, for example `32TFJ9ARXT.online.qirsh.wallet`) served at `/.well-known/apple-app-site-association`, so checkout links open in Qirsh Wallet. Empty answers `404` there |
+| `APPLE_APP_IDS` | | Comma-separated app ids (`TEAMID.bundle.id`), for example `32TFJ9ARXT.online.qirsh.wallet,32TFJ9ARXT.online.qirsh.business`. Served at `/.well-known/apple-app-site-association`, each with the path `/pay/*`, so checkout links open in the app. iOS picks the first installed app in the list. Empty answers `404` there |
 | `APNS_KEY_ID` | | Key id of the APNs auth key (`.p8`) from the Apple developer account |
 | `APNS_TEAM_ID` | | Apple developer team id that owns the key |
 | `APNS_KEY_PATH` | | Path to the `.p8` file. Read once at start. Keep it readable by the server only |
