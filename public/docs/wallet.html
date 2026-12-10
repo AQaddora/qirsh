@@ -121,6 +121,68 @@
 </tr>
 </tbody></table>
 </div>
+<h2 id="the-qirsh-wallet-app"><a class="anchor" href="#the-qirsh-wallet-app" aria-hidden="true" tabindex="-1">#</a>The Qirsh Wallet app</h2>
+<p>The Qirsh Wallet iOS app reads the same ledger as JSON at <code>/app/v1/wallet</code>. It signs the same challenge with the wallet key on the phone, so the server still never sees a key. The session token from <code>/app/v1/wallet/session</code> is the bearer for the other paths. There is no email sign-in here.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Body</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>POST</td>
+<td><code>/app/v1/wallet/challenge</code></td>
+<td><code>{ address }</code></td>
+<td><code>{ nonce, message, expires_at }</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/app/v1/wallet/session</code></td>
+<td><code>{ address, nonce, signature }</code></td>
+<td><code>{ session_token, expires_at }</code> (30 minutes)</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/app/v1/wallet/balances</code></td>
+<td></td>
+<td><code>{ address, data: [ { project_id, store_name, balance, currency, network, token_contract, withdraw_fee, updated_at } ] }</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/app/v1/wallet/history?project_id=</code></td>
+<td></td>
+<td><code>{ data: [ { id, project_id, kind, amount, balance_after, invoice_id, withdrawal_id, at } ] }</code>, newest first</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/app/v1/wallet/withdrawals</code></td>
+<td></td>
+<td><code>{ data: [withdrawal] }</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/app/v1/wallet/withdrawals</code></td>
+<td><code>{ project_id, amount, to_address }</code></td>
+<td>the withdrawal, with <code>id</code>, <code>fee</code> and <code>status</code> (<code>201</code>)</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/app/v1/wallet/withdrawals?quote=1</code></td>
+<td>same</td>
+<td><code>{ quote: true, amount, fee, net, currency, balance }</code>. Nothing is stored</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/app/v1/wallet/withdrawals/:id/cancel</code></td>
+<td></td>
+<td>the withdrawal, <code>cancelled</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>History amounts are signed: credits are positive and debits negative. <code>kind</code> is <code>overpayment</code>, <code>payment</code>, <code>withdrawal</code>, <code>withdrawal_fee</code> or <code>reversal</code>. The app shows the fee from a <code>?quote=1</code> call before the payer confirms. These paths use the same service and rules as <code>/wallet</code>, and they are off when <code>PAYER_WALLET=false</code>.</p>
 <h2 id="security-notes"><a class="anchor" href="#security-notes" aria-hidden="true" tabindex="-1">#</a>Security notes</h2>
 <ul>
 <li>Signing in to <code>/wallet</code> is a <a href="https://github.com/tronprotocol/tips/blob/master/tip-191.md" rel="noopener noreferrer">TIP-191</a> message signature over a server challenge that names the gateway&#39;s public URL, the address, a random nonce and the time, so the wallet shows where the signature will be used. The challenge is good for 10 minutes and once. The session lasts 30 minutes and is a bearer token kept in the browser tab.</li>
@@ -141,7 +203,7 @@
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/wallet.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#how-it-works">How it works</a></li><li><a href="#who-the-balance-belongs-to">Who the balance belongs to</a></li><li><a href="#what-the-merchant-sees">What the merchant sees</a></li><li><a href="#the-invoice-fields">The invoice fields</a></li><li><a href="#rules">Rules</a></li><li><a href="#configuration">Configuration</a></li><li><a href="#security-notes">Security notes</a></li><li><a href="#testing-on-nile">Testing on Nile</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#how-it-works">How it works</a></li><li><a href="#who-the-balance-belongs-to">Who the balance belongs to</a></li><li><a href="#what-the-merchant-sees">What the merchant sees</a></li><li><a href="#the-invoice-fields">The invoice fields</a></li><li><a href="#rules">Rules</a></li><li><a href="#configuration">Configuration</a></li><li><a href="#the-qirsh-wallet-app">The Qirsh Wallet app</a></li><li><a href="#security-notes">Security notes</a></li><li><a href="#testing-on-nile">Testing on Nile</a></li></ul></aside>
 </div>
 </body>
 </html>
