@@ -67,6 +67,9 @@ const PosInvoiceBody = z
   })
   .strict();
 
+/** "business: iPhone 15", cut short: device names are typed by users, and the audit log refuses secret-shaped values. */
+const deviceLabel = (d: Pick<DeviceRow, "app" | "name">) => `${d.app}: ${d.name.slice(0, 40)}`;
+
 const userJson = (u: UserRow) => ({ id: u.id, email: u.email, name: u.name, role: u.role });
 
 /** Throws 403 reauth_required unless this device re-entered the password in the last 5 minutes. For later dangerous actions. */
@@ -99,7 +102,7 @@ export async function appApiRoutes(app: FastifyInstance, deps: AppApiDeps) {
     });
     users.touchLogin(user.id);
     record(req, user, { action: "app.login", target: user.id, new: device.app });
-    record(req, user, { action: "app.device_linked", target: device.id, new: device.name });
+    record(req, user, { action: "app.device_linked", target: device.id, new: deviceLabel(device) });
     for (const id of unlinked) record(req, user, { action: "app.device_unlinked", target: id, old: "oldest device over the limit" });
     return { ...tokens, user: userJson(user) };
   });
@@ -138,7 +141,7 @@ export async function appApiRoutes(app: FastifyInstance, deps: AppApiDeps) {
 
     authed.delete("/devices/me", async (req, reply) => {
       appAuth.revoke(req.device!.id);
-      record(req, req.user, { action: "app.device_unlinked", target: req.device!.id, old: req.device!.name });
+      record(req, req.user, { action: "app.device_unlinked", target: req.device!.id, old: deviceLabel(req.device!) });
       return reply.code(204).send();
     });
 
