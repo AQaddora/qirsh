@@ -105,6 +105,21 @@ Changing any of these affects new invoices only. Each invoice keeps the fee and 
 - A fee collector must not be a fee wallet, the token contract, the forwarder factory or `MERCHANT_ADDRESS`.
 - If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning naming the `FEE_PAYER_PRIVATE_KEY_FILE_<NETWORK>` variables to set.
 
+## Qirsh apps
+
+All optional. See the [App API](app-api.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `APPLE_APP_IDS` | | Comma-separated app ids (`TEAMID.bundle.id`), for example `32TFJ9ARXT.online.qirsh.wallet,32TFJ9ARXT.online.qirsh.business`. Served at `/.well-known/apple-app-site-association`, each with the path `/pay/*`, so checkout links open in the app. iOS picks the first installed app in the list. Empty answers `404` there |
+| `APNS_KEY_ID` | | Key id of the APNs auth key (`.p8`) from the Apple developer account |
+| `APNS_TEAM_ID` | | Apple developer team id that owns the key |
+| `APNS_KEY_PATH` | | Path to the `.p8` file. Read once at start. Keep it readable by the server only |
+| `APNS_TOPIC_BUSINESS` | `online.qirsh.business` | Bundle id of Qirsh Business, sent as `apns-topic` |
+| `APNS_TOPIC_WALLET` | `online.qirsh.wallet` | Bundle id of Qirsh Wallet, sent as `apns-topic` |
+
+Push is on only when `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_PATH` are all set. If any of them is missing, push is a quiet no-op: the apps can still register their tokens, and nothing is sent or logged. Notifications carry no amounts and no addresses.
+
 ## Landing and legal pages
 
 | Variable | Default | Description |

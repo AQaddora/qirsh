@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App API · Qirsh docs</title>
+<meta name="description" content="The Qirsh iOS apps (Qirsh Business and Qirsh Wallet) talk to the gateway at /app/v1. This page is the reference for that API. Stores do not use it: a…">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/docs.js" defer></script>
+</head>
+<body class="docs">
+<a class="skip" href="#content">Skip to content</a>
+<header class="site-top">
+  <div class="site-top-in">
+    <a class="logo" href="/docs"><img class="logo-mark" src="/assets/favicon.svg" width="34" height="34" alt=""><span>Qirsh</span><span class="logo-ar" lang="ar" dir="rtl">قرش</span><b>docs</b></a>
+    <nav class="top-links" aria-label="Site">
+      <a href="/docs/integration">Integrate</a>
+      <a href="/docs/api">API</a>
+      <a href="/docs/hosting">Self-host</a>
+      <a href="https://github.com/AQaddora/qirsh" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+<details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li><li><a href="/docs/app-api" aria-current="page">App API</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
+<div class="docs-layout">
+  <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+<p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li><li><a href="/docs/app-api" aria-current="page">App API</a></li></ul>
+<p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
+<p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
+  <main id="content" class="prose">
+<h1 id="app-api">App API</h1>
+<p>The Qirsh iOS apps (Qirsh Business and Qirsh Wallet) talk to the gateway at <code>/app/v1</code>. This page is the reference for that API. Stores do not use it: a store&#39;s backend uses the <a href="/docs/api">API</a> with an API key.</p>
+<ul>
+<li>JSON in and out. Errors have the usual shape: <code>{ &quot;error&quot;: { &quot;code&quot;: &quot;...&quot;, &quot;message&quot;: &quot;...&quot; } }</code>.</li>
+<li><code>Authorization: Bearer &lt;access token&gt;</code>. No cookies and no CSRF header.</li>
+<li>Amounts are decimal strings such as <code>&quot;10.5&quot;</code>, never numbers. Times are ISO 8601 in UTC.</li>
+<li>Responses carry <code>Cache-Control: no-store</code>.</li>
+</ul>
+<p>The app never receives a project API key, a webhook secret or any wallet key.</p>
+<h2 id="sign-in"><a class="anchor" href="#sign-in" aria-hidden="true" tabindex="-1">#</a>Sign-in</h2>
+<p>A phone signs in once with the user&#39;s dashboard email and password. With the sign-in it registers a P-256 public key that the app keeps in the Secure Enclave. The gateway stores the public key only.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Body</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>POST</td>
+<td><code>/login</code></td>
+<td><code>{ email, password, device: { name, platform: &quot;ios&quot;, app: &quot;business&quot; | &quot;wallet&quot;, public_key } }</code></td>
+<td><code>{ access_token, access_expires_at, refresh_token, device_id, user }</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/token/nonce?device_id=</code></td>
+<td></td>
+<td><code>{ nonce, expires_at }</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/token</code></td>
+<td><code>{ device_id, refresh_token, nonce, signature }</code></td>
+<td>same as <code>/login</code></td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/devices/me</code></td>
+<td></td>
+<td><code>204</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/me</code></td>
+<td></td>
+<td><code>{ user: { id, email, name, role }, projects: [ { id, name, role, network, status } ] }</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/me/reauth</code></td>
+<td><code>{ password }</code></td>
+<td><code>{ ok: true, until, window_seconds }</code></td>
+</tr>
+</tbody></table>
+</div>
+<ul>
+<li><code>public_key</code> is the device&#39;s P-256 public key, base64 DER (SPKI). Other key types are refused.</li>
+<li>An access token lasts 15 minutes. A refresh token lasts 30 days.</li>
+<li>To refresh, the app asks for a nonce, then signs the text <code>qirsh-refresh:&lt;device_id&gt;:&lt;nonce&gt;</code> with the device key (ECDSA P-256 with SHA-256, base64 DER signature). A nonce is valid for 2 minutes and works once, even when the refresh fails. Each refresh returns a new refresh token, and the old one stops working. A copied refresh token is useless without the phone&#39;s key.</li>
+<li>Tokens are random and stored only as SHA-256 hashes.</li>
+<li><code>/login</code> and <code>/token</code> allow 10 requests a minute per IP. <code>/token/nonce</code> allows 30.</li>
+<li>A wrong password, an unknown email, a disabled user, an unlinked device, an expired or reused token and a bad signature all answer <code>401</code>. The answer does not say which.</li>
+<li>Disabling a user, a password change and an admin&#39;s password reset unlink all of that user&#39;s devices.</li>
+<li>A user keeps at most 20 devices. Signing in on a 21st unlinks the one used least recently.</li>
+<li><code>/me/reauth</code> marks the device as re-authenticated for 5 minutes. Dangerous actions added to the app API later will need it, as in the dashboard.</li>
+<li>Signing in, linking a device, unlinking a device and a failed re-authentication each write a row to the audit log.</li>
+</ul>
+<h2 id="merchant-reads-and-the-point-of-sale"><a class="anchor" href="#merchant-reads-and-the-point-of-sale" aria-hidden="true" tabindex="-1">#</a>Merchant reads and the point of sale</h2>
+<p>These paths need the user to be a member of the project, or an admin. Any other project answers <code>404</code>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>GET</td>
+<td><code>/projects/:pid/summary?tz=Asia/Amman</code></td>
+<td><code>{ today: { paid_count, paid_total, pending_count }, currency, network, day_start, time_zone }</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/projects/:pid/invoices?status=&amp;q=&amp;cursor=&amp;limit=</code></td>
+<td><code>{ data: [AppInvoice], next_cursor }</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/projects/:pid/invoices/:id</code></td>
+<td><code>AppInvoice</code> with <code>events</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/projects/:pid/invoices</code></td>
+<td><code>AppInvoice</code> (<code>201</code>, or <code>200</code> for an existing <code>order_id</code>)</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/projects/:pid/transactions?cursor=&amp;limit=</code></td>
+<td><code>{ data: [ { kind, invoice_id, amount, tx_id, tx_url, at, status } ], next_cursor }</code></td>
+</tr>
+</tbody></table>
+</div>
+<p><strong>Summary.</strong> &quot;Today&quot; starts at midnight in <code>tz</code>, an IANA time zone. Without <code>tz</code> it is UTC. <code>paid_total</code> adds up what customers paid for invoices paid since then. <code>pending_count</code> counts every open invoice (pending or confirming), whatever its date.</p>
+<p><strong>Invoices.</strong> An <code>AppInvoice</code> is the invoice as the <a href="/docs/api">API</a> returns it, plus <code>display_status</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>display_status</code></th>
+<th>When</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>pending</code></td>
+<td>open, and nothing received</td>
+</tr>
+<tr>
+<td><code>partial</code></td>
+<td>open, and something but less than <code>amount_due</code> received (deposit addresses only)</td>
+</tr>
+<tr>
+<td><code>confirming</code></td>
+<td>the full amount seen on-chain, waiting for confirmation</td>
+</tr>
+<tr>
+<td><code>paid</code></td>
+<td>paid, with <code>amount_paid</code> at most <code>amount_due</code></td>
+</tr>
+<tr>
+<td><code>overpaid</code></td>
+<td>paid, with <code>amount_paid</code> above <code>amount_due</code></td>
+</tr>
+<tr>
+<td><code>expired</code></td>
+<td>expired</td>
+</tr>
+<tr>
+<td><code>refunded</code></td>
+<td>reserved for the payer wallet&#39;s refunds. Not produced yet</td>
+</tr>
+</tbody></table>
+</div>
+<p>&quot;Received&quot; counts unconfirmed transfers to a deposit address too. In unique-amount mode a transfer either matches the exact amount or matches nothing, so such an invoice is never <code>partial</code>.</p>
+<p><code>status</code> filters by <code>display_status</code>. <code>q</code> searches the order id and the description. <code>limit</code> is 1 to 100, default 50. Pass <code>next_cursor</code> back as <code>cursor</code> for the next page; it is <code>null</code> on the last page.</p>
+<p><code>events</code> tells the story of one invoice, oldest first. Each event is <code>{ type, at }</code>, with <code>tx_id</code> and <code>amount</code> where they apply. Types: <code>created</code>, <code>payment</code> (a transfer to the invoice, with <code>confirmed</code>), <code>confirming</code>, <code>paid</code>, <code>expired</code> and <code>swept</code>.</p>
+<p><strong>Point of sale.</strong> <code>POST /projects/:pid/invoices</code> takes <code>{ amount, order_id?, description? }</code> and creates the invoice with the same code as the API, so the same rules apply: unique amounts or a deposit address, sweep fees, and idempotency on <code>order_id</code>. Show <code>checkout_url</code> as a QR code for the customer.</p>
+<p><strong>Transactions.</strong> Money that moved, newest first:</p>
+<ul>
+<li><code>payment</code>: a transfer to the project wallet or to one of its deposit addresses. <code>invoice_id</code> is <code>null</code> when it matched no invoice. <code>status</code> is <code>confirmed</code> or <code>pending</code>.</li>
+<li><code>sweep</code>: a sweep of a deposit address to the project wallet. <code>amount</code> is what reached the wallet, after any sweep fee. <code>status</code> is <code>signed</code>, <code>broadcast</code>, <code>success</code>, <code>failed</code> or <code>dropped</code>.</li>
+</ul>
+<p><code>refund</code> and <code>withdrawal</code> are reserved for later.</p>
+<h2 id="push-notifications"><a class="anchor" href="#push-notifications" aria-hidden="true" tabindex="-1">#</a>Push notifications</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Body</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>PUT</td>
+<td><code>/devices/me/push</code></td>
+<td><code>{ apns_token, environment: &quot;sandbox&quot; | &quot;production&quot;, topics }</code></td>
+</tr>
+</tbody></table>
+</div>
+<p><code>topics</code> lists the events this device wants: <code>invoice.paid</code>, <code>invoice.partial</code> and <code>invoice.overpaid</code>. Without it the device gets all three. The answer says whether push is on for this gateway (<code>push_enabled</code>).</p>
+<p>Each event goes to every member of the project (and every admin) with a device that asked for it, at most once per invoice. A partial payment notifies once per new amount seen.</p>
+<p>A notification carries no amount and no address:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;aps&quot;: { &quot;alert&quot;: { &quot;title-loc-key&quot;: &quot;PUSH_INVOICE_PAID_TITLE&quot;, &quot;loc-key&quot;: &quot;PUSH_INVOICE_PAID_BODY&quot; }, &quot;mutable-content&quot;: 1 },
+  &quot;q&quot;: { &quot;type&quot;: &quot;invoice.paid&quot;, &quot;project_id&quot;: &quot;prj_...&quot;, &quot;invoice_id&quot;: &quot;inv_...&quot; }
+}</code></pre></div>
+<p>The keys are <code>PUSH_INVOICE_&lt;PAID|PARTIAL|OVERPAID&gt;_&lt;TITLE|BODY&gt;</code>. The app&#39;s Notification Service extension fetches the invoice with its own token and writes the visible text on the phone. Apple, and anyone who sees the device token, learn nothing about the payment.</p>
+<p>Push is off until <code>APNS_KEY_ID</code>, <code>APNS_TEAM_ID</code> and <code>APNS_KEY_PATH</code> are set (see <a href="/docs/configuration#qirsh-apps">Configuration</a>). While it is off, devices can still register tokens, and nothing is sent or logged. When APNs says a token is no longer valid, the gateway deletes it.</p>
+<h2 id="wallet-apps-and-universal-links"><a class="anchor" href="#wallet-apps-and-universal-links" aria-hidden="true" tabindex="-1">#</a>Wallet apps and universal links</h2>
+<p><code>GET /pay/:id/status</code> also returns <code>tron_network</code> (<code>mainnet</code>, <code>nile</code> or <code>shasta</code>), <code>token_contract</code> and <code>token_decimals</code>. A wallet checks them before it builds a transfer.</p>
+<p><code>GET /.well-known/apple-app-site-association</code> lets iOS open checkout links (<code>/pay/*</code>) in the Qirsh apps. The app ids come from <code>APPLE_APP_IDS</code>, for example <code>32TFJ9ARXT.online.qirsh.wallet,32TFJ9ARXT.online.qirsh.business</code>, and every id gets <code>/pay/*</code>. iOS opens the first installed app in the list, so put the wallet first. While the variable is empty the path answers <code>404</code>.</p>
+
+    <nav class="pager" aria-label="Previous and next page">
+      <a class="pager-prev" href="/docs/testing"><span>Previous</span>Testing</a>
+      <a class="pager-next" href="/docs/faq"><span>Next</span>FAQ</a>
+    </nav>
+    <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/app-api.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
+  </main>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#sign-in">Sign-in</a></li><li><a href="#merchant-reads-and-the-point-of-sale">Merchant reads and the point of sale</a></li><li><a href="#push-notifications">Push notifications</a></li><li><a href="#wallet-apps-and-universal-links">Wallet apps and universal links</a></li></ul></aside>
+</div>
+</body>
+</html>

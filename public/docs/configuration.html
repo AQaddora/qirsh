@@ -25,13 +25,13 @@
 </header>
 <details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
 <p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
-<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li><li><a href="/docs/app-api">App API</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
 <div class="docs-layout">
   <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
 <p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration" aria-current="page">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
-<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li><li><a href="/docs/app-api">App API</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
@@ -363,6 +363,49 @@
 <li>A fee collector must not be a fee wallet, the token contract, the forwarder factory or <code>MERCHANT_ADDRESS</code>.</li>
 <li>If one fee key is set up with factories for mainnet and a testnet, the server starts but logs a warning naming the <code>FEE_PAYER_PRIVATE_KEY_FILE_&lt;NETWORK&gt;</code> variables to set.</li>
 </ul>
+<h2 id="qirsh-apps"><a class="anchor" href="#qirsh-apps" aria-hidden="true" tabindex="-1">#</a>Qirsh apps</h2>
+<p>All optional. See the <a href="/docs/app-api">App API</a>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>APPLE_APP_IDS</code></td>
+<td></td>
+<td>Comma-separated app ids (<code>TEAMID.bundle.id</code>), for example <code>32TFJ9ARXT.online.qirsh.wallet,32TFJ9ARXT.online.qirsh.business</code>. Served at <code>/.well-known/apple-app-site-association</code>, each with the path <code>/pay/*</code>, so checkout links open in the app. iOS picks the first installed app in the list. Empty answers <code>404</code> there</td>
+</tr>
+<tr>
+<td><code>APNS_KEY_ID</code></td>
+<td></td>
+<td>Key id of the APNs auth key (<code>.p8</code>) from the Apple developer account</td>
+</tr>
+<tr>
+<td><code>APNS_TEAM_ID</code></td>
+<td></td>
+<td>Apple developer team id that owns the key</td>
+</tr>
+<tr>
+<td><code>APNS_KEY_PATH</code></td>
+<td></td>
+<td>Path to the <code>.p8</code> file. Read once at start. Keep it readable by the server only</td>
+</tr>
+<tr>
+<td><code>APNS_TOPIC_BUSINESS</code></td>
+<td><code>online.qirsh.business</code></td>
+<td>Bundle id of Qirsh Business, sent as <code>apns-topic</code></td>
+</tr>
+<tr>
+<td><code>APNS_TOPIC_WALLET</code></td>
+<td><code>online.qirsh.wallet</code></td>
+<td>Bundle id of Qirsh Wallet, sent as <code>apns-topic</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>Push is on only when <code>APNS_KEY_ID</code>, <code>APNS_TEAM_ID</code> and <code>APNS_KEY_PATH</code> are all set. If any of them is missing, push is a quiet no-op: the apps can still register their tokens, and nothing is sent or logged. Notifications carry no amounts and no addresses.</p>
 <h2 id="landing-and-legal-pages"><a class="anchor" href="#landing-and-legal-pages" aria-hidden="true" tabindex="-1">#</a>Landing and legal pages</h2>
 <div class="table-wrap"><table>
 <thead>
@@ -412,7 +455,7 @@
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/configuration.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#dashboard">Dashboard</a></li><li><a href="#projects-and-invoices">Projects and invoices</a></li><li><a href="#single-store-project">Single-store project</a></li><li><a href="#chain-access-and-token">Chain access and token</a></li><li><a href="#forwarder-mode">Forwarder mode</a></li><li><a href="#qirsh-apps">Qirsh apps</a></li><li><a href="#landing-and-legal-pages">Landing and legal pages</a></li></ul></aside>
 </div>
 </body>
 </html>

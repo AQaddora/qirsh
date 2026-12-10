@@ -4,6 +4,17 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ## Unreleased
 
+### Added
+
+- App API at `/app/v1` for the Qirsh iOS apps ([docs](docs/app-api.md)): sign-in with a device P-256 key, rotating refresh tokens that need a signed single-use nonce, `/me`, re-authentication, unlinking, rate limits and audit rows (schema v8).
+- Merchant reads for Qirsh Business: today's sales in the merchant's time zone, invoices with `display_status` (pending, partial, confirming, paid, overpaid, expired), invoice events, payments and sweeps, and point-of-sale invoices through the same invoice service as the API.
+- Push notifications over APNs (HTTP/2, ES256 token from a `.p8`, no new dependency) for paid, partial and overpaid invoices. Payloads carry no amounts or addresses. Off until `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_PATH` are set.
+- `GET /pay/:id/status` returns `tron_network`, `token_contract` and `token_decimals`. `/.well-known/apple-app-site-association` is served from `APPLE_APP_IDS`.
+
+### Changed
+
+- Disabling a user, a password change and a password reset also unlink the user's app devices.
+
 ## 0.1.0 - 2026-12-06
 
 First public release. Tested on the Nile testnet from a phone: exact, partial, over- and fee-paid payments in forwarder mode, and unique amounts.

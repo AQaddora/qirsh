@@ -38,6 +38,7 @@ export const NAV = [
     { file: "webhooks.md", slug: "webhooks", label: "Webhooks" },
     { file: "sdk.md", slug: "sdk", label: "Node SDK" },
     { file: "testing.md", slug: "testing", label: "Testing" },
+    { file: "app-api.md", slug: "app-api", label: "App API" },
   ] },
   { group: "Help", pages: [
     { file: "faq.md", slug: "faq", label: "FAQ" },
