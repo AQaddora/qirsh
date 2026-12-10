@@ -256,7 +256,7 @@ describe("app merchant reads", () => {
 
   it("shows display_status pending, confirming, paid and expired in unique-amount mode", async () => {
     const t = await appSetup();
-    const s = await t.login();
+    let s = await t.login();
     const get = async (id: string) => (await t.inject("GET", `/projects/${t.shopA.id}/invoices/${id}`, { token: s.access_token })).json();
 
     const pending = t.invoices.create(t.shopA, { amount: "10" }).invoice;
@@ -275,6 +275,7 @@ describe("app merchant reads", () => {
 
     t.clock.now += 31 * MIN;
     t.invoices.expireOverdue();
+    s = await t.login(); // the first access token ran out with the clock
     const expired = await get(pending.id);
     expect(expired.display_status).toBe("expired");
     expect(expired.events.map((e: { type: string }) => e.type)).toEqual(["created", "expired"]);
@@ -340,7 +341,6 @@ describe("app merchant reads", () => {
 
   it("sums today's sales in the merchant's time zone", async () => {
     const t = await appSetup();
-    const s = await t.login();
     // Amman is UTC+3 all year. Today there starts at 2026-01-01T21:00Z.
     t.clock.now = Date.parse("2026-01-01T22:30:00Z"); // 01:30 on 2 January in Amman
     const today = t.invoices.create(t.shopA, { amount: "7" }).invoice;
@@ -350,6 +350,7 @@ describe("app merchant reads", () => {
     t.invoices.markPaid(yesterday.id, "tx-yesterday", MERCHANT);
     t.clock.now = Date.parse("2026-01-02T08:00:00Z");
     t.invoices.create(t.shopA, { amount: "1" });
+    const s = await t.login();
 
     const amman = (await t.inject("GET", `/projects/${t.shopA.id}/summary?tz=Asia/Amman`, { token: s.access_token })).json();
     expect(amman.today).toEqual({ paid_count: 1, paid_total: formatAmount(today.amount_due, 6), pending_count: 1 });
