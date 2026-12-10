@@ -452,11 +452,11 @@ describe("push", () => {
     await t.watcher.tick();
     await settle();
     const paid = t.sender.sent.filter((m) => m.payload.q.invoice_id === exact.id);
-    expect(paid.map((m) => [m.token, m.topic])).toEqual([
+    expect(paid.map((m) => [m.token, m.topic]).sort()).toEqual([
       [TOKEN, "online.qirsh.business"],
       ["cd".repeat(32), "online.qirsh.wallet"],
     ]);
-    expect(paid[0]!.payload).toEqual({
+    expect(paid.find((m) => m.token === TOKEN)!.payload).toEqual({
       aps: { alert: { "title-loc-key": "PUSH_INVOICE_PAID_TITLE", "loc-key": "PUSH_INVOICE_PAID_BODY" }, "mutable-content": 1 },
       q: { type: "invoice.paid", project_id: t.shopA.id, invoice_id: exact.id },
     });
