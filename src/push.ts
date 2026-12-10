@@ -14,21 +14,25 @@ import type { InvoiceRow } from "./invoices.js";
 
 export const PUSH_EVENTS = ["invoice.paid", "invoice.partial", "invoice.overpaid"] as const;
 export type PushEvent = (typeof PUSH_EVENTS)[number];
+/** Sent to a payer's Qirsh Wallet when an overpayment became store credit. */
+export type PayerPushEvent = "wallet.credit";
+type PayloadType = PushEvent | PayerPushEvent;
 export type ApnsEnvironment = "sandbox" | "production";
 
 export interface PushPayload {
   aps: { alert: { "title-loc-key": string; "loc-key": string }; "mutable-content": 1 };
-  q: { type: PushEvent; project_id: string; invoice_id: string };
+  q: { type: PayloadType; project_id: string; invoice_id: string };
 }
 
 /** Localisation keys the apps ship in Localizable.strings. */
-const LOC_KEYS: Record<PushEvent, { title: string; body: string }> = {
+const LOC_KEYS: Record<PayloadType, { title: string; body: string }> = {
+  "wallet.credit": { title: "PUSH_WALLET_CREDIT_TITLE", body: "PUSH_WALLET_CREDIT_BODY" },
   "invoice.paid": { title: "PUSH_INVOICE_PAID_TITLE", body: "PUSH_INVOICE_PAID_BODY" },
   "invoice.partial": { title: "PUSH_INVOICE_PARTIAL_TITLE", body: "PUSH_INVOICE_PARTIAL_BODY" },
   "invoice.overpaid": { title: "PUSH_INVOICE_OVERPAID_TITLE", body: "PUSH_INVOICE_OVERPAID_BODY" },
 };
 
-export function pushPayload(type: PushEvent, inv: Pick<InvoiceRow, "id" | "project_id">): PushPayload {
+export function pushPayload(type: PayloadType, inv: Pick<InvoiceRow, "id" | "project_id">): PushPayload {
   return {
     aps: { alert: { "title-loc-key": LOC_KEYS[type].title, "loc-key": LOC_KEYS[type].body }, "mutable-content": 1 },
     q: { type, project_id: inv.project_id, invoice_id: inv.id },
@@ -190,8 +194,56 @@ export class PushService {
   /** Invoice status changed: paid (or overpaid). */
   onInvoiceEvent(inv: InvoiceRow, event: string) {
     if (event !== "invoice.paid") return;
-    const overpaid = (inv.amount_paid ?? inv.amount_due) > inv.amount_due;
+    // amount_paid includes credit applied from the payer wallet; amount_due is what was left to pay on-chain.
+    const overpaid = (inv.amount_paid ?? inv.amount_due) - inv.wallet_applied > inv.amount_due;
     void this.notify(inv, overpaid ? "invoice.overpaid" : "invoice.paid", "1");
+    // The wallet's listener runs first and credits the surplus: tell the payer, if their app asked.
+    const credit = this.db
+      .prepare("SELECT a.address FROM wallet_entries e JOIN wallet_accounts a ON a.id = e.account_id WHERE e.invoice_id = ? AND e.kind = 'overpayment'")
+      .get(inv.id) as { address: string } | undefined;
+    if (credit) void this.notifyPayer(inv, credit.address);
+  }
+
+  setWalletToken(address: string, input: { apnsToken: string; environment: ApnsEnvironment }) {
+    this.db
+      .prepare(
+        `INSERT INTO app_wallet_push_tokens (apns_token, address, environment, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(apns_token) DO UPDATE SET address = excluded.address, environment = excluded.environment, updated_at = excluded.updated_at`,
+      )
+      .run(input.apnsToken, address, input.environment, this.now());
+  }
+
+  /** Store credit for a payer: once per invoice, to the Qirsh Wallet installs registered for that address. */
+  async notifyPayer(inv: InvoiceRow, address: string): Promise<number> {
+    const sender = this.sender;
+    if (!sender) return 0;
+    const fresh = this.db
+      .prepare("INSERT OR IGNORE INTO app_push_sent (invoice_id, event, ref, created_at) VALUES (?, 'wallet.credit', ?, ?)")
+      .run(inv.id, address, this.now());
+    if (fresh.changes === 0) return 0;
+    const tokens = this.db.prepare("SELECT apns_token, environment FROM app_wallet_push_tokens WHERE address = ? ORDER BY updated_at").all(address) as {
+      apns_token: string;
+      environment: ApnsEnvironment;
+    }[];
+    let sent = 0;
+    for (const t of tokens) {
+      try {
+        const res = await sender.send({
+          token: t.apns_token,
+          environment: t.environment,
+          topic: this.config.apps.apnsTopics.wallet,
+          payload: pushPayload("wallet.credit", inv),
+          collapseId: `${inv.id}:wallet.credit`,
+        });
+        if (res.ok) sent++;
+        else if (res.status === 410 || res.reason === "BadDeviceToken" || res.reason === "Unregistered") {
+          this.db.prepare("DELETE FROM app_wallet_push_tokens WHERE apns_token = ?").run(t.apns_token);
+        } else this.log.warn({ status: res.status, reason: res.reason }, "push not delivered");
+      } catch (err) {
+        this.log.warn({ err: String(err) }, "push failed");
+      }
+    }
+    return sent;
   }
 
   /** A deposit address's books changed: a partial payment, once per amount seen. */

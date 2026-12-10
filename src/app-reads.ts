@@ -20,12 +20,14 @@ export type DisplayStatus = (typeof DISPLAY_STATUSES)[number];
 const RECEIVED_SQL = `(CASE WHEN deposit_mode = 'forwarder' THEN amount_detected WHEN status = 'confirming' THEN amount_due ELSE 0 END)`;
 
 /**
- * One SQL expression, used both to show and to filter, so the two can never disagree. "refunded" needs the payer
- * ledger (store credit) and is never produced until that lands.
+ * One SQL expression, used both to show and to filter, so the two can never disagree. With the payer wallet,
+ * amount_paid includes credit applied from the wallet and amount_due is what was left to pay on-chain, so the
+ * surplus is amount_paid - wallet_applied - amount_due (as WalletService.creditOverpayment computes it).
+ * "refunded" comes on top, from the ledger (refundedInvoices below).
  */
 export const DISPLAY_STATUS_SQL = `(CASE
   WHEN status = 'expired' THEN 'expired'
-  WHEN status = 'paid' THEN (CASE WHEN COALESCE(amount_paid, amount_due) > amount_due THEN 'overpaid' ELSE 'paid' END)
+  WHEN status = 'paid' THEN (CASE WHEN COALESCE(amount_paid, amount_due) - wallet_applied > amount_due THEN 'overpaid' ELSE 'paid' END)
   WHEN ${RECEIVED_SQL} <= 0 THEN 'pending'
   WHEN ${RECEIVED_SQL} < amount_due THEN 'partial'
   ELSE 'confirming'
@@ -89,6 +91,47 @@ export function startOfLocalDay(ms: number, tz: string): number {
   return midnightWall - tzOffset(guess, tz);
 }
 
+/**
+ * Invoices of a project whose overpayment credit went back to the customer in full: withdrawals that were sent
+ * used it up, and none of it paid another invoice. Credits are used oldest first. Reads the ledger only.
+ */
+export function refundedInvoices(db: DB, projectId: string): Set<string> {
+  const entries = db
+    .prepare(
+      `SELECT e.account_id, e.kind, e.amount, e.invoice_id, w.status AS withdrawal_status
+       FROM wallet_entries e JOIN wallet_accounts a ON a.id = e.account_id
+       LEFT JOIN wallet_withdrawals w ON w.id = e.withdrawal_id
+       WHERE a.project_id = ? AND a.id IN (SELECT account_id FROM wallet_entries WHERE kind = 'overpayment')
+       ORDER BY e.account_id, e.created_at, e.rowid`,
+    )
+    .all(projectId) as { account_id: string; kind: string; amount: number; invoice_id: string | null; withdrawal_status: string | null }[];
+  const out = new Set<string>();
+  const queues = new Map<string, { invoiceId: string; left: number; spent: boolean }[]>();
+  for (const e of entries) {
+    const queue = queues.get(e.account_id) ?? [];
+    queues.set(e.account_id, queue);
+    if (e.kind === "overpayment" && e.invoice_id) {
+      queue.push({ invoiceId: e.invoice_id, left: e.amount, spent: false });
+      continue;
+    }
+    const payment = e.kind === "payment";
+    // Only withdrawals that reached the customer count. Others were reversed, or may still be.
+    const sent = (e.kind === "withdrawal" || e.kind === "withdrawal_fee") && e.withdrawal_status === "sent";
+    if (!payment && !sent) continue;
+    let debit = -e.amount;
+    for (const credit of queue) {
+      if (debit <= 0) break;
+      if (credit.left === 0) continue;
+      const take = Math.min(credit.left, debit);
+      credit.left -= take;
+      debit -= take;
+      if (payment) credit.spent = true;
+    }
+  }
+  for (const queue of queues.values()) for (const c of queue) if (c.left === 0 && !c.spent) out.add(c.invoiceId);
+  return out;
+}
+
 export class AppReads {
   constructor(
     private readonly db: DB,
@@ -100,9 +143,11 @@ export class AppReads {
     return this.config.networks[network].token.decimals;
   }
 
-  appInvoice(inv: InvoiceRow & { display_status?: DisplayStatus }) {
+  appInvoice(inv: InvoiceRow & { display_status?: DisplayStatus }, refunded?: Set<string>) {
     const { display_status, ...row } = inv;
-    return { ...invoiceToJson(row, this.config), display_status: display_status ?? this.displayStatus(inv.id) };
+    const status = display_status ?? this.displayStatus(inv.id);
+    const refundedNow = status === "overpaid" && (refunded ?? refundedInvoices(this.db, inv.project_id)).has(inv.id);
+    return { ...invoiceToJson(row, this.config), display_status: refundedNow ? ("refunded" as const) : status };
   }
 
   displayStatus(invoiceId: string): DisplayStatus {
@@ -113,9 +158,18 @@ export class AppReads {
     const limit = Math.min(Math.max(q.limit ?? 50, 1), PAGE_MAX);
     const where = ["project_id = ?"];
     const args: unknown[] = [projectId];
-    if (q.status) {
+    const refunded = refundedInvoices(this.db, projectId);
+    const ids = JSON.stringify([...refunded]);
+    if (q.status === "refunded") {
+      where.push("id IN (SELECT value FROM json_each(?))");
+      args.push(ids);
+    } else if (q.status) {
       where.push(`${DISPLAY_STATUS_SQL} = ?`);
       args.push(q.status);
+      if (q.status === "overpaid") {
+        where.push("id NOT IN (SELECT value FROM json_each(?))");
+        args.push(ids);
+      }
     }
     if (q.q) {
       const like = `%${q.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -132,7 +186,7 @@ export class AppReads {
       .all(...args, limit + 1) as Row[];
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
-    return { data: page.map((r) => this.appInvoice(r)), next_cursor: rows.length > limit && last ? encodeCursor(last.created_at, last.id) : null };
+    return { data: page.map((r) => this.appInvoice(r, refunded)), next_cursor: rows.length > limit && last ? encodeCursor(last.created_at, last.id) : null };
   }
 
   /** What happened to one invoice, oldest first. */
@@ -221,12 +275,72 @@ export class AppReads {
     };
   }
 
+  /**
+   * Customers' withdrawal requests from their store credit (the payer wallet's `wallet_withdrawals`), newest first.
+   * Read-only: sending one stays with the dashboard's Refunds tab (and later Qirsh Wallet approvals).
+   */
+  refunds(project: ProjectRow, q: { status?: string; cursor?: string; limit?: number }) {
+    const limit = Math.min(Math.max(q.limit ?? 50, 1), PAGE_MAX);
+    const after = decodeCursor(q.cursor);
+    const where = ["project_id = ?"];
+    const args: unknown[] = [project.id];
+    if (q.status) {
+      where.push("status = ?");
+      args.push(q.status);
+    }
+    if (after) {
+      where.push("(created_at < ? OR (created_at = ? AND id < ?))");
+      args.push(after.at, after.at, after.id);
+    }
+    const rows = this.db
+      .prepare(`SELECT * FROM wallet_withdrawals WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`)
+      .all(...args, limit + 1) as {
+      id: string;
+      network: Network;
+      address: string;
+      to_address: string;
+      amount: number;
+      fee: number;
+      net: number;
+      status: string;
+      tx_id: string | null;
+      created_at: number;
+      updated_at: number;
+    }[];
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return {
+      data: page.map((w) => {
+        const net = this.config.networks[w.network];
+        const d = net.token.decimals;
+        return {
+          id: w.id,
+          /** A withdrawal is paid from the balance, not from one invoice. */
+          invoice_id: null,
+          amount: formatAmount(w.amount, d),
+          fee: formatAmount(w.fee, d),
+          net: formatAmount(w.net, d),
+          currency: net.token.symbol,
+          payer_address: w.address,
+          to_address: w.to_address,
+          status: w.status,
+          tx_id: w.tx_id,
+          tx_url: w.tx_id ? `${net.explorerTxUrl}${w.tx_id}` : null,
+          created_at: new Date(w.created_at).toISOString(),
+          updated_at: new Date(w.updated_at).toISOString(),
+        };
+      }),
+      next_cursor: rows.length > limit && last ? encodeCursor(last.created_at, last.id) : null,
+    };
+  }
+
   /** Today's sales in the merchant's time zone, and what is still open. */
   summary(project: ProjectRow, tz: string) {
     const now = this.now();
     const start = startOfLocalDay(now, tz);
+    // Credit applied from the payer wallet was counted when it was overpaid; it is not new money (as in stats()).
     const paid = this.db
-      .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(amount_paid, amount_due)), 0) AS total FROM invoices WHERE project_id = ? AND status = 'paid' AND paid_at >= ?")
+      .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(amount_paid - wallet_applied, amount_due)), 0) AS total FROM invoices WHERE project_id = ? AND status = 'paid' AND paid_at >= ?")
       .get(project.id, start) as { n: number; total: number };
     const open = this.db.prepare("SELECT COUNT(*) AS n FROM invoices WHERE project_id = ? AND status IN ('pending','confirming')").get(project.id) as { n: number };
     return {

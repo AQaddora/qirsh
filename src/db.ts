@@ -392,6 +392,17 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (invoice_id, event, ref)
   );
   `,
+  `
+  -- wallet-push (v10; IF NOT EXISTS). APNs tokens of Qirsh Wallet installs, per payer address proved with a
+  -- TIP-191 session. No device sign-in, so the address is the only owner.
+  CREATE TABLE IF NOT EXISTS app_wallet_push_tokens (
+    apns_token  TEXT PRIMARY KEY,
+    address     TEXT NOT NULL,
+    environment TEXT NOT NULL CHECK (environment IN ('sandbox','production')),
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_app_wallet_push_address ON app_wallet_push_tokens(address);
+  `,
 ];
 
 /** Schema version this build migrates to. */

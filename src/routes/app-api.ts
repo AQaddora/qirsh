@@ -220,6 +220,18 @@ export async function appApiRoutes(app: FastifyInstance, deps: AppApiDeps) {
           return reply.code(created ? 201 : 200).send(appReads.appInvoice(invoice));
         });
 
+        /** Customers' withdrawal requests from store credit. Read-only. */
+        scope.get("/refunds", async (req) => {
+          const q = z
+            .object({
+              status: z.enum(["requested", "broadcast", "sent", "failed", "rejected", "cancelled"]).optional(),
+              cursor: z.string().max(400).optional(),
+              limit: z.coerce.number().int().min(1).max(100).optional(),
+            })
+            .parse(req.query ?? {});
+          return appReads.refunds(projectOf(req), { status: q.status, cursor: q.cursor || undefined, limit: q.limit });
+        });
+
         scope.get("/transactions", async (req) => {
           const q = z
             .object({ cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(100).optional() })

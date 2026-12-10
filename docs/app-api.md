@@ -44,8 +44,9 @@ These paths need the user to be a member of the project, or an admin. Any other 
 | GET | `/projects/:pid/invoices/:id` | `AppInvoice` with `events` |
 | POST | `/projects/:pid/invoices` | `AppInvoice` (`201`, or `200` for an existing `order_id`) |
 | GET | `/projects/:pid/transactions?cursor=&limit=` | `{ data: [ { kind, invoice_id, amount, tx_id, tx_url, at, status } ], next_cursor }` |
+| GET | `/projects/:pid/refunds?status=&cursor=&limit=` | `{ data: [Refund], next_cursor }` |
 
-**Summary.** "Today" starts at midnight in `tz`, an IANA time zone. Without `tz` it is UTC. `paid_total` adds up what customers paid for invoices paid since then. `pending_count` counts every open invoice (pending or confirming), whatever its date.
+**Summary.** "Today" starts at midnight in `tz`, an IANA time zone. Without `tz` it is UTC. `paid_total` adds up what customers paid for invoices paid since then. `pending_count` counts every open invoice (pending or confirming), whatever its date. Credit applied from the payer wallet is not counted again: it came in when it was overpaid.
 
 **Invoices.** An `AppInvoice` is the invoice as the [API](api.md) returns it, plus `display_status`:
 
@@ -55,9 +56,11 @@ These paths need the user to be a member of the project, or an admin. Any other 
 | `partial` | open, and something but less than `amount_due` received (deposit addresses only) |
 | `confirming` | the full amount seen on-chain, waiting for confirmation |
 | `paid` | paid, with `amount_paid` at most `amount_due` |
-| `overpaid` | paid, with `amount_paid` above `amount_due` |
+| `overpaid` | paid, and more arrived on-chain than was due: `amount_paid - wallet_applied > amount_due` |
 | `expired` | expired |
-| `refunded` | reserved for the payer wallet's refunds. Not produced yet |
+| `refunded` | overpaid, and the whole surplus went back to the customer through sent withdrawals |
+
+With the [payer wallet](wallet.md), an overpayment becomes the customer's store credit. Credit is used oldest first. An invoice is `refunded` once withdrawals that were actually sent have used up all of its credit, and none of that credit paid another invoice. A withdrawal that is still waiting does not count.
 
 "Received" counts unconfirmed transfers to a deposit address too. In unique-amount mode a transfer either matches the exact amount or matches nothing, so such an invoice is never `partial`.
 
@@ -74,6 +77,8 @@ These paths need the user to be a member of the project, or an admin. Any other 
 
 `refund` and `withdrawal` are reserved for later.
 
+**Refunds.** The customers' withdrawal requests from their store credit, newest first. Read-only: the store sends them from the dashboard's Refunds tab. A `Refund` is `{ id, invoice_id, amount, fee, net, currency, payer_address, to_address, status, tx_id, tx_url, created_at, updated_at }`. `amount` leaves the customer's balance, `fee` is the network fee the store keeps, and `net` is what the customer receives. `invoice_id` is always `null`, because a withdrawal is paid from the balance and not from one invoice. `status` is `requested`, `broadcast`, `sent`, `failed`, `rejected` or `cancelled`, and filters the list.
+
 ## Push notifications
 
 | Method | Path | Body |
@@ -84,6 +89,8 @@ These paths need the user to be a member of the project, or an admin. Any other 
 
 Each event goes to every member of the project (and every admin) with a device that asked for it, at most once per invoice. A partial payment notifies once per new amount seen.
 
+Qirsh Wallet registers with `PUT /app/v1/wallet/push` and `{ apns_token, environment }`, using its payer session (see [Payer wallet](wallet.md#the-qirsh-wallet-app)). It gets `wallet.credit` when an overpayment becomes credit at a store, once per invoice.
+
 A notification carries no amount and no address:
 
 ```json
@@ -93,7 +100,7 @@ A notification carries no amount and no address:
 }
 ```
 
-The keys are `PUSH_INVOICE_<PAID|PARTIAL|OVERPAID>_<TITLE|BODY>`. The app's Notification Service extension fetches the invoice with its own token and writes the visible text on the phone. Apple, and anyone who sees the device token, learn nothing about the payment.
+The keys are `PUSH_INVOICE_<PAID|PARTIAL|OVERPAID>_<TITLE|BODY>` and `PUSH_WALLET_CREDIT_<TITLE|BODY>`. The app's Notification Service extension fetches the invoice with its own token and writes the visible text on the phone. Apple, and anyone who sees the device token, learn nothing about the payment.
 
 Push is off until `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_PATH` are set (see [Configuration](configuration.md#qirsh-apps)). While it is off, devices can still register tokens, and nothing is sent or logged. When APNs says a token is no longer valid, the gateway deletes it.
 

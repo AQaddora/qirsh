@@ -9,6 +9,7 @@ import type { Config, Network } from "../config.js";
 import { InvoiceError } from "../invoices.js";
 import { formatAmount } from "../money.js";
 import type { ProjectService } from "../projects.js";
+import type { PushService } from "../push.js";
 import { isValidTronAddress } from "../tron/address.js";
 import type { WalletService } from "../wallet.js";
 import { installErrorHandler } from "./project-api.js";
@@ -17,13 +18,14 @@ interface Deps {
   config: Config;
   projects: ProjectService;
   wallet: WalletService;
+  push: PushService;
 }
 
 const tronAddress = z.string().trim().refine(isValidTronAddress, "must be a valid TRON address (T...)");
 const amountText = z.string().trim().regex(/^(0|[1-9]\d*)(\.\d+)?$/, 'must be a decimal like "2.5"').max(40);
 const iso = (ms: number) => new Date(ms).toISOString();
 
-export async function appWalletRoutes(app: FastifyInstance, { config, projects, wallet }: Deps) {
+export async function appWalletRoutes(app: FastifyInstance, { config, projects, wallet, push }: Deps) {
   if (!wallet.enabled) return;
   installErrorHandler(app);
   app.addHook("onSend", async (_req, reply, payload) => {
@@ -105,6 +107,16 @@ export async function appWalletRoutes(app: FastifyInstance, { config, projects, 
       }
       const w = wallet.requestWithdrawal(project, req.payer!, body.to_address, body.amount);
       return reply.code(201).send(wallet.withdrawalToJson(w));
+    });
+
+    /** APNs token of this Qirsh Wallet install, for the address the session proved. */
+    payer.put("/wallet/push", async (req) => {
+      const body = z
+        .object({ apns_token: z.string().regex(/^[0-9a-fA-F]{32,200}$/, "must be the hex APNs device token"), environment: z.enum(["sandbox", "production"]) })
+        .strict()
+        .parse(req.body);
+      push.setWalletToken(req.payer!, { apnsToken: body.apns_token.toLowerCase(), environment: body.environment });
+      return { ok: true, push_enabled: push.enabled };
     });
 
     payer.post<{ Params: { id: string } }>("/wallet/withdrawals/:id/cancel", async (req) => wallet.withdrawalToJson(wallet.cancelWithdrawal(req.params.id, req.payer!)));
