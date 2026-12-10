@@ -16,6 +16,10 @@ export type AuditAction =
   | "user.disabled"
   | "user.enabled"
   | "user.password_reset"
+  | "app.login"
+  | "app.device_linked"
+  | "app.device_unlinked"
+  | "app.reauth_failed"
   | "auth.reauth_failed";
 
 export interface AuditRow {

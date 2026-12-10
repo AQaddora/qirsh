@@ -1,5 +1,6 @@
 import { loadConfig, type Network } from "../src/config.js";
 import { openDatabase } from "../src/db.js";
+import type { PushSender } from "../src/push.js";
 import { buildApp } from "../src/server.js";
 import { fromHex, toHex } from "../src/tron/abi.js";
 import { evmToTron, tronToEvm } from "../src/tron/address.js";
@@ -317,7 +318,7 @@ export const FORWARDER_ENV: Record<string, string> = {
   DEPOSIT_MODE: "forwarder",
 };
 
-export async function setup(env: Record<string, string> = {}, opts: { forwarder?: boolean } = {}) {
+export async function setup(env: Record<string, string> = {}, opts: { forwarder?: boolean; pushSender?: PushSender } = {}) {
   const clock = { now: Date.parse("2026-01-01T00:00:00Z") };
   const config = loadConfig({
     NETWORK: "nile",
@@ -352,6 +353,7 @@ export async function setup(env: Record<string, string> = {}, opts: { forwarder?
     webhookFetch,
     now: () => clock.now,
     logger: false,
+    pushSender: opts.pushSender,
   });
   if (opts.forwarder) await built.forwarders.refresh();
   const auth = { authorization: `Bearer ${API_KEY}` };

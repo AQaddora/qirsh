@@ -1,12 +1,16 @@
 import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
+import { AppAuthService } from "./app-auth.js";
+import { AppReads } from "./app-reads.js";
 import { AuditLog } from "./audit.js";
 import type { Config, Network } from "./config.js";
 import type { DB } from "./db.js";
 import { ForwarderService } from "./forwarders.js";
 import { InvoiceService } from "./invoices.js";
 import { ProjectService } from "./projects.js";
+import { ApnsSender, PushService, type PushSender } from "./push.js";
 import { ReauthService } from "./reauth.js";
+import { appApiRoutes } from "./routes/app-api.js";
 import { requireApiKey } from "./routes/auth.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { installErrorHandler, projectRoutes } from "./routes/project-api.js";
@@ -29,6 +33,8 @@ export interface AppOptions {
   forwarderChain?: ForwarderChain;
   /** Override fetch used by the default TronForwarderChain (tests). */
   rpcFetch?: typeof fetch;
+  /** Override the APNs transport (tests). Defaults to ApnsSender when APNS_* is configured, else push is off. */
+  pushSender?: PushSender;
   now?: () => number;
   logger?: boolean;
 }
@@ -88,7 +94,16 @@ export async function buildApp(opts: AppOptions) {
 
   const audit = new AuditLog(db, opts.now);
   const reauth = new ReauthService(db, opts.now);
-  const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth };
+  // The Qirsh iOS apps: device sign-in, merchant reads and push (off unless APNS_* is set).
+  const appAuth = new AppAuthService(db, opts.now);
+  const appReads = new AppReads(db, config, opts.now);
+  const push = new PushService(db, config, opts.pushSender ?? ApnsSender.fromConfig(config), app.log, opts.now);
+  invoices.onEvent((invoice, event) => push.onInvoiceEvent(invoice, event));
+  watcher.onDepositChange((invoiceId) => {
+    const inv = invoices.get(invoiceId);
+    if (inv) push.onDepositChange(inv);
+  });
+  const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth, appAuth, appReads, push };
   await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
   await app.register(publicRoutes, deps);
   await app.register(
@@ -100,6 +115,7 @@ export async function buildApp(opts: AppOptions) {
     { prefix: "/api/v1" },
   );
   await app.register(dashboardRoutes, { prefix: "/dashboard/api", ...deps });
+  await app.register(appApiRoutes, { prefix: "/app/v1", ...deps });
 
-  return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth };
+  return { app, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth, appAuth, appReads, push };
 }
