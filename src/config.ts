@@ -132,6 +132,20 @@ const EnvShape = z.object({
     OPERATOR_CONTACT: shortText,
     OPERATOR_JURISDICTION: shortText,
     LEGAL_EFFECTIVE_DATE: shortText,
+    // --- Qirsh iOS apps: universal links and push (all optional).
+    /** Comma-separated "TEAMID.bundle.id" values for /.well-known/apple-app-site-association. Empty answers 404. */
+    APPLE_APP_IDS: z
+      .string()
+      .optional()
+      .transform((v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean))
+      .refine((ids) => ids.every((id) => /^[A-Z0-9]{10}\.[A-Za-z0-9.-]{1,155}$/.test(id)), 'each value must look like "ABCDE12345.online.qirsh.wallet"'),
+    /** APNs token auth. Push is on only when all three are set; otherwise it is a quiet no-op. */
+    APNS_KEY_ID: optionalStr,
+    APNS_TEAM_ID: optionalStr,
+    APNS_KEY_PATH: optionalStr,
+    /** The apns-topic (bundle id) per app. */
+    APNS_TOPIC_BUSINESS: z.string().trim().min(1).default("online.qirsh.business"),
+    APNS_TOPIC_WALLET: z.string().trim().min(1).default("online.qirsh.wallet"),
   });
 
 /** Every environment variable the server reads (docs/configuration.md must document each one). */
@@ -271,6 +285,16 @@ export interface Config {
   forwarder: ForwarderConfig;
   wallet: WalletConfig;
   site: SiteConfig;
+  apps: AppsConfig;
+}
+
+/** The Qirsh iOS apps: universal links and push. */
+export interface AppsConfig {
+  /** "TEAMID.bundle.id" values served in the apple-app-site-association file. Empty: the file answers 404. */
+  appleAppIds: string[];
+  /** Present only when APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY_PATH are all set. The key is read from disk at start. */
+  apns?: { keyId: string; teamId: string; keyPath: string };
+  apnsTopics: { business: string; wallet: string };
 }
 
 /** The payer wallet (PAYER_WALLET): store credit from overpayments. */
@@ -413,6 +437,14 @@ export function loadConfig(
       feeWalletMinSun: parseAmount(env.FEE_WALLET_MIN_TRX, 6),
     },
     wallet: { enabled: env.PAYER_WALLET, withdrawFee: env.WALLET_WITHDRAW_FEE },
+    apps: {
+      appleAppIds: env.APPLE_APP_IDS,
+      apns:
+        env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_KEY_PATH
+          ? { keyId: env.APNS_KEY_ID, teamId: env.APNS_TEAM_ID, keyPath: env.APNS_KEY_PATH }
+          : undefined,
+      apnsTopics: { business: env.APNS_TOPIC_BUSINESS, wallet: env.APNS_TOPIC_WALLET },
+    },
     site: {
       landingPage: env.LANDING_PAGE,
       legalPages: env.LEGAL_PAGES,

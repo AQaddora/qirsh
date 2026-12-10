@@ -158,14 +158,24 @@ export class UserService {
 
   // ---------- sessions ----------
 
-  async login(email: string, password: string): Promise<{ token: string; user: UserRow } | undefined> {
+  /** Checks an email and password without opening a session. Same timing whether or not the account exists. */
+  async verifyCredentials(email: string, password: string): Promise<UserRow | undefined> {
     const user = this.getByEmail(email);
     if (!user || user.disabled) {
       dummyHash ??= hashPassword("not-a-real-password");
       await verifyPassword(password, await dummyHash);
       return undefined;
     }
-    if (!(await verifyPassword(password, user.password_hash))) return undefined;
+    return (await verifyPassword(password, user.password_hash)) ? user : undefined;
+  }
+
+  touchLogin(userId: string) {
+    this.db.prepare("UPDATE users SET last_login_at=? WHERE id=?").run(this.now(), userId);
+  }
+
+  async login(email: string, password: string): Promise<{ token: string; user: UserRow } | undefined> {
+    const user = await this.verifyCredentials(email, password);
+    if (!user) return undefined;
     const token = randomBytes(32).toString("base64url");
     const now = this.now();
     this.db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now);
@@ -191,7 +201,14 @@ export class UserService {
     if (token) this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
   }
 
+  /** Ends every dashboard session and every app device of a user (disable, password change or reset). */
   revokeSessions(userId: string) {
     this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+    const now = this.now();
+    this.db.prepare("DELETE FROM app_access_tokens WHERE device_id IN (SELECT id FROM app_devices WHERE user_id = ?)").run(userId);
+    this.db.prepare("DELETE FROM app_push_tokens WHERE device_id IN (SELECT id FROM app_devices WHERE user_id = ?)").run(userId);
+    this.db
+      .prepare("UPDATE app_devices SET revoked_at = ?, refresh_hash = NULL, reauth_until = NULL WHERE user_id = ? AND revoked_at IS NULL")
+      .run(now, userId);
   }
 }

@@ -114,6 +114,21 @@ Overpayments become store credit the customer can spend at the next checkout or 
 | `PAYER_WALLET` | `true` | Credit overpayments to the payer's balance, serve `/wallet`, offer **Pay from your wallet balance** on checkouts and the **Refunds** tab in the dashboard. `false` turns all of that off |
 | `WALLET_WITHDRAW_FEE` | `3` | Network fee a withdrawal costs the customer, in token units (for example `2.5`). It stays with the store, which burns the TRX. The transfer's fee limit is `SWEEP_FEE_LIMIT_TRX` |
 
+## Qirsh apps
+
+All optional. See the [App API](app-api.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `APPLE_APP_IDS` | | Comma-separated app ids (`TEAMID.bundle.id`), for example `32TFJ9ARXT.online.qirsh.wallet,32TFJ9ARXT.online.qirsh.business`. Served at `/.well-known/apple-app-site-association`, each with the path `/pay/*`, so checkout links open in the app. iOS picks the first installed app in the list. Empty answers `404` there |
+| `APNS_KEY_ID` | | Key id of the APNs auth key (`.p8`) from the Apple developer account |
+| `APNS_TEAM_ID` | | Apple developer team id that owns the key |
+| `APNS_KEY_PATH` | | Path to the `.p8` file. Read once at start. Keep it readable by the server only |
+| `APNS_TOPIC_BUSINESS` | `online.qirsh.business` | Bundle id of Qirsh Business, sent as `apns-topic` |
+| `APNS_TOPIC_WALLET` | `online.qirsh.wallet` | Bundle id of Qirsh Wallet, sent as `apns-topic` |
+
+Push is on only when `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY_PATH` are all set. If any of them is missing, push is a quiet no-op: the apps can still register their tokens, and nothing is sent or logged. Notifications carry no amounts and no addresses.
+
 ## Landing and legal pages
 
 | Variable | Default | Description |

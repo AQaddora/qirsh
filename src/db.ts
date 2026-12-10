@@ -339,6 +339,59 @@ const MIGRATIONS: string[] = [
   -- Credit taken from the payer's wallet for this invoice. amount_due is what is still expected on-chain.
   ALTER TABLE invoices ADD COLUMN wallet_applied INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- app-devices (v9 after the payer wallet; every statement is IF NOT EXISTS, so a renumbering at a merge can replay it).
+  -- A phone signed in to the Qirsh apps. The device holds a P-256 key in its Secure Enclave; only the public key is
+  -- here. Refreshing needs a signature with that key, so a copied refresh token is useless without the phone.
+  CREATE TABLE IF NOT EXISTS app_devices (
+    id                 TEXT PRIMARY KEY,
+    user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name               TEXT NOT NULL,
+    platform           TEXT NOT NULL,
+    app                TEXT NOT NULL CHECK (app IN ('business','wallet')),
+    public_key         TEXT NOT NULL,           -- base64 DER (SPKI), public
+    refresh_hash       TEXT,                    -- sha256 of the current refresh token
+    refresh_expires_at INTEGER,
+    reauth_until       INTEGER,
+    created_at         INTEGER NOT NULL,
+    last_used_at       INTEGER,
+    revoked_at         INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_app_devices_user ON app_devices(user_id, revoked_at);
+
+  CREATE TABLE IF NOT EXISTS app_access_tokens (
+    token_hash TEXT PRIMARY KEY,
+    device_id  TEXT NOT NULL REFERENCES app_devices(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_app_access_device ON app_access_tokens(device_id);
+
+  -- Single-use refresh nonces, valid 2 minutes.
+  CREATE TABLE IF NOT EXISTS app_nonces (
+    nonce      TEXT PRIMARY KEY,
+    device_id  TEXT NOT NULL REFERENCES app_devices(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_app_nonces_device ON app_nonces(device_id);
+
+  -- APNs device tokens. Removed with the device.
+  CREATE TABLE IF NOT EXISTS app_push_tokens (
+    device_id   TEXT PRIMARY KEY REFERENCES app_devices(id) ON DELETE CASCADE,
+    apns_token  TEXT NOT NULL,
+    environment TEXT NOT NULL CHECK (environment IN ('sandbox','production')),
+    topics      TEXT NOT NULL,                  -- JSON array of event types
+    updated_at  INTEGER NOT NULL
+  );
+
+  -- One notification per invoice, event and amount seen, so a restart or a repeated event never pushes twice.
+  CREATE TABLE IF NOT EXISTS app_push_sent (
+    invoice_id TEXT NOT NULL,
+    event      TEXT NOT NULL,
+    ref        TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (invoice_id, event, ref)
+  );
+  `,
 ];
 
 /** Schema version this build migrates to. */
