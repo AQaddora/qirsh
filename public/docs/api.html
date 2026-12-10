@@ -25,13 +25,13 @@
 </header>
 <details class="side-mobile"><summary>Documentation menu</summary><nav aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
 <p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
-<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li><li><a href="/docs/app-api">App API</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav></details>
 <div class="docs-layout">
   <nav class="side" aria-label="Documentation"><p class="side-group">Start here</p><ul><li><a href="/docs">Overview</a></li><li><a href="/docs/concepts">Concepts</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
 <p class="side-group">Run a gateway</p><ul><li><a href="/docs/hosting">Hosting</a></li><li><a href="/docs/configuration">Configuration</a></li><li><a href="/docs/operator-guide">Operator guide</a></li><li><a href="/docs/network-fees">Network fees</a></li></ul>
-<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li></ul>
+<p class="side-group">Integrate a store</p><ul><li><a href="/docs/integration">Integration guide</a></li><li><a href="/docs/api" aria-current="page">API reference</a></li><li><a href="/docs/webhooks">Webhooks</a></li><li><a href="/docs/sdk">Node SDK</a></li><li><a href="/docs/testing">Testing</a></li><li><a href="/docs/app-api">App API</a></li></ul>
 <p class="side-group">Help</p><ul><li><a href="/docs/faq">FAQ</a></li><li><a href="/docs/troubleshooting">Troubleshooting</a></li></ul>
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
@@ -172,6 +172,10 @@
 </tr>
 <tr>
 <td>Dashboard sign-in</td>
+<td>10 per minute</td>
+</tr>
+<tr>
+<td>App sign-in and refresh (<code>/app/v1/login</code>, <code>/app/v1/token</code>)</td>
 <td>10 per minute</td>
 </tr>
 </tbody></table>
@@ -685,6 +689,11 @@
 </tr>
 <tr>
 <td><code>GET</code></td>
+<td><code>/.well-known/apple-app-site-association</code></td>
+<td>Universal links for Qirsh Wallet, from <code>APPLE_APP_IDS</code>. <code>404</code> while that is empty</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
 <td><code>/health</code></td>
 <td>Watcher and sweeper health (below)</td>
 </tr>
@@ -736,9 +745,12 @@
   &quot;amount_received&quot;: &quot;0&quot;,
   &quot;amount_detected&quot;: &quot;0&quot;,
   &quot;amount_remaining&quot;: &quot;49.907423&quot;,
-  &quot;server_time&quot;: &quot;2026-12-04T07:01:10.000Z&quot;
+  &quot;server_time&quot;: &quot;2026-12-04T07:01:10.000Z&quot;,
+  &quot;tron_network&quot;: &quot;mainnet&quot;,
+  &quot;token_contract&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
+  &quot;token_decimals&quot;: 6
 }</code></pre></div>
-<p><code>success_url</code> is only filled in once the invoice is paid. In forwarder mode <code>amount_detected</code> includes unconfirmed transfers and <code>amount_remaining</code> is what is still missing. <code>network_fee</code> is <code>{ &quot;amount&quot;: &quot;1.5&quot; }</code> only when the customer pays the fee (it is part of <code>amount_due</code>, and the checkout shows it as a separate line); otherwise <code>null</code>. The collector address is never shown to the payer.</p>
+<p><code>success_url</code> is only filled in once the invoice is paid. In forwarder mode <code>amount_detected</code> includes unconfirmed transfers and <code>amount_remaining</code> is what is still missing. <code>network_fee</code> is <code>{ &quot;amount&quot;: &quot;1.5&quot; }</code> only when the customer pays the fee (it is part of <code>amount_due</code>, and the checkout shows it as a separate line); otherwise <code>null</code>. The collector address is never shown to the payer. <code>tron_network</code>, <code>token_contract</code> and <code>token_decimals</code> let a wallet app check the network and token before it builds the transfer.</p>
 <h3 id="get-health"><a class="anchor" href="#get-health" aria-hidden="true" tabindex="-1">#</a><code>GET /health</code></h3>
 <div class="code" data-lang="json"><pre><code class="language-json">{
   &quot;ok&quot;: true,
@@ -754,6 +766,7 @@
 <p>Status <code>200</code> while the chain watcher works, <code>503</code> when polling has been failing for more than 5 poll intervals (at least 2 minutes). <code>last_error</code> says why. The HTTP status depends on the watcher only. In forwarder mode the <code>sweeper</code> counts show queued, in-flight, failed and held sweeps.</p>
 <h2 id="the-dashboard-api"><a class="anchor" href="#the-dashboard-api" aria-hidden="true" tabindex="-1">#</a>The dashboard API</h2>
 <p><code>/dashboard/api/*</code> is the dashboard&#39;s own API. It uses the <code>tg_session</code> cookie from <code>POST /dashboard/api/login</code>, and every request that changes something must also send the header <code>X-Qirsh-CSRF: 1</code> (else <code>403 csrf</code>). It changes with the dashboard. Don&#39;t build store integrations on it. Use <code>/api/v1</code> with an API key.</p>
+<p>The Qirsh iOS apps have their own API at <code>/app/v1</code>. See the <a href="/docs/app-api">App API</a>.</p>
 <p>The routes below are documented because operators script them or meet their errors in the dashboard. Paths are relative to <code>/dashboard/api</code>. <code>/admin/*</code> routes answer <code>403</code> to members.</p>
 <h3 id="password-re-entry"><a class="anchor" href="#password-re-entry" aria-hidden="true" tabindex="-1">#</a>Password re-entry</h3>
 <p>Dangerous actions need the signed-in user to have re-entered their password in the last 5 minutes:</p>
