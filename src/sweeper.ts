@@ -80,7 +80,7 @@ export interface HeldAddress {
   destination: string;
   customer_ref: string | null;
   invoice_id: string | null;
-  /** Base units still at the address by the books (or the lens, whichever is larger). */
+  /** Base units still at the address by the books (received minus swept). */
   held: number;
   sweep_status: SweepStatus | null;
   sweep_error: string | null;
@@ -470,19 +470,20 @@ export class Sweeper {
     const invoices = this.db
       .prepare(
         `SELECT * FROM invoices WHERE project_id = ? AND deposit_mode = 'forwarder' AND deposit_address_id IS NULL
-           AND status IN ('paid','expired') AND (amount_received > amount_swept OR deposit_balance > 0)
+           AND status IN ('paid','expired') AND amount_received > amount_swept
            AND COALESCE(sweep_status, '') <> 'swept' ORDER BY created_at`,
       )
       .all(projectId) as InvoiceRow[];
     const addresses = this.db
       .prepare(
         `SELECT d.*, (SELECT COUNT(*) FROM sweep_txs s WHERE s.deposit_address_id = d.id AND s.status = 'success') AS sweeps FROM deposit_addresses d
-         WHERE d.project_id = ? AND (d.amount_received > d.amount_swept OR d.deposit_balance > 0) ORDER BY d.created_at`,
+         WHERE d.project_id = ? AND d.amount_received > d.amount_swept ORDER BY d.created_at`,
       )
       .all(projectId) as (SweepUnit & { customer_ref: string; deployed: number; sweeps: number })[];
     const out: HeldAddress[] = [];
+    // From the books only: the lens balance lags a sweep by a tick, and a stale one must never start a second sweep.
     for (const inv of invoices) {
-      const held = Math.max(inv.amount_received - inv.amount_swept, inv.deposit_balance);
+      const held = inv.amount_received - inv.amount_swept;
       if (held <= 0) continue;
       out.push({
         kind: "invoice",
@@ -499,7 +500,7 @@ export class Sweeper {
       });
     }
     for (const d of addresses) {
-      const held = Math.max(d.amount_received - d.amount_swept, d.deposit_balance);
+      const held = d.amount_received - d.amount_swept;
       if (held <= 0) continue;
       out.push({
         kind: "address",

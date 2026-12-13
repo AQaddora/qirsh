@@ -1486,7 +1486,7 @@ describe("forwarder mode: deposit addresses of the previous contract version", (
 
     const db = openDatabase(path);
     expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(7);
+    expect(SCHEMA_VERSION).toBe(8);
     expect(db.prepare("SELECT forwarder_version, fee_amount, fee_paid, fee_payer, fee_collector FROM invoices WHERE id = 'inv_fwd'").get()).toEqual({
       forwarder_version: 1,
       fee_amount: 0,
@@ -1794,6 +1794,7 @@ describe("forwarder mode: customer addresses", () => {
     expect(held.addresses).toMatchObject([{ kind: "address", id: dep, customer_ref: "cust-1", held: "25", previous_wallet: false }]);
 
     // Attaching it to a later invoice of the same customer is outside that invoice's window: it needs force.
+    t.clock.now += 10 * MIN;
     const { body: b } = await t.createInvoice({ amount: "25", customer_ref: "cust-1" });
     expect(b.pay_address).toBe(a.pay_address);
     const tid = unmatched.data[0].id;
@@ -1964,6 +1965,7 @@ describe("forwarder mode: deferred sweeping and payouts", () => {
 
   it("the fee wallet card shows staked resources and what a sweep really costs", async () => {
     const t = await deferred();
+    t.chain.energyPerDeploy = 30_000;
     const { body: a } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
     t.chain.pay(a, "50");
     await cycle(t);

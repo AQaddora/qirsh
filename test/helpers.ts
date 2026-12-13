@@ -95,8 +95,8 @@ export class FakeChain implements TransferSource, ForwarderChain {
   feeLensCalls = 0;
   /** Forwarder clones that exist on chain (the first successful sweep of an address deploys it). */
   deployedClones = new Set<string>();
-  /** Energy a sweep that also deploys the clone uses on top of a flush. */
-  energyPerDeploy = 30_000;
+  /** Energy a sweep that also deploys the clone uses on top of a flush (0 keeps older tests' numbers). */
+  energyPerDeploy = 0;
   /** Staked energy (and its limit) the fee wallet reports. */
   stakedEnergy = 0;
 
