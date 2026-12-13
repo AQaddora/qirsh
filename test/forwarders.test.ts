@@ -56,6 +56,7 @@ async function withAdmin(env: Record<string, string> = {}) {
     get: (url: string) => t.app.inject({ method: "GET", url: `/dashboard/api${url}`, headers }),
     post: (url: string, payload?: object) => t.app.inject({ method: "POST", url: `/dashboard/api${url}`, headers, payload }),
     patch: (url: string, payload: object) => t.app.inject({ method: "PATCH", url: `/dashboard/api${url}`, headers, payload }),
+    put: (url: string, payload: object) => t.app.inject({ method: "PUT", url: `/dashboard/api${url}`, headers, payload }),
   });
   async function createProject(extra: Record<string, unknown> = {}) {
     const res = await dash(admin).post("/admin/projects", {
