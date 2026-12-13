@@ -4,6 +4,19 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ## Unreleased
 
+### Added
+
+- Forwarder mode: **customer addresses** (opt-in per project). An invoice created with the new optional `customer_ref` gets that customer's reusable deposit address. Its first sweep deploys the contract and later sweeps only flush it. Customer addresses carry no network fee. At most one invoice is open at an address; a second one gets its own per-invoice address. Money that arrives with no open invoice is an unmatched receipt, held until an operator attaches it, sweeps it or a payout takes it. After a wallet change, old customer addresses still sweep only to the old wallet and are marked on the new *Payouts* tab.
+- Forwarder mode: **deferred sweeping and payouts** (`sweep_policy: deferred`, opt-in per project). Invoices are marked paid at the same confirmations, but funds stay at their addresses until a payout. The *Payouts* tab shows what is held per address and a **Pay out** button (password re-entry and an activity row). A payout sweeps every held address, one transaction each, and reports the TRX each one cost from the receipts, with the token value at the operator's TRX price for display. Optional automatic payouts at a held total or address count.
+- Admin → *Fee wallet*: staked and delegated energy and bandwidth, energy available now, the average energy per sweep, the TRX a sweep burns with and without staked energy, and separate averages for first sweeps (deploy and flush) and flush-only sweeps.
+- API, additive only: `customer_ref` on invoice create and on the invoice, `forwarder.address_scope`, `customer_address` on transfers, `deployed` and `payout_id` on sweep transactions, and the dashboard routes `GET /held`, `POST /payouts`, `GET /payouts/:id` and `POST /deposit-addresses/:id/sweep`.
+- CLI: `recover-forwarder --project <id> --customer <ref>` derives and flushes a customer address without the database.
+- Docs: measured Nile costs for a first customer sweep, a flush-only sweep and a payout, and a note on energy rental.
+
+### Changed
+
+- Database migration 8: `deposit_addresses` and `payouts` tables, new project and invoice columns, and `sweep_txs` rows that belong to an invoice or a customer address. Projects that do not turn the new settings on behave as before.
+
 ## 0.1.0 - 2026-12-06
 
 First public release. Tested on the Nile testnet from a phone: exact, partial, over- and fee-paid payments in forwarder mode, and unique amounts.

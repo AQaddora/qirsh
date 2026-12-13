@@ -10,7 +10,7 @@ In scope:
 - forging or replaying webhooks;
 - leaking the API key, the webhook secret or the fee-payer key;
 - any way for a wallet phrase or private key generated in the dashboard to reach the server, a log or a request;
-- performing a dangerous dashboard action (wallet, network, mode, disabling, secret rotation, last API key, user role or password) without a fresh password or without an audit entry;
+- performing a dangerous dashboard action (wallet, network, mode, customer addresses, sweep policy, payout, disabling, secret rotation, last API key, user role or password) without a fresh password or without an audit entry;
 - XSS on the checkout or dashboard, or bypassing auth;
 - anything that lets the fee-payer key, the server or a third party move funds from a deposit address to anywhere but the project wallet (and, when the address has a sweep fee, its bound fee collector);
 - anything that takes more than the sweep fee bound into a deposit address, takes it more than once, or sends it anywhere but the bound fee collector;
@@ -58,7 +58,8 @@ The server never receives, stores or logs the phrase or the key. It receives onl
 
 These actions need the signed-in user to have re-entered their password in the last 5 minutes:
 
-- changing a project's wallet, network or deposit mode, or disabling it;
+- changing a project's wallet, network or deposit mode, turning customer addresses on or off, changing its sweep policy, or disabling it;
+- starting a payout (it spends the fee wallet's TRX and moves held funds, each to the wallet bound into its address);
 - rotating a webhook secret, or revoking a project's last active API key;
 - changing a user's role, disabling a user, or resetting a user's password.
 

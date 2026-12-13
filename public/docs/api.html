@@ -378,7 +378,8 @@
   &quot;version&quot;: 2,
   &quot;collector&quot;: &quot;TCo11ector...&quot;,
   &quot;fee_token&quot;: &quot;TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&quot;,
-  &quot;fee_units&quot;: &quot;1500000&quot;
+  &quot;fee_units&quot;: &quot;1500000&quot;,
+  &quot;address_scope&quot;: &quot;invoice&quot;
 }</code></pre></div>
 <div class="table-wrap"><table>
 <thead>
@@ -389,7 +390,11 @@
 </thead>
 <tbody><tr>
 <td><code>factory</code>, <code>destination</code>, <code>salt</code></td>
-<td>The factory, the project wallet the address pays out to, and the salt derived from the invoice id</td>
+<td>The factory, the project wallet the address pays out to, and the salt. The salt comes from the invoice id, or from the project id and <code>customer_ref</code> for a customer address</td>
+</tr>
+<tr>
+<td><code>address_scope</code></td>
+<td><code>invoice</code>: the address was made for this invoice. <code>customer</code>: it is the customer&#39;s reusable address (see <a href="/docs/concepts#customer-addresses-and-payouts">customer addresses</a>). Older clients can ignore it</td>
 </tr>
 <tr>
 <td><code>version</code></td>
@@ -457,8 +462,14 @@
 <td>string</td>
 <td><code>en</code> or <code>ar</code></td>
 </tr>
+<tr>
+<td><code>customer_ref</code></td>
+<td>string</td>
+<td>Optional. A stable id for the customer in your store, 1 to 128 printable ASCII characters, no space at either end. Use an opaque id, not an email. Echoed on the invoice. When the project has customer addresses on (forwarder mode), the invoice gets that customer&#39;s reusable deposit address</td>
+</tr>
 </tbody></table>
 </div>
+<p>With customer addresses on, a customer has at most one open invoice at their address. A second invoice for the same <code>customer_ref</code> while the first can still be paid (pending, confirming, or expired less than an hour ago) is still created, with <code>201</code>, but with its own per-invoice address (<code>forwarder.address_scope: &quot;invoice&quot;</code>). Nothing is refused, so checkout never breaks, and no payment can be matched to the wrong invoice.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl -X POST https://pay.example.com/api/v1/invoices \
   -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
@@ -551,7 +562,8 @@
     }
   ]
 }</code></pre></div>
-<p><code>asset</code> is the token contract, or <code>TRX</code>. <code>reason</code> is <code>paid</code> (the payment that settled the invoice), <code>stray</code> (a partial, late or extra balance), <code>manual</code> (<strong>Sweep now</strong>) or <code>recover</code> (TRX or another token sent by mistake). <code>status</code> is <code>signed</code>, <code>broadcast</code>, <code>success</code>, <code>failed</code> or <code>dropped</code>. <code>amount_expected</code>, <code>amount_moved</code> and <code>fee_taken</code> are strings in base units (6 decimals for USDT). <code>amount_moved</code> is everything that left the address; <code>fee_taken</code> is the part of it that went to the fee collector (<code>&quot;0&quot;</code> when no fee was taken, <code>null</code> until the transaction is resolved). <code>fee_trx</code> and <code>energy_used</code> are null until the transaction is resolved.</p>
+<p><code>deployed</code> is <code>true</code> when the transaction also deployed the forwarder contract (the first sweep of an address), <code>false</code> when it only flushed it, and <code>null</code> when unknown (older rows). <code>payout_id</code> names the payout that sent it, or <code>null</code>. For an invoice at a customer address the list shows every sweep of that address, so it can include sweeps of the customer&#39;s other invoices.</p>
+<p><code>asset</code> is the token contract, or <code>TRX</code>. <code>reason</code> is <code>paid</code> (the payment that settled the invoice), <code>stray</code> (a partial, late or extra balance), <code>manual</code> (<strong>Sweep now</strong>), <code>payout</code> (a payout) or <code>recover</code> (TRX or another token sent by mistake). <code>status</code> is <code>signed</code>, <code>broadcast</code>, <code>success</code>, <code>failed</code> or <code>dropped</code>. <code>amount_expected</code>, <code>amount_moved</code> and <code>fee_taken</code> are strings in base units (6 decimals for USDT). <code>amount_moved</code> is everything that left the address; <code>fee_taken</code> is the part of it that went to the fee collector (<code>&quot;0&quot;</code> when no fee was taken, <code>null</code> until the transaction is resolved). <code>fee_trx</code> and <code>energy_used</code> are null until the transaction is resolved.</p>
 <h2 id="stats"><a class="anchor" href="#stats" aria-hidden="true" tabindex="-1">#</a>Stats</h2>
 <p><code>GET /api/v1/stats</code></p>
 <div class="code" data-lang="json"><pre><code class="language-json">{
@@ -568,7 +580,7 @@
 <h2 id="transfers"><a class="anchor" href="#transfers" aria-hidden="true" tabindex="-1">#</a>Transfers</h2>
 <h3 id="list-transfers"><a class="anchor" href="#list-transfers" aria-hidden="true" tabindex="-1">#</a>List transfers</h3>
 <p><code>GET /api/v1/transfers</code></p>
-<p>The last 100 token transfers seen to the project&#39;s current wallet, plus any transfer that settled one of its invoices. <code>?unmatched=true</code> returns only confirmed transfers that matched no invoice (wrong amount, too late, or a second payment).</p>
+<p>The last 100 token transfers seen to the project&#39;s current wallet, plus any transfer that settled one of its invoices, plus every transfer to its customer addresses. <code>?unmatched=true</code> returns only confirmed transfers that matched no invoice (wrong amount, too late, a second payment, or money sent to a customer address with no open invoice). Each row has <code>customer_address</code>: <code>{ &quot;id&quot;: &quot;dep_...&quot;, &quot;customer_ref&quot;: &quot;cust-81&quot; }</code> when it arrived at a customer address, else <code>null</code>.</p>
 <div class="code" data-lang="bash"><pre><code class="language-bash">curl &quot;https://pay.example.com/api/v1/transfers?unmatched=true&quot; -H &quot;Authorization: Bearer $QIRSH_API_KEY&quot;</code></pre></div>
 <div class="code" data-lang="json"><pre><code class="language-json">{
   &quot;object&quot;: &quot;list&quot;,
@@ -919,6 +931,66 @@
 <p>The log never stores secrets. It refuses any value shaped like a private key, an API key or a webhook secret. Entries are kept until the operator deletes them from the database.</p>
 <h3 id="network-fee-settings"><a class="anchor" href="#network-fee-settings" aria-hidden="true" tabindex="-1">#</a>Network fee settings</h3>
 <p><code>PATCH /projects/:pid/settings</code> and <code>PATCH /admin/projects/:pid</code> take <code>sweep_fee</code> (a decimal string, or <code>null</code> to follow <code>SWEEP_FEE_DEFAULT</code>) and <code>sweep_fee_payer</code> (<code>merchant</code> or <code>customer</code>) from admins. <code>PUT /admin/settings</code> with <code>{ &quot;trx_usdt_rate&quot;: &quot;0.28&quot; }</code> (or <code>null</code>) sets the TRX price used for the fee recommendation, and <code>GET /admin/forwarder</code> returns the fee wallet status and the per-project fee report. Examples are in <a href="/docs/network-fees#settings">Network fees</a>.</p>
+<h3 id="customer-addresses-deferred-sweeping-and-payouts"><a class="anchor" href="#customer-addresses-deferred-sweeping-and-payouts" aria-hidden="true" tabindex="-1">#</a>Customer addresses, deferred sweeping and payouts</h3>
+<p>Admins set these on <code>PATCH /projects/:pid/settings</code> or <code>PATCH /admin/projects/:pid</code>. Changing <code>customer_addresses</code> or <code>sweep_policy</code> needs a fresh password, like the wallet and the deposit mode, and writes an activity row.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Values</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>customer_addresses</code></td>
+<td><code>true</code>, <code>false</code> (default)</td>
+<td>Invoices created with <code>customer_ref</code> reuse that customer&#39;s deposit address</td>
+</tr>
+<tr>
+<td><code>sweep_policy</code></td>
+<td><code>immediate</code> (default), <code>deferred</code></td>
+<td><code>deferred</code>: paid funds stay at their deposit addresses until a payout. Invoices are still marked paid at the same confirmations</td>
+</tr>
+<tr>
+<td><code>auto_payout_amount</code></td>
+<td>decimal string or <code>null</code></td>
+<td>Deferred only: start a payout by itself when this much is held</td>
+</tr>
+<tr>
+<td><code>auto_payout_addresses</code></td>
+<td>1 to 10000, or <code>null</code></td>
+<td>Deferred only: start a payout by itself when this many addresses hold funds</td>
+</tr>
+</tbody></table>
+</div>
+<p>The project object carries the same four fields. Members of the project can use the routes below.</p>
+<p><code>GET /projects/:pid/held</code> lists what is held: each address with funds by the books (<code>kind</code> is <code>invoice</code> or <code>address</code>), its <code>customer_ref</code>, <code>held</code>, whether its next sweep is flush only (<code>deployed</code>), whether it is bound to a wallet the project no longer uses (<code>previous_wallet</code>), and whether a payout would sweep it (<code>eligible</code>). It also gives <code>total_held</code>, <code>payout_total</code>, <code>payout_addresses</code>, an estimate from measured sweeps (<code>payout_estimate_trx</code>, and <code>payout_estimate_value</code> in the token at the operator&#39;s TRX price), the running payout and the recent ones.</p>
+<p><code>POST /projects/:pid/payouts</code> starts a payout. It needs a fresh password and writes <code>project.payout_started</code> to the activity log. It answers <code>201</code> with the payout, <code>409 payout_running</code> while one runs, or <code>409 nothing_held</code>. A payout queues one sweep per eligible address. Each goes to the wallet bound into that address, through the normal checks.</p>
+<p><code>GET /projects/:pid/payouts/:id</code> returns the report, from receipts:</p>
+<div class="code" data-lang="json"><pre><code class="language-json">{
+  &quot;id&quot;: &quot;pay_8f2kq0x1m4n7b3c5&quot;,
+  &quot;object&quot;: &quot;payout&quot;,
+  &quot;status&quot;: &quot;done&quot;,
+  &quot;trigger&quot;: &quot;manual&quot;,
+  &quot;actor_email&quot;: &quot;admin@example.com&quot;,
+  &quot;addresses_planned&quot;: 2,
+  &quot;amount_held&quot;: &quot;75&quot;,
+  &quot;swept&quot;: 2,
+  &quot;in_flight&quot;: 0,
+  &quot;amount_moved&quot;: &quot;75&quot;,
+  &quot;total_fee_trx&quot;: &quot;18.6&quot;,
+  &quot;total_energy&quot;: 171000,
+  &quot;fee_per_address_trx&quot;: &quot;9.3&quot;,
+  &quot;total_fee_value&quot;: &quot;5.208&quot;,
+  &quot;fee_per_address_value&quot;: &quot;2.604&quot;,
+  &quot;addresses&quot;: [
+    { &quot;address&quot;: &quot;TQ5k...&quot;, &quot;customer_ref&quot;: &quot;cust-81&quot;, &quot;status&quot;: &quot;success&quot;, &quot;deployed&quot;: false, &quot;transactions&quot;: 1,
+      &quot;tx_urls&quot;: [&quot;https://tronscan.org/#/transaction/3f0e...&quot;], &quot;amount_moved&quot;: &quot;50&quot;, &quot;fee_trx&quot;: &quot;7.4&quot;, &quot;energy_used&quot;: 68000 }
+  ]
+}</code></pre></div>
+<p><code>total_fee_value</code> and <code>fee_per_address_value</code> use the operator&#39;s TRX price and are <code>null</code> without one. They are for display only: nothing is deducted from the merchant&#39;s funds.</p>
+<p><code>POST /projects/:pid/deposit-addresses/:id/sweep</code> is <strong>Sweep now</strong> for one customer address, for example for an unmatched receipt. <code>{ &quot;force&quot;: true }</code> ignores the minimum (admins only).</p>
+<p><code>GET /admin/forwarder</code> adds, per network, <code>sweep_costs</code> (average TRX and energy of recent sweeps that deployed the address, and of flush-only sweeps), and on <code>fee_wallet</code>: <code>resources</code> (energy and bandwidth limits and use, TRX staked and delegated in and out) and <code>effective_cost</code> (average energy per sweep, the TRX it burns without energy, what the next sweep burns with the energy available now, and how many sweeps a day the staked energy pays for).</p>
 
     <nav class="pager" aria-label="Previous and next page">
       <a class="pager-prev" href="/docs/integration"><span>Previous</span>Integration guide</a>

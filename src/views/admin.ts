@@ -177,7 +177,7 @@ export function adminPage(config: Config) {
             <ul class="checks-list" id="forwarder-checks"></ul>
             <dl class="kv" id="forwarder-kv"></dl>
             <p class="note small" id="forwarder-notice"></p>
-            <p class="dim small">On Nile a sweep cost the fee wallet about 11 to 14 TRX without staked energy (the first sweep of an address also deploys it). A returning customer's address and deferred payouts cut that: see the cost table in the docs. Small balances that did not pay an invoice are held at their address until someone presses <b>Sweep now</b>.</p>
+            <p class="dim small">Measured on Nile without staked energy, a sweep cost the fee wallet 7.3 TRX for a new address without a fee, about 11 TRX with a fee, and 2.9 TRX for a returning customer's address (flush only). See the cost table in the docs. Small balances that did not pay an invoice are held at their address until someone presses <b>Sweep now</b>.</p>
             <div class="fee-settings" id="collect-settings">
               <h4>Addresses and sweeping</h4>
               <p class="dim small" id="collect-note"></p>

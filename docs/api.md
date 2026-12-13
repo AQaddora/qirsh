@@ -163,13 +163,15 @@ Status flow: `pending` becomes `confirming` when a matching transfer appears on-
   "version": 2,
   "collector": "TCo11ector...",
   "fee_token": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
-  "fee_units": "1500000"
+  "fee_units": "1500000",
+  "address_scope": "invoice"
 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `factory`, `destination`, `salt` | The factory, the project wallet the address pays out to, and the salt derived from the invoice id |
+| `factory`, `destination`, `salt` | The factory, the project wallet the address pays out to, and the salt. The salt comes from the invoice id, or from the project id and `customer_ref` for a customer address |
+| `address_scope` | `invoice`: the address was made for this invoice. `customer`: it is the customer's reusable address (see [customer addresses](concepts.md#customer-addresses-and-payouts)). Older clients can ignore it |
 | `version` | Contract generation. `2` for current invoices; `1` for invoices created before sweep fees, which the gateway no longer sweeps (`409 legacy_forwarder`) |
 | `collector`, `fee_token`, `fee_units` | The fee terms bound into the address: the collector, the token the fee is taken in, and the fee in base units as the factory takes it. `null`, `null` and `"0"` for an address without a fee |
 
@@ -201,6 +203,9 @@ For the fulfilment check, compare `amount_paid ?? amount` with your own price fo
 | `cancel_url` | string | `http(s)` URL, up to 2048 characters |
 | `ttl_minutes` | integer | 5 to 1440. Default: the project's invoice lifetime, else `INVOICE_TTL_MINUTES` (30) |
 | `locale` | string | `en` or `ar` |
+| `customer_ref` | string | Optional. A stable id for the customer in your store, 1 to 128 printable ASCII characters, no space at either end. Use an opaque id, not an email. Echoed on the invoice. When the project has customer addresses on (forwarder mode), the invoice gets that customer's reusable deposit address |
+
+With customer addresses on, a customer has at most one open invoice at their address. A second invoice for the same `customer_ref` while the first can still be paid (pending, confirming, or expired less than an hour ago) is still created, with `201`, but with its own per-invoice address (`forwarder.address_scope: "invoice"`). Nothing is refused, so checkout never breaks, and no payment can be matched to the wrong invoice.
 
 ```bash
 curl -X POST https://pay.example.com/api/v1/invoices \
@@ -324,7 +329,9 @@ curl -X POST https://pay.example.com/api/v1/invoices/inv_Luonp2fQ0b8rR1cS9yZ5w08
 }
 ```
 
-`asset` is the token contract, or `TRX`. `reason` is `paid` (the payment that settled the invoice), `stray` (a partial, late or extra balance), `manual` (**Sweep now**) or `recover` (TRX or another token sent by mistake). `status` is `signed`, `broadcast`, `success`, `failed` or `dropped`. `amount_expected`, `amount_moved` and `fee_taken` are strings in base units (6 decimals for USDT). `amount_moved` is everything that left the address; `fee_taken` is the part of it that went to the fee collector (`"0"` when no fee was taken, `null` until the transaction is resolved). `fee_trx` and `energy_used` are null until the transaction is resolved.
+`deployed` is `true` when the transaction also deployed the forwarder contract (the first sweep of an address), `false` when it only flushed it, and `null` when unknown (older rows). `payout_id` names the payout that sent it, or `null`. For an invoice at a customer address the list shows every sweep of that address, so it can include sweeps of the customer's other invoices.
+
+`asset` is the token contract, or `TRX`. `reason` is `paid` (the payment that settled the invoice), `stray` (a partial, late or extra balance), `manual` (**Sweep now**), `payout` (a payout) or `recover` (TRX or another token sent by mistake). `status` is `signed`, `broadcast`, `success`, `failed` or `dropped`. `amount_expected`, `amount_moved` and `fee_taken` are strings in base units (6 decimals for USDT). `amount_moved` is everything that left the address; `fee_taken` is the part of it that went to the fee collector (`"0"` when no fee was taken, `null` until the transaction is resolved). `fee_trx` and `energy_used` are null until the transaction is resolved.
 
 ## Stats
 
@@ -351,7 +358,7 @@ Volumes sum `amount_paid` (or `amount_due` where it is not set) of paid invoices
 
 `GET /api/v1/transfers`
 
-The last 100 token transfers seen to the project's current wallet, plus any transfer that settled one of its invoices. `?unmatched=true` returns only confirmed transfers that matched no invoice (wrong amount, too late, or a second payment).
+The last 100 token transfers seen to the project's current wallet, plus any transfer that settled one of its invoices, plus every transfer to its customer addresses. `?unmatched=true` returns only confirmed transfers that matched no invoice (wrong amount, too late, a second payment, or money sent to a customer address with no open invoice). Each row has `customer_address`: `{ "id": "dep_...", "customer_ref": "cust-81" }` when it arrived at a customer address, else `null`.
 
 ```bash
 curl "https://pay.example.com/api/v1/transfers?unmatched=true" -H "Authorization: Bearer $QIRSH_API_KEY"
@@ -673,3 +680,52 @@ The log never stores secrets. It refuses any value shaped like a private key, an
 ### Network fee settings
 
 `PATCH /projects/:pid/settings` and `PATCH /admin/projects/:pid` take `sweep_fee` (a decimal string, or `null` to follow `SWEEP_FEE_DEFAULT`) and `sweep_fee_payer` (`merchant` or `customer`) from admins. `PUT /admin/settings` with `{ "trx_usdt_rate": "0.28" }` (or `null`) sets the TRX price used for the fee recommendation, and `GET /admin/forwarder` returns the fee wallet status and the per-project fee report. Examples are in [Network fees](network-fees.md#settings).
+
+### Customer addresses, deferred sweeping and payouts
+
+Admins set these on `PATCH /projects/:pid/settings` or `PATCH /admin/projects/:pid`. Changing `customer_addresses` or `sweep_policy` needs a fresh password, like the wallet and the deposit mode, and writes an activity row.
+
+| Field | Values | Meaning |
+|---|---|---|
+| `customer_addresses` | `true`, `false` (default) | Invoices created with `customer_ref` reuse that customer's deposit address |
+| `sweep_policy` | `immediate` (default), `deferred` | `deferred`: paid funds stay at their deposit addresses until a payout. Invoices are still marked paid at the same confirmations |
+| `auto_payout_amount` | decimal string or `null` | Deferred only: start a payout by itself when this much is held |
+| `auto_payout_addresses` | 1 to 10000, or `null` | Deferred only: start a payout by itself when this many addresses hold funds |
+
+The project object carries the same four fields. Members of the project can use the routes below.
+
+`GET /projects/:pid/held` lists what is held: each address with funds by the books (`kind` is `invoice` or `address`), its `customer_ref`, `held`, whether its next sweep is flush only (`deployed`), whether it is bound to a wallet the project no longer uses (`previous_wallet`), and whether a payout would sweep it (`eligible`). It also gives `total_held`, `payout_total`, `payout_addresses`, an estimate from measured sweeps (`payout_estimate_trx`, and `payout_estimate_value` in the token at the operator's TRX price), the running payout and the recent ones.
+
+`POST /projects/:pid/payouts` starts a payout. It needs a fresh password and writes `project.payout_started` to the activity log. It answers `201` with the payout, `409 payout_running` while one runs, or `409 nothing_held`. A payout queues one sweep per eligible address. Each goes to the wallet bound into that address, through the normal checks.
+
+`GET /projects/:pid/payouts/:id` returns the report, from receipts:
+
+```json
+{
+  "id": "pay_8f2kq0x1m4n7b3c5",
+  "object": "payout",
+  "status": "done",
+  "trigger": "manual",
+  "actor_email": "admin@example.com",
+  "addresses_planned": 2,
+  "amount_held": "75",
+  "swept": 2,
+  "in_flight": 0,
+  "amount_moved": "75",
+  "total_fee_trx": "18.6",
+  "total_energy": 171000,
+  "fee_per_address_trx": "9.3",
+  "total_fee_value": "5.208",
+  "fee_per_address_value": "2.604",
+  "addresses": [
+    { "address": "TQ5k...", "customer_ref": "cust-81", "status": "success", "deployed": false, "transactions": 1,
+      "tx_urls": ["https://tronscan.org/#/transaction/3f0e..."], "amount_moved": "50", "fee_trx": "7.4", "energy_used": 68000 }
+  ]
+}
+```
+
+`total_fee_value` and `fee_per_address_value` use the operator's TRX price and are `null` without one. They are for display only: nothing is deducted from the merchant's funds.
+
+`POST /projects/:pid/deposit-addresses/:id/sweep` is **Sweep now** for one customer address, for example for an unmatched receipt. `{ "force": true }` ignores the minimum (admins only).
+
+`GET /admin/forwarder` adds, per network, `sweep_costs` (average TRX and energy of recent sweeps that deployed the address, and of flush-only sweeps), and on `fee_wallet`: `resources` (energy and bandwidth limits and use, TRX staked and delegated in and out) and `effective_cost` (average energy per sweep, the TRX it burns without energy, what the next sweep burns with the energy available now, and how many sweeps a day the staked energy pays for).

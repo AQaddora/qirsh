@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network fees (forwarder mode) · Qirsh docs</title>
-<meta name="description" content="In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, two sweeps that…">
+<meta name="description" content="In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, a sweep cost…">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
@@ -36,7 +36,7 @@
 <p class="side-group">Internals</p><ul><li><a href="/docs/design-forwarders">Forwarder design</a></li></ul></nav>
   <main id="content" class="prose">
 <h1 id="network-fees-forwarder-mode">Network fees (forwarder mode)</h1>
-<p>In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, two sweeps that each deployed the forwarder and paid a fee cost 13.58 and 11.06 TRX. Energy prices change, so check the average in Admin → <em>Fee wallet</em> (see also <a href="/docs/design-forwarders#1111-cost">the cost section of the design document</a>). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.</p>
+<p>In forwarder mode the gateway&#39;s fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, a sweep cost between 2.92 and 13.58 TRX, depending on whether it deployed the address and paid a fee (<a href="#what-a-sweep-costs">What a sweep costs</a>). Energy prices change, so check the averages in Admin → <em>Fee wallet</em> (see also <a href="/docs/design-forwarders#1111-cost">the cost section of the design document</a>). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.</p>
 <p>Unique-amount mode never charges this fee. There is nothing to sweep.</p>
 <p>Fees are off until the operator sets a fee collector address. With no collector, every invoice has <code>network_fee: null</code> and every sweep sends everything to the project wallet, exactly as before.</p>
 <h2 id="how-it-works-in-one-paragraph"><a class="anchor" href="#how-it-works-in-one-paragraph" aria-hidden="true" tabindex="-1">#</a>How it works in one paragraph</h2>
@@ -229,6 +229,66 @@ Content-Type: application/json
 </div>
 <p>The fee is charged once per invoice, not per payment. A customer who pays 20 and then 29.9 to a merchant-pays invoice still pays one fee of 1.5. An overpayment of 60 on the same invoice gives <code>amount_paid: &quot;60&quot;</code> and <code>amount_net: &quot;58.5&quot;</code>.</p>
 <p>With <code>merchant</code>, the customer sees nothing about the fee and the public checkout JSON (<code>/pay/:id/status</code>) carries no collector address. With <code>customer</code>, the checkout JSON carries <code>network_fee: { &quot;amount&quot;: &quot;1.5&quot; }</code> and the page shows the fee line in English and Arabic.</p>
+<h2 id="customer-addresses-carry-no-fee"><a class="anchor" href="#customer-addresses-carry-no-fee" aria-hidden="true" tabindex="-1">#</a>Customer addresses carry no fee</h2>
+<p>With <a href="/docs/concepts#customer-addresses-and-payouts">customer addresses</a> on, an invoice created with <code>customer_ref</code> uses the customer&#39;s reusable address. That address has no fee bound into it: <code>network_fee</code> is <code>null</code> and <code>forwarder.fee_units</code> is <code>&quot;0&quot;</code>, whatever the project&#39;s <code>sweep_fee</code>. A v2 fee is charged at most once over the life of an address, so a reused address could only ever pay it once. Invoices without <code>customer_ref</code>, and the per-invoice address a second open invoice falls back to, keep the project&#39;s fee as before.</p>
+<p>Payout costs are shown in USDT at the operator&#39;s TRX price for information only. Nothing is deducted from the merchant&#39;s funds: the only fee a contract can take is the one bound into the address when it was created.</p>
+<h2 id="what-a-sweep-costs"><a class="anchor" href="#what-a-sweep-costs" aria-hidden="true" tabindex="-1">#</a>What a sweep costs</h2>
+<p>Measured on Nile in December 2026, from the receipts. The energy price was 100 sun, and the fee wallet had no staked energy, so every unit of energy was burned as TRX. Each sweep also paid 0.475 TRX for bandwidth once the free daily bandwidth was used up. The destination wallet already held USDT.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Sweep</th>
+<th>Energy</th>
+<th>TRX</th>
+<th>Transactions (Nile)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Per-invoice address with a 1.5 USDT fee, the first sweep on the instance</td>
+<td>135,800</td>
+<td>13.58</td>
+<td><code>bc64c001082551c20c4d2ac751691398f5aa217644b5baadac006b30f3e97875</code> (free bandwidth)</td>
+</tr>
+<tr>
+<td>Per-invoice address with a 1.5 USDT fee (deploy, fee, flush)</td>
+<td>105,800</td>
+<td>11.055</td>
+<td><code>ffb940a8399532930182f9ffd5129da47ca3b256615be8a140797152a13f685f</code>, <code>86b0f3fe11a56a7adfec158cf1e80fc97c1306674cc076b7938b04f8bb5e48bc</code>, <code>1343e5ff593cfa8270ba970a3281f92e04dd8bc3a42d6e732828ce1fe75df085</code></td>
+</tr>
+<tr>
+<td>New address without a fee (deploy and flush). A customer&#39;s first sweep, or a per-invoice address with no fee</td>
+<td>68,485</td>
+<td>7.3235</td>
+<td><code>7cb1829c8552b402b18fa2ca2686c85b6eed9f514ff522523a90cf5420306ad8</code>, <code>b6c40282c0a2116bfdcd155fe00d1b45d60976744a1be04b9a5b12b85eeac611</code>, <code>cd6a1ae9689d26f35cbae883c722bf08c05f88a2ef6a8499de320c1ab3b103e2</code></td>
+</tr>
+<tr>
+<td>Returning customer (flush only)</td>
+<td>24,457</td>
+<td>2.9207</td>
+<td><code>4b287ed23885cc690067a06e01cca677fbb87faff6944e9e6165c765fae0f566</code>, <code>0789727050ec456cfb50aca1ca4701dfeb8aa3778b52667a87490f2e8507aa90</code></td>
+</tr>
+<tr>
+<td>Deferred payout of 3 addresses (1 returning, 2 new)</td>
+<td>161,427</td>
+<td>17.5677 in total, 5.8559 per address</td>
+<td>the last three rows above with <code>0789…</code>, <code>b6c4…</code> and <code>cd6a…</code></td>
+</tr>
+</tbody></table>
+</div>
+<p>What this means:</p>
+<ul>
+<li>A returning customer&#39;s sweep costs 60% less than the first one (2.92 against 7.32 TRX). The saving is the contract deployment, which only the first sweep pays.</li>
+<li>Most of the gap to the 11.06 TRX per-invoice sweep is the fee transfer to the collector. Customer addresses have no fee, so the operator pays less TRX but collects no USDT for them.</li>
+<li>The first fee-paying sweep on the instance cost 30,000 energy more than the later ones, most likely because it created the collector&#39;s first USDT balance.</li>
+<li>A payout costs the sum of its sweeps. The <em>Payouts</em> tab estimates it from these averages before you press <strong>Pay out</strong>. On Nile the estimate (17.5677 TRX) matched the receipts exactly.</li>
+<li>Deferring does not make a single sweep cheaper. It helps by letting one address collect several payments before one sweep, and by letting you sweep when your staked energy has recovered.</li>
+</ul>
+<p>A 10-address payout was not run on Nile because the test wallets did not hold enough TRX. From the rows above it would cost about 73.2 TRX for 10 new customers and about 29.2 TRX for 10 returning ones.</p>
+<h3 id="batching-flushmany"><a class="anchor" href="#batching-flushmany" aria-hidden="true" tabindex="-1">#</a>Batching (<code>flushMany</code>)</h3>
+<p>The v2 factory already has <code>flushMany</code> for addresses that share their terms, and all customer addresses of one wallet do. A dry run on Nile (no transaction sent) used 48,730 energy to deploy one empty address and 484,927 energy for ten in one <code>flushMany</code>: 48,493 per address, 0.5% less. Batching would save mainly bandwidth, about one transaction&#39;s worth (0.3 to 0.5 TRX) per extra address. It would also lose the per-address receipt and let one bad address fail the whole batch. Payouts therefore send one transaction per address.</p>
+<h3 id="staked-energy-and-energy-rental"><a class="anchor" href="#staked-energy-and-energy-rental" aria-hidden="true" tabindex="-1">#</a>Staked energy and energy rental</h3>
+<p>The fee wallet can stake TRX for energy. Staked energy is used before any TRX is burned, and it recovers over 24 hours. Admin → <em>Fee wallet</em> shows the energy and bandwidth the wallet has (staked, and delegated to it or by it), the energy available now, the average energy per sweep, the TRX a sweep burns without energy, and what the next sweep burns with the energy available now. On Nile, staking gave about 73 energy per TRX per day, so one flush-only sweep a day needed about 335 staked TRX. Mainnet rates differ: check them before you stake.</p>
+<p>Energy rental is a possible future option: some services delegate energy to a wallet for a fee in TRX. Qirsh does not use one. It would need a price source and a new party in the payment path, and the gateway takes no price feed today. An operator can rent energy for the fee wallet by hand: the sweeper uses whatever energy the wallet has.</p>
 <h2 id="rules-and-limits"><a class="anchor" href="#rules-and-limits" aria-hidden="true" tabindex="-1">#</a>Rules and limits</h2>
 <h3 id="smallest-invoice"><a class="anchor" href="#smallest-invoice" aria-hidden="true" tabindex="-1">#</a>Smallest invoice</h3>
 <p>Every forwarder invoice must be at least <code>SWEEP_MIN_AMOUNT</code> (default 1 USDT). With <code>merchant</code>, what is left after the fee must also be worth sweeping: <code>amount - fee</code> must be at least <code>SWEEP_MIN_AMOUNT</code>. Below that, creation answers:</p>
@@ -321,7 +381,7 @@ Content-Type: application/json
     </nav>
     <p class="edit"><a href="https://github.com/AQaddora/qirsh/blob/main/docs/network-fees.md" rel="noopener noreferrer">Edit this page on GitHub</a></p>
   </main>
-  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#how-it-works-in-one-paragraph">How it works in one paragraph</a></li><li><a href="#settings">Settings</a></li><li><a href="#fees-apply-to-new-invoices-only">Fees apply to new invoices only</a></li><li><a href="#invoice-fields">Invoice fields</a></li><li><a href="#worked-examples">Worked examples</a></li><li><a href="#rules-and-limits">Rules and limits</a></li><li><a href="#choosing-a-fee-the-fee-wallet-tab">Choosing a fee: the Fee wallet tab</a></li><li><a href="#invoices-from-before-sweep-fees-v1">Invoices from before sweep fees (v1)</a></li><li><a href="#recovering-an-address-with-a-fee">Recovering an address with a fee</a></li><li><a href="#what-the-store-checks">What the store checks</a></li><li><a href="#who-charges-this-fee">Who charges this fee</a></li></ul></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#how-it-works-in-one-paragraph">How it works in one paragraph</a></li><li><a href="#settings">Settings</a></li><li><a href="#fees-apply-to-new-invoices-only">Fees apply to new invoices only</a></li><li><a href="#invoice-fields">Invoice fields</a></li><li><a href="#worked-examples">Worked examples</a></li><li><a href="#customer-addresses-carry-no-fee">Customer addresses carry no fee</a></li><li><a href="#what-a-sweep-costs">What a sweep costs</a></li><li><a href="#rules-and-limits">Rules and limits</a></li><li><a href="#choosing-a-fee-the-fee-wallet-tab">Choosing a fee: the Fee wallet tab</a></li><li><a href="#invoices-from-before-sweep-fees-v1">Invoices from before sweep fees (v1)</a></li><li><a href="#recovering-an-address-with-a-fee">Recovering an address with a fee</a></li><li><a href="#what-the-store-checks">What the store checks</a></li><li><a href="#who-charges-this-fee">Who charges this fee</a></li></ul></aside>
 </div>
 </body>
 </html>

@@ -1953,6 +1953,51 @@ operator's TRX price (`TRX_USDT_RATE` or the field on that tab), the fee that wo
   v1 invoices and the v5 to v6 migration, config validation and per-network fee keys.
 - `test/flow.test.ts`: `network_fee: null` and `amount_net` in unique-amount mode.
 
+## 12. Customer addresses and deferred payouts
+
+Both settings are opt-in per project and change nothing for a project that leaves them off.
+
+### 12.1 Salt and versioning
+
+A customer address uses the v2 contracts unchanged. Only the 32-byte input salt is new:
+
+```text
+salt = keccak256("Qirsh customer deposit salt v1:" + projectId + "\n" + customerRef)
+```
+
+The invoice domain `TronGate forwarder salt v1:` stays as it is, so the two can never collide. A project id has no newline, so `projectId + "\n" + customerRef` is unambiguous. `customerRef` is 1 to 128 printable ASCII characters without a space at either end.
+
+`FORWARDER_VERSION` is not bumped. The factory, its interface and its own salt hashing (`keccak256(abi.encode(destination, collector, feeToken, fee, salt))`) are the same. A bump would have made every existing v2 invoice legacy for no gain. Each address row stores its full snapshot (`forwarder_factory`, `forwarder_destination`, `forwarder_salt`, `forwarder_version`, fee terms), and sweeps are built from that snapshot only.
+
+### 12.2 No fee on customer addresses
+
+A v2 fee is bound into the address and charged at most once over its life (`feePaid`). A reused address could only collect one fee for many invoices. A per-invoice fee on a shared address would need a v3 contract with a new factory, an audit and a migration. So customer addresses are created with no fee (`collector` and `feeToken` null, `fee` 0). The operator's cost per payment is lower instead (flush only after the first). All customer addresses of one wallet share their terms, which also keeps the factory's `flushMany` open for later.
+
+### 12.3 Matching
+
+- **One open invoice per address.** A partial unique index on `invoices(deposit_address_id)` for `pending` and `confirming` enforces it. The code also treats an address as busy while an invoice there expired unpaid less than `LATE_SETTLEMENT_WINDOW_MS` ago. A busy address is not an error: the new invoice gets a per-invoice address. Stores never see a `409`.
+- **Attribution.** A transfer is attributed to the invoice whose window `[created_at - 2 min, expires_at]` holds its block time, if that invoice is open, expired, or paid no earlier than the block. Otherwise it is an unmatched receipt (`transfers.invoice_id` null, `deposit_address_id` set). It is never matched by amount or by guessing.
+- **Unmatched receipts** are held (`sweep_status: skipped`) until an operator attaches one to an invoice of the same address (`force` when outside the window, short, or the invoice is paid), presses **Sweep now**, or a payout or the next paid invoice's sweep takes the balance along.
+- **Books.** `deposit_addresses.amount_received` is the sum of confirmed transfers to the address. `amount_swept` is credited from receipts. Each invoice keeps its own `amount_received`, and swept credit is handed to its invoices oldest first, which sends `invoice.swept`.
+
+### 12.4 Wallet change
+
+The address row binds the wallet it was created for. After a wallet change, the next invoice of a returning customer creates a new row for the new wallet. The old row keeps sweeping to the old wallet, and only there. The *Payouts* tab marks such addresses "previous wallet".
+
+### 12.5 Deferred sweeping and payouts
+
+- `sweep_policy: deferred` holds paid funds with "held at the deposit address until the next payout". `invoice.paid` is unchanged.
+- A payout (`payouts` row) sets `payout_id` on every eligible address with funds by the books and queues it. The lens balance is not used, because it lags a sweep by a tick. Each sweep then runs through the normal state machine: snapshot terms, dry run, `tx.ts` verification, budget and fee wallet checks. There is no new signing path.
+- The cost of a payout is read from the receipts of its `sweep_txs` (`payout_id`, `fee_sun`, `energy_used`, `deployed`). The token value uses the operator's TRX price (`parseRate`, `sunToTokenUnits`) and is display only. Nothing is deducted, because the fee terms are bound at creation and customer addresses have none.
+- An automatic payout starts at `auto_payout_amount` held or `auto_payout_addresses` held addresses. It writes an activity row with no actor.
+- Payouts are sequential: one transaction per address. `flushMany` would save about one transaction's bandwidth per address (0.3 to 0.5 TRX) but loses per-address receipts and failure isolation. The measurements in [Network fees](../network-fees.md#what-a-sweep-costs) show that energy per address barely changes in a batch, so it is not wired.
+
+### 12.6 Threat model additions
+
+- A compromised fee key still cannot move funds anywhere but the wallet bound into each address. Deferred sweeping leaves more value at deposit addresses for longer, but nobody can redirect it.
+- A store that sends a guessable `customer_ref` (an email) lets others compute that customer's address. They can only send it money. The docs ask for an opaque id.
+- Payouts, customer addresses and the sweep policy are dangerous actions: password re-entry and an activity row.
+
 ## Appendix A. File change list
 
 | File | Change |

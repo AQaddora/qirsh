@@ -1,6 +1,6 @@
 # Network fees (forwarder mode)
 
-In forwarder mode the gateway's fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, two sweeps that each deployed the forwarder and paid a fee cost 13.58 and 11.06 TRX. Energy prices change, so check the average in Admin → *Fee wallet* (see also [the cost section of the design document](design/forwarders.md#1111-cost)). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.
+In forwarder mode the gateway's fee wallet pays TRX to sweep each deposit address to the project wallet. Measured on Nile in December 2026, a sweep cost between 2.92 and 13.58 TRX, depending on whether it deployed the address and paid a fee ([What a sweep costs](#what-a-sweep-costs)). Energy prices change, so check the averages in Admin → *Fee wallet* (see also [the cost section of the design document](design/forwarders.md#1111-cost)). On a hosted instance that cost lands on the operator. The network fee lets the operator recover it in USDT, per invoice, from the payment itself.
 
 Unique-amount mode never charges this fee. There is nothing to sweep.
 
@@ -133,6 +133,44 @@ An order of 49.90 USDT with a `sweep_fee` of 1.5 USDT.
 The fee is charged once per invoice, not per payment. A customer who pays 20 and then 29.9 to a merchant-pays invoice still pays one fee of 1.5. An overpayment of 60 on the same invoice gives `amount_paid: "60"` and `amount_net: "58.5"`.
 
 With `merchant`, the customer sees nothing about the fee and the public checkout JSON (`/pay/:id/status`) carries no collector address. With `customer`, the checkout JSON carries `network_fee: { "amount": "1.5" }` and the page shows the fee line in English and Arabic.
+
+## Customer addresses carry no fee
+
+With [customer addresses](concepts.md#customer-addresses-and-payouts) on, an invoice created with `customer_ref` uses the customer's reusable address. That address has no fee bound into it: `network_fee` is `null` and `forwarder.fee_units` is `"0"`, whatever the project's `sweep_fee`. A v2 fee is charged at most once over the life of an address, so a reused address could only ever pay it once. Invoices without `customer_ref`, and the per-invoice address a second open invoice falls back to, keep the project's fee as before.
+
+Payout costs are shown in USDT at the operator's TRX price for information only. Nothing is deducted from the merchant's funds: the only fee a contract can take is the one bound into the address when it was created.
+
+## What a sweep costs
+
+Measured on Nile in December 2026, from the receipts. The energy price was 100 sun, and the fee wallet had no staked energy, so every unit of energy was burned as TRX. Each sweep also paid 0.475 TRX for bandwidth once the free daily bandwidth was used up. The destination wallet already held USDT.
+
+| Sweep | Energy | TRX | Transactions (Nile) |
+|---|---|---|---|
+| Per-invoice address with a 1.5 USDT fee, the first sweep on the instance | 135,800 | 13.58 | `bc64c001082551c20c4d2ac751691398f5aa217644b5baadac006b30f3e97875` (free bandwidth) |
+| Per-invoice address with a 1.5 USDT fee (deploy, fee, flush) | 105,800 | 11.055 | `ffb940a8399532930182f9ffd5129da47ca3b256615be8a140797152a13f685f`, `86b0f3fe11a56a7adfec158cf1e80fc97c1306674cc076b7938b04f8bb5e48bc`, `1343e5ff593cfa8270ba970a3281f92e04dd8bc3a42d6e732828ce1fe75df085` |
+| New address without a fee (deploy and flush). A customer's first sweep, or a per-invoice address with no fee | 68,485 | 7.3235 | `7cb1829c8552b402b18fa2ca2686c85b6eed9f514ff522523a90cf5420306ad8`, `b6c40282c0a2116bfdcd155fe00d1b45d60976744a1be04b9a5b12b85eeac611`, `cd6a1ae9689d26f35cbae883c722bf08c05f88a2ef6a8499de320c1ab3b103e2` |
+| Returning customer (flush only) | 24,457 | 2.9207 | `4b287ed23885cc690067a06e01cca677fbb87faff6944e9e6165c765fae0f566`, `0789727050ec456cfb50aca1ca4701dfeb8aa3778b52667a87490f2e8507aa90` |
+| Deferred payout of 3 addresses (1 returning, 2 new) | 161,427 | 17.5677 in total, 5.8559 per address | the last three rows above with `0789…`, `b6c4…` and `cd6a…` |
+
+What this means:
+
+- A returning customer's sweep costs 60% less than the first one (2.92 against 7.32 TRX). The saving is the contract deployment, which only the first sweep pays.
+- Most of the gap to the 11.06 TRX per-invoice sweep is the fee transfer to the collector. Customer addresses have no fee, so the operator pays less TRX but collects no USDT for them.
+- The first fee-paying sweep on the instance cost 30,000 energy more than the later ones, most likely because it created the collector's first USDT balance.
+- A payout costs the sum of its sweeps. The *Payouts* tab estimates it from these averages before you press **Pay out**. On Nile the estimate (17.5677 TRX) matched the receipts exactly.
+- Deferring does not make a single sweep cheaper. It helps by letting one address collect several payments before one sweep, and by letting you sweep when your staked energy has recovered.
+
+A 10-address payout was not run on Nile because the test wallets did not hold enough TRX. From the rows above it would cost about 73.2 TRX for 10 new customers and about 29.2 TRX for 10 returning ones.
+
+### Batching (`flushMany`)
+
+The v2 factory already has `flushMany` for addresses that share their terms, and all customer addresses of one wallet do. A dry run on Nile (no transaction sent) used 48,730 energy to deploy one empty address and 484,927 energy for ten in one `flushMany`: 48,493 per address, 0.5% less. Batching would save mainly bandwidth, about one transaction's worth (0.3 to 0.5 TRX) per extra address. It would also lose the per-address receipt and let one bad address fail the whole batch. Payouts therefore send one transaction per address.
+
+### Staked energy and energy rental
+
+The fee wallet can stake TRX for energy. Staked energy is used before any TRX is burned, and it recovers over 24 hours. Admin → *Fee wallet* shows the energy and bandwidth the wallet has (staked, and delegated to it or by it), the energy available now, the average energy per sweep, the TRX a sweep burns without energy, and what the next sweep burns with the energy available now. On Nile, staking gave about 73 energy per TRX per day, so one flush-only sweep a day needed about 335 staked TRX. Mainnet rates differ: check them before you stake.
+
+Energy rental is a possible future option: some services delegate energy to a wallet for a fee in TRX. Qirsh does not use one. It would need a price source and a new party in the payment path, and the gateway takes no price feed today. An operator can rent energy for the fee wallet by hand: the sweeper uses whatever energy the wallet has.
 
 ## Rules and limits
 
