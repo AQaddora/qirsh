@@ -37,6 +37,7 @@
   const isAdmin = () => state.me?.user.role === "admin";
   const project = () => state.me?.projects.find((p) => p.id === state.projectId);
   const symbol = () => project()?.token.symbol || "USDT";
+  const explorerAddress = (a) => `https://${project()?.network === "mainnet" ? "" : `${project()?.network}.`}tronscan.org/#/address/${encodeURIComponent(a)}`;
 
   let toastTimer;
   function toast(msg) {
@@ -163,7 +164,7 @@
       state.view = "project";
       const wanted = kind === "p" ? a : safeGet(LAST_PROJECT);
       state.projectId = projects.some((p) => p.id === wanted) ? wanted : projects[0].id;
-      state.tab = ["invoices", "transfers", "webhooks", "settings", "integrate"].includes(b) ? b : "invoices";
+      state.tab = ["invoices", "transfers", "payouts", "webhooks", "settings", "integrate"].includes(b) ? b : "invoices";
       safeSet(LAST_PROJECT, state.projectId);
     }
     render();
@@ -388,6 +389,21 @@
     feeInput.placeholder = `default (${p.sweep_fee})`;
     if (document.activeElement !== $("sweep-fee-payer")) $("sweep-fee-payer").value = p.sweep_fee_payer || "merchant";
     $("forwarder-wallet-note").hidden = current !== "forwarder";
+    const deferred = p.sweep_policy === "deferred";
+    $("collect-note").textContent =
+      (p.customer_addresses
+        ? "Invoices created with customer_ref reuse that customer's address. Its first sweep deploys it; later sweeps only flush it. Customer addresses carry no network fee. "
+        : "Each invoice gets a new address. ") +
+      (deferred
+        ? `Paid funds wait at their addresses until a payout (Payouts tab)${p.auto_payout_amount || p.auto_payout_addresses ? `, which starts by itself at ${[p.auto_payout_amount && `${p.auto_payout_amount} ${sym} held`, p.auto_payout_addresses && `${p.auto_payout_addresses} addresses`].filter(Boolean).join(" or ")}` : ""}. Invoices are still marked paid at the same confirmations.`
+        : "Paid funds are swept right after each payment.");
+    const card2 = $("collect-settings");
+    if (!card2.contains(document.activeElement)) {
+      $("customer-addresses").checked = Boolean(p.customer_addresses);
+      $("sweep-policy").value = p.sweep_policy || "immediate";
+      $("auto-payout-amount").value = p.auto_payout_amount || "";
+      $("auto-payout-addresses").value = p.auto_payout_addresses || "";
+    }
     updateModeSave();
   }
   function updateModeSave() {
@@ -406,10 +422,73 @@
     $("transfers-empty").hidden = data.length > 0;
     $("transfers").innerHTML = data.map((t) => `<tr>
       <td><a class="mono" href="${esc(t.tx_url)}" target="_blank" rel="noopener">${esc(short(t.tx_id, 10, 6))}</a></td>
-      <td class="mono dim">${esc(short(t.from_address))}</td>
+      <td class="mono dim">${esc(short(t.from_address))}${t.customer_address ? `<br><span class="tag" title="Sent to this customer's address">customer ${esc(t.customer_address.customer_ref)}</span>` : ""}</td>
       <td class="amt">${esc(t.amount)} <span class="dim">${esc(sym)}</span></td>
       <td>${t.invoice_id ? `<span class="mono">${esc(short(t.invoice_id, 10, 4))}</span>` : `<span class="status st-unmatched">unmatched</span>${t.confirmed ? ` <button class="btn btn-xs btn-ghost" data-assign="${esc(t.id)}" data-assign-info="${esc(`${t.amount} ${sym} from ${short(t.from_address)}`)}">Assign…</button>` : ""}`}${t.confirmed ? "" : ` <span class="status st-confirming">unconfirmed</span>`}</td>
       <td class="dim">${esc(ago(t.block_time))}</td></tr>`).join("");
+  }
+
+  async function loadPayouts() {
+    const card = $("payouts-card");
+    const p = project();
+    if (p?.deposit_mode !== "forwarder") {
+      card.innerHTML = `<h3>Payouts</h3><p class="dim small">Payouts are for forwarder mode (a deposit address per invoice or per customer). This project uses unique amounts: payments already arrive in the wallet.</p>`;
+      $("payout-report").hidden = true;
+      return;
+    }
+    const h = await papi("/held");
+    const sym = h.currency;
+    const rows = h.addresses.map((a) => `<tr>
+      <td class="mono"><a href="${esc(explorerAddress(a.address))}" target="_blank" rel="noopener">${esc(short(a.address, 8, 6))}</a>${a.previous_wallet ? ' <span class="tag warn" title="Bound to a wallet this project no longer uses. It can only be swept there.">previous wallet</span>' : ""}</td>
+      <td>${a.customer_ref ? `customer ${esc(a.customer_ref)}` : `<span class="mono dim">${esc(short(a.invoice_id || "", 10, 4))}</span>`}</td>
+      <td class="amt">${esc(a.held)} <span class="dim">${esc(sym)}</span></td>
+      <td>${a.deployed == null ? "" : a.deployed ? "flush only" : "deploy + flush"}</td>
+      <td class="dim">${esc(a.sweep_error || a.sweep_status || "")}</td>
+      <td><div class="actions">${a.kind === "address" && a.sweep_status !== "queued" && a.sweep_status !== "broadcast" ? `<button class="btn btn-xs btn-ghost" data-sweep-address="${esc(a.id)}">Sweep now</button>` : ""}</div></td></tr>`).join("");
+    const payouts = h.payouts.map((x) => `<tr>
+      <td class="dim">${esc(ago(x.created_at))}</td>
+      <td>${esc(x.trigger)}${x.actor_email ? ` <span class="dim">${esc(x.actor_email)}</span>` : ""}</td>
+      <td><span class="status st-${esc(x.status === "done" ? "paid" : "confirming")}">${esc(x.status)}</span></td>
+      <td class="amt">${esc(x.swept)} / ${esc(x.addresses_planned)}</td>
+      <td class="amt">${esc(x.amount_moved)} <span class="dim">${esc(sym)}</span></td>
+      <td class="amt">${esc(x.total_fee_trx)} TRX${x.total_fee_value != null ? ` <span class="dim">≈ ${esc(x.total_fee_value)} ${esc(sym)}</span>` : ""}</td>
+      <td><button class="btn btn-xs btn-ghost" data-payout-report="${esc(x.id)}">Details</button></td></tr>`).join("");
+    card.innerHTML = `<div class="card-head"><h3>Payouts</h3><button type="button" class="btn btn-sm btn-primary" data-action="start-payout" ${h.payout_addresses && !h.running_payout ? "" : "disabled"}>Pay out ${esc(h.payout_total)} ${esc(sym)}</button></div>
+      <p class="dim small">${h.sweep_policy === "deferred" ? "Deferred sweeping: paid funds wait at their deposit addresses until a payout sweeps them all." : "Sweeping is immediate: funds are swept after each payment, so little waits here."} A payout sends one transaction per address, each to the wallet bound into that address. Its real cost is read from the receipts.</p>
+      <dl class="kv">
+        <dt>Held</dt><dd>${esc(h.total_held)} ${esc(sym)} at ${esc(h.addresses.length)} addresses</dd>
+        <dt>Next payout</dt><dd>${esc(h.payout_total)} ${esc(sym)} from ${esc(h.payout_addresses)} addresses${h.payout_estimate_trx ? ` · about ${esc(h.payout_estimate_trx)} TRX${h.payout_estimate_value ? ` (≈ ${esc(h.payout_estimate_value)} ${esc(sym)})` : ""} from measured sweeps` : ""}</dd>
+        ${h.running_payout ? `<dt>Running</dt><dd class="mono">${esc(h.running_payout)}</dd>` : ""}
+      </dl>
+      ${rows ? `<div class="table-wrap flat"><table><thead><tr><th>Address</th><th>For</th><th class="r">Held</th><th>Next sweep</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="dim small">Nothing is held right now.</p>'}
+      <h4 class="sub">Recent payouts</h4>
+      ${payouts ? `<div class="table-wrap flat"><table><thead><tr><th>Started</th><th>Trigger</th><th>Status</th><th class="r">Swept</th><th class="r">Moved</th><th class="r">TRX spent</th><th></th></tr></thead><tbody>${payouts}</tbody></table></div>` : '<p class="dim small">No payouts yet.</p>'}
+      <p class="dim small">TRX amounts in ${esc(sym)} use the operator's TRX price and are shown for information only. Nothing is deducted from your funds.</p>`;
+    if (state.payoutReport) await showPayoutReport(state.payoutReport).catch(() => {});
+  }
+
+  async function showPayoutReport(id) {
+    state.payoutReport = id;
+    const r = await papi(`/payouts/${encodeURIComponent(id)}`);
+    const sym = symbol();
+    const box = $("payout-report");
+    box.hidden = false;
+    box.innerHTML = `<div class="card-head"><h3>Payout ${esc(short(r.id, 10, 4))}</h3><span class="status st-${esc(r.status === "done" ? "paid" : "confirming")}">${esc(r.status)}</span></div>
+      <dl class="kv">
+        <dt>Moved</dt><dd>${esc(r.amount_moved)} ${esc(sym)} from ${esc(r.swept)} addresses${r.in_flight ? ` · ${esc(r.in_flight)} in flight` : ""}</dd>
+        <dt>Total cost</dt><dd>${esc(r.total_fee_trx)} TRX · ${esc(r.total_energy)} energy${r.total_fee_value != null ? ` · ≈ ${esc(r.total_fee_value)} ${esc(sym)}` : ""}</dd>
+        <dt>Per address</dt><dd>${r.fee_per_address_trx ? `${esc(r.fee_per_address_trx)} TRX${r.fee_per_address_value != null ? ` · ≈ ${esc(r.fee_per_address_value)} ${esc(sym)}` : ""}` : "—"}</dd>
+      </dl>
+      <div class="table-wrap flat"><table><thead><tr><th>Address</th><th>For</th><th>Kind</th><th class="r">Moved</th><th class="r">TRX</th><th class="r">Energy</th><th>Transactions</th></tr></thead><tbody>
+      ${r.addresses.map((a) => `<tr>
+        <td class="mono">${esc(short(a.address, 8, 6))}</td>
+        <td>${a.customer_ref ? `customer ${esc(a.customer_ref)}` : "invoice"}</td>
+        <td>${a.deployed == null ? "" : a.deployed ? "deploy + flush" : "flush only"}</td>
+        <td class="amt">${esc(a.amount_moved)}</td>
+        <td class="amt">${esc(a.fee_trx)}</td>
+        <td class="amt">${esc(a.energy_used)}</td>
+        <td>${a.tx_urls.map((u, i) => `<a class="mono" href="${esc(u)}" target="_blank" rel="noopener">tx ${i + 1}</a>`).join(" ")} <span class="dim">${esc(a.status)}</span></td></tr>`).join("")}
+      </tbody></table></div>`;
   }
 
   async function loadWebhooks() {
@@ -551,6 +630,8 @@
             <dt>Factory</dt><dd class="mono">${esc(n.factory || "not configured")} ${n.factory ? (n.verified ? '<span class="tag">verified</span>' : '<span class="tag warn">not verified</span>') : ""}</dd>
             <dt>Sweeps</dt><dd>${esc(n.sweeps.queued)} queued · ${esc(n.sweeps.in_flight)} in flight · ${esc(n.sweeps.failed)} failed · ${esc(n.sweeps.held)} held</dd>
             <dt>Average fee</dt><dd>${n.avg_fee_trx ? `${esc(n.avg_fee_trx)} TRX (last ${esc(n.avg_fee_sample)} sweeps)` : "—"}</dd>
+            <dt>By sweep kind</dt><dd>${sweepKinds(n.sweep_costs)}</dd>
+            ${resourceRows(w)}
             ${n.fee_payer && n.fee_payer !== d.fee_payer.address ? `<dt>Fee wallet</dt><dd class="mono">${esc(n.fee_payer)}</dd>` : ""}
             <dt>Fee collector</dt><dd class="mono">${n.fee_collector ? esc(n.fee_collector) : '<span class="dim">not set: sweeps are free (FEE_COLLECTOR_ADDRESS)</span>'}</dd>
             <dt>Default fee</dt><dd>${esc(n.sweep_fee_default)} <span class="dim">(SWEEP_FEE_DEFAULT)</span></dd>
@@ -559,6 +640,26 @@
           <h4 class="sub">Fees and gas by project</h4>
           ${feeRows(n)}</div>`;
       }).join("") : '<p class="dim small">No network has a forwarder factory or forwarder invoices yet.</p>'}`;
+  }
+
+  function sweepKinds(c) {
+    if (!c) return "—";
+    const one = (label, k) => (k.sample ? `${label}: ${esc(k.avg_trx)} TRX, ${esc(k.avg_energy)} energy (${esc(k.sample)})` : `${label}: no data yet`);
+    return `${one("deploy + flush", c.deploy)} · ${one("flush only", c.flush)}`;
+  }
+
+  /** Staked and delegated resources, and what the next sweep burns with them. */
+  function resourceRows(w) {
+    const r = w.resources;
+    if (!r) return "";
+    const e = w.effective_cost;
+    return `<dt>Energy</dt><dd>${esc(w.energy_available ?? 0)} available now · ${esc(r.energy_used)} of ${esc(r.energy_limit)} per day used</dd>
+      <dt>Bandwidth</dt><dd>${esc(r.bandwidth_used)} of ${esc(r.bandwidth_limit)} staked · ${esc(r.free_bandwidth_used)} of ${esc(r.free_bandwidth_limit)} free per day used</dd>
+      <dt>Staked</dt><dd>${esc(r.staked_for_energy_trx)} TRX for energy · ${esc(r.staked_for_bandwidth_trx)} TRX for bandwidth</dd>
+      <dt>Delegated</dt><dd>in: ${esc(r.delegated_in_energy_trx)} TRX energy, ${esc(r.delegated_in_bandwidth_trx)} TRX bandwidth · out: ${esc(r.delegated_out_energy_trx)} TRX energy, ${esc(r.delegated_out_bandwidth_trx)} TRX bandwidth</dd>
+      <dt>Cost per sweep</dt><dd>${e
+        ? `${esc(e.energy_per_sweep)} energy on average. Burned without energy: ${esc(e.burn_without_energy_trx)} TRX. Next sweep: ${e.covered_by_staked_energy ? "covered by staked energy (0 TRX for energy)" : `${esc(e.next_sweep_burn_trx)} TRX burned for energy`}. Staked energy pays for about ${esc(e.sweeps_per_day_from_stake)} sweeps a day. Bandwidth adds up to about 0.5 TRX per transaction once the free bandwidth is used.`
+        : '<span class="dim">needs confirmed sweeps</span>'}</dd>`;
   }
 
   async function loadAdminActivity() {
@@ -577,6 +678,7 @@
         jobs.push(loadStats());
         if (state.tab === "invoices") jobs.push(loadInvoices());
         if (state.tab === "transfers") jobs.push(loadTransfers());
+        if (state.tab === "payouts") jobs.push(loadPayouts());
         if (state.tab === "webhooks") jobs.push(loadWebhooks());
         if (state.tab === "settings" && force) jobs.push(loadSettings());
       }
@@ -615,6 +717,12 @@
         await papi(`/invoices/${encodeURIComponent(t.dataset.sweep)}/sweep`, { method: "POST", body: { force } });
         toast("Sweep queued");
         refresh(true);
+      } else if ((t = el("[data-sweep-address]"))) {
+        await papi(`/deposit-addresses/${encodeURIComponent(t.dataset.sweepAddress)}/sweep`, { method: "POST", body: {} });
+        toast("Sweep queued");
+        refresh(true);
+      } else if ((t = el("[data-payout-report]"))) {
+        await showPayoutReport(t.dataset.payoutReport);
       } else if ((t = el("[data-recover]"))) {
         const form = openDialog("recover-dlg", (f) => (f.querySelector("[data-info]").textContent = `Deposit address ${t.dataset.recoverInfo}`));
         form.dataset.invoice = t.dataset.recover;
@@ -740,6 +848,34 @@
         toast(picked === "forwarder" ? "New invoices get their own deposit address" : "New invoices use unique amounts");
         await reloadMe();
         await loadSettings();
+        return;
+      }
+      case "save-collection": {
+        const amount = $("auto-payout-amount").value.trim();
+        const count = $("auto-payout-addresses").value.trim();
+        if (amount && !/^(0|[1-9]\d*)(\.\d+)?$/.test(amount)) throw new Error('Enter the payout threshold as a number like "500", or leave it empty.');
+        if (count && !/^[1-9]\d{0,4}$/.test(count)) throw new Error("Enter the number of addresses as a whole number, or leave it empty.");
+        await papi("/settings", {
+          method: "PATCH",
+          body: {
+            customer_addresses: $("customer-addresses").checked,
+            sweep_policy: $("sweep-policy").value,
+            auto_payout_amount: amount === "" ? null : amount,
+            auto_payout_addresses: count === "" ? null : Number(count),
+          },
+        });
+        toast("Saved");
+        await reloadMe();
+        await loadSettings();
+        return;
+      }
+      case "start-payout": {
+        const h = await papi("/held");
+        if (!confirm(`Sweep ${h.payout_addresses} addresses now (${h.payout_total} ${h.currency})? Each sweep is one transaction paid by the fee wallet${h.payout_estimate_trx ? `, about ${h.payout_estimate_trx} TRX in total` : ""}.`)) return;
+        const r = await papi("/payouts", { method: "POST" });
+        toast(`Payout started: ${r.addresses_planned} addresses`);
+        state.payoutReport = r.id;
+        refresh(true);
         return;
       }
       case "test-webhook": {

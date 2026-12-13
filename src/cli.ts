@@ -13,7 +13,7 @@
  *   verify-factory --network <n> [address]                 verify on-chain and register a factory
  *   sweep <invoice> [--trx | --token <T…>] [--force]       one sweep, synchronously
  *   forwarders [--project <id>] [--unswept]                CSV of deposit addresses
- *   recover-forwarder --network <n> --factory <T…> --destination <T…> (--invoice <id> | --invoices-file <path>)
+ *   recover-forwarder --network <n> --factory <T…> --destination <T…> (--invoice <id> | --invoices-file <path> | --project <id> --customer <ref>)
  *                     [--collector <T…>] [--fee <amount>] [--token <T…> | --trx] [--send]
  *                                                          works without the database. The fee terms are part of
  *                                                          the address: they default to FEE_COLLECTOR_ADDRESS and
@@ -29,7 +29,7 @@ import { formatAmount, parseAmount } from "./money.js";
 import { Sweeper } from "./sweeper.js";
 import { toHex } from "./tron/abi.js";
 import { addressFromPrivateKey, isValidTronAddress } from "./tron/address.js";
-import { forwarderAddress, forwarderSaltForInvoice } from "./tron/create2.js";
+import { forwarderAddress, forwarderSaltForCustomer, forwarderSaltForInvoice } from "./tron/create2.js";
 import { TronForwarderChain, type Asset } from "./tron/forwarder-chain.js";
 import { generatePassword, UserService } from "./users.js";
 
@@ -276,7 +276,7 @@ FORWARDER_FACTORY_${network.toUpperCase()}=${res.address}`);
         console.log(
           "Commands: create-admin <email> [name] | reset-password <email> | list-users | fee-wallet [new] | deploy-factory --network <n> | " +
             "verify-factory --network <n> [address] | sweep <invoice> [--trx|--token T…] [--force] | forwarders [--project id] [--unswept] | " +
-            "recover-forwarder --network <n> --factory T… --destination T… --invoice <id> [--collector T…] [--fee <amount>] [--trx|--token T…] [--send]",
+            "recover-forwarder --network <n> --factory T… --destination T… (--invoice <id> | --project <id> --customer <ref>) [--collector T…] [--fee <amount>] [--trx|--token T…] [--send]",
         );
         process.exitCode = command ? 1 : 0;
     }
@@ -285,19 +285,30 @@ FORWARDER_FACTORY_${network.toUpperCase()}=${res.address}`);
   }
 }
 
-/** Derives deposit addresses from invoice ids alone and optionally flushes them. No database. */
+/**
+ * Derives deposit addresses from invoice ids alone (or a customer's address from the project id and the customer
+ * ref) and optionally flushes them. No database.
+ */
 async function recoverForwarder(config: Config, flags: Record<string, string | true>) {
   const network = networkFlag(config, flags);
   const factory = addressFlag(flags, "factory");
   const destination = addressFlag(flags, "destination");
   const file = str(flags, "invoices-file");
   const single = str(flags, "invoice");
-  const ids = file
-    ? readFileSync(file, "utf8").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-    : single
-      ? [single]
-      : [];
-  if (!ids.length) throw new Error("--invoice <id> or --invoices-file <path> is required");
+  const customer = str(flags, "customer");
+  const project = str(flags, "project");
+  if (customer !== undefined && !project) throw new Error("--customer needs --project <id>");
+  // Customer addresses never carry a sweep fee.
+  if (customer !== undefined) flags = { ...flags, fee: "0" };
+  const ids = customer !== undefined
+    ? [customer]
+    : file
+      ? readFileSync(file, "utf8").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      : single
+        ? [single]
+        : [];
+  if (!ids.length) throw new Error("--invoice <id>, --invoices-file <path> or --project <id> --customer <ref> is required");
+  const saltOf = (id: string) => (customer !== undefined ? forwarderSaltForCustomer(project!, id) : forwarderSaltForInvoice(id));
   const asset = assetFlag(flags) ?? { kind: "token" as const, contract: config.networks[network].token.contract };
   const net = config.networks[network];
   // The fee terms are part of every address. Without the database they come from the flags, else from the
@@ -320,7 +331,7 @@ async function recoverForwarder(config: Config, flags: Record<string, string | t
   verified = true;
   if (flags.send && !chain.feePayerFor(network)) throw new Error("--send needs FEE_PAYER_PRIVATE_KEY (or _FILE)");
   for (const id of ids) {
-    const salt = forwarderSaltForInvoice(id);
+    const salt = saltOf(id);
     const address = forwarderAddress({ factory, cloneCodeHash, ...terms, salt });
     let balance = "?";
     if (asset.kind === "token") {

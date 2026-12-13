@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { feePayerFor, loadConfig, sharedFeeKeyWarning, sweepFeeDefault } from "../src/config.js";
 import { openDatabase, SCHEMA_VERSION } from "../src/db.js";
 import { buildApp } from "../src/server.js";
-import { forwarderAddress, forwarderSaltForInvoice } from "../src/tron/create2.js";
+import { HELD_DEFERRED_MESSAGE } from "../src/sweeper.js";
+import { forwarderAddress, forwarderSaltForCustomer, forwarderSaltForInvoice } from "../src/tron/create2.js";
 import { TronRpcError } from "../src/tron/rpc.js";
 import { CLONE_CODE_HASH, COLLECTOR, FACTORY, FakeChain, FEE_PAYER, FEE_PAYER_KEY, MERCHANT, USDT_NILE, setup } from "./helpers.js";
 
@@ -87,6 +88,7 @@ describe("forwarder mode: invoices", () => {
       collector: null,
       fee_token: null,
       fee_units: "0",
+      address_scope: "invoice",
     });
     // Recomputable from the invoice id, the wallet, the factory and the (empty) fee terms alone.
     expect(
@@ -1036,6 +1038,7 @@ describe("forwarder mode: sweep fees", () => {
       collector: COLLECTOR,
       fee_token: USDT_NILE,
       fee_units: "1500000",
+      address_scope: "invoice",
     });
     // The fee and its collector are part of the address: the same invoice without them is another address.
     expect(inv.pay_address).toBe(addressOf(inv, feeTerms));
@@ -1259,7 +1262,7 @@ describe("forwarder mode: sweep fees", () => {
 
     const { body: inv } = await t.createInvoice({ amount: "50" });
     expect(inv).toMatchObject({ amount_due: "50", network_fee: null, amount_net: "50" });
-    expect(inv.forwarder).toEqual({ factory: FACTORY, destination: MERCHANT, salt: forwarderSaltForInvoice(inv.id), version: 2, collector: null, fee_token: null, fee_units: "0" });
+    expect(inv.forwarder).toEqual({ factory: FACTORY, destination: MERCHANT, salt: forwarderSaltForInvoice(inv.id), version: 2, collector: null, fee_token: null, fee_units: "0", address_scope: "invoice" });
     expect(inv.pay_address).toBe(addressOf(inv, noFeeTerms));
     expect((await t.app.inject({ method: "GET", url: `/pay/${inv.id}` })).body).not.toContain("fee-line");
 
@@ -1650,5 +1653,333 @@ describe("forwarder config", () => {
     }
     expect(message).toMatch(/FEE_PAYER_PRIVATE_KEY_FILE_NILE/);
     expect(message).not.toContain("ab".repeat(31));
+  });
+});
+
+describe("forwarder mode: customer addresses", () => {
+  /** Turns customer addresses (and optionally deferred sweeping) on for the single-store project. */
+  async function customers(extra: Record<string, unknown> = {}, env: Record<string, string> = {}) {
+    const t = await withAdmin(env);
+    const pid = t.projects.list()[0]!.id;
+    const res = await t.dash(t.admin).patch(`/projects/${pid}/settings`, { customer_addresses: true, ...extra });
+    expect(res.statusCode).toBe(200);
+    return { ...t, pid };
+  }
+  const addressTxs = (t: T, depositAddressId: string) =>
+    t.db.prepare("SELECT * FROM sweep_txs WHERE deposit_address_id = ? ORDER BY created_at").all(depositAddressId) as {
+      status: string;
+      deployed: number | null;
+      fee_sun: number;
+      payout_id: string | null;
+    }[];
+
+  it("a returning customer gets the same address: the first sweep deploys it, the next one only flushes", async () => {
+    // A collector is configured, but customer addresses carry no fee (the v2 contract caps a fee once per address).
+    const t = await customers({}, { FEE_COLLECTOR_ADDRESS: COLLECTOR, SWEEP_FEE_DEFAULT: "1.5" });
+    const { status, body: a } = await t.createInvoice({ amount: "50", order_id: "C-1", customer_ref: "cust-1" });
+    expect(status).toBe(201);
+    expect(a).toMatchObject({ customer_ref: "cust-1", amount_due: "50", network_fee: null, amount_net: "50" });
+    expect(a.forwarder).toEqual({
+      factory: FACTORY,
+      destination: MERCHANT,
+      salt: forwarderSaltForCustomer(t.pid, "cust-1"),
+      version: 2,
+      collector: null,
+      fee_token: null,
+      fee_units: "0",
+      address_scope: "customer",
+    });
+    expect(
+      forwarderAddress({
+        factory: FACTORY,
+        cloneCodeHash: CLONE_CODE_HASH,
+        destination: MERCHANT,
+        collector: null,
+        feeToken: null,
+        fee: 0n,
+        salt: forwarderSaltForCustomer(t.pid, "cust-1"),
+      }),
+    ).toBe(a.pay_address);
+
+    t.chain.pay(a, "50");
+    await cycle(t);
+    const paidA = t.invoices.get(a.id)!;
+    expect(paidA).toMatchObject({ status: "paid", sweep_status: "swept", amount_swept: 50_000_000 });
+    const dep = paidA.deposit_address_id!;
+    expect(addressTxs(t, dep)).toMatchObject([{ status: "success", deployed: 1 }]);
+
+    // Same customer, next order: same address, no second deploy.
+    t.clock.now += 10 * MIN;
+    const { body: b } = await t.createInvoice({ amount: "20", order_id: "C-2", customer_ref: "cust-1" });
+    expect(b.pay_address).toBe(a.pay_address);
+    t.chain.pay(b, "20");
+    await cycle(t);
+    expect(t.invoices.get(b.id)).toMatchObject({ status: "paid", sweep_status: "swept", amount_received: 20_000_000, amount_swept: 20_000_000 });
+    expect(t.invoices.get(a.id)).toMatchObject({ amount_received: 50_000_000, amount_swept: 50_000_000 });
+    expect(addressTxs(t, dep)).toMatchObject([{ deployed: 1 }, { status: "success", deployed: 0 }]);
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(70_000_000n);
+    expect(t.chain.feePaid.get(a.pay_address) ?? 0n).toBe(0n);
+
+    const sweeps = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${b.id}/sweeps`, headers: t.auth })).json();
+    expect(sweeps.data.map((s: { deployed: boolean }) => s.deployed)).toEqual([true, false]);
+    const types = (await events(t)).map((e) => `${e.type}:${e.data.invoice.id}`);
+    expect(types).toEqual(expect.arrayContaining([`invoice.paid:${a.id}`, `invoice.swept:${a.id}`, `invoice.paid:${b.id}`, `invoice.swept:${b.id}`]));
+
+    // Another customer gets another address; without customer_ref an invoice keeps its own address (and the fee).
+    const { body: other } = await t.createInvoice({ amount: "5", customer_ref: "cust-2" });
+    expect(other.pay_address).not.toBe(a.pay_address);
+    const { body: plain } = await t.createInvoice({ amount: "50" });
+    expect(plain.forwarder.address_scope).toBe("invoice");
+    expect(plain.network_fee).toMatchObject({ amount: "1.5" });
+    expect(plain.customer_ref).toBeNull();
+  });
+
+  it("customer_ref is ignored for the address when customer addresses are off, and is validated", async () => {
+    const t = await forwarder();
+    const { body: inv } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
+    expect(inv.customer_ref).toBe("cust-1");
+    expect(inv.forwarder).toMatchObject({ address_scope: "invoice", salt: forwarderSaltForInvoice(inv.id) });
+    expect((await t.createInvoice({ amount: "50", customer_ref: " padded" })).status).toBe(400);
+    expect((await t.createInvoice({ amount: "50", customer_ref: "x".repeat(129) })).status).toBe(400);
+  });
+
+  it("one open invoice per customer address: a second one gets its own address until the first can no longer be paid", async () => {
+    const t = await customers();
+    const { body: a } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
+    const { status, body: b } = await t.createInvoice({ amount: "30", customer_ref: "cust-1" });
+    expect(status).toBe(201);
+    expect(b.pay_address).not.toBe(a.pay_address);
+    expect(b.forwarder.address_scope).toBe("invoice");
+    expect(b.customer_ref).toBe("cust-1");
+
+    // A expires unpaid; for the late-settlement hour its address still belongs to it.
+    t.clock.now += 61 * MIN;
+    await t.watcher.tick();
+    expect(t.invoices.get(a.id)!.status).toBe("expired");
+    const { body: c } = await t.createInvoice({ amount: "30", customer_ref: "cust-1" });
+    expect(c.forwarder.address_scope).toBe("invoice");
+    t.clock.now += 61 * MIN;
+    const { body: d } = await t.createInvoice({ amount: "30", customer_ref: "cust-1" });
+    expect(d.pay_address).toBe(a.pay_address);
+    expect(d.forwarder.address_scope).toBe("customer");
+    // The database refuses a second open invoice at the address whatever the code does.
+    expect(() =>
+      t.db.prepare("UPDATE invoices SET deposit_address_id = ?, status = 'pending' WHERE id = ?").run(t.invoices.get(d.id)!.deposit_address_id, b.id),
+    ).toThrow(/UNIQUE/);
+  });
+
+  it("money with no open invoice is an unmatched receipt: held, listed, and attached only by an operator", async () => {
+    const t = await customers();
+    const { body: a } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
+    t.chain.pay(a, "50");
+    await cycle(t);
+    expect(t.invoices.get(a.id)!.sweep_status).toBe("swept");
+    const dep = t.invoices.get(a.id)!.deposit_address_id!;
+
+    // The customer sends again two hours later, without an invoice.
+    t.clock.now += 2 * 60 * MIN;
+    const extra = t.chain.pay(a, "25");
+    t.db.prepare("UPDATE deposit_addresses SET deposit_changed_at = ? WHERE id = ?").run(t.clock.now, dep);
+    await cycle(t);
+    expect(t.invoices.get(a.id)).toMatchObject({ status: "paid", amount_received: 50_000_000 });
+    const row = t.db.prepare("SELECT * FROM deposit_addresses WHERE id = ?").get(dep) as { sweep_error: string };
+    expect(row).toMatchObject({ amount_received: 75_000_000, amount_swept: 50_000_000, sweep_status: "skipped" });
+    expect(row.sweep_error).toMatch(/paid no invoice/);
+    expect(t.chain.balanceOf(a.pay_address, true)).toBe(25_000_000n);
+
+    const unmatched = (await t.app.inject({ method: "GET", url: "/api/v1/transfers?unmatched=true", headers: t.auth })).json();
+    expect(unmatched.data).toHaveLength(1);
+    expect(unmatched.data[0]).toMatchObject({ tx_id: extra.txId, amount: "25", invoice_id: null, customer_address: { id: dep, customer_ref: "cust-1" } });
+    const held = (await t.dash(t.admin).get(`/projects/${t.pid}/held`)).json();
+    expect(held.addresses).toMatchObject([{ kind: "address", id: dep, customer_ref: "cust-1", held: "25", previous_wallet: false }]);
+
+    // Attaching it to a later invoice of the same customer is outside that invoice's window: it needs force.
+    const { body: b } = await t.createInvoice({ amount: "25", customer_ref: "cust-1" });
+    expect(b.pay_address).toBe(a.pay_address);
+    const tid = unmatched.data[0].id;
+    const ask = await t.app.inject({ method: "POST", url: `/api/v1/transfers/${tid}/assign`, headers: t.auth, payload: { invoice_id: b.id } });
+    expect(ask.statusCode).toBe(409);
+    expect(ask.json().error.code).toBe("needs_confirmation");
+    const { body: elsewhere } = await t.createInvoice({ amount: "25" });
+    const wrong = await t.app.inject({ method: "POST", url: `/api/v1/transfers/${tid}/assign`, headers: t.auth, payload: { invoice_id: elsewhere.id, force: true } });
+    expect(wrong.statusCode).toBe(404);
+    const ok = await t.app.inject({ method: "POST", url: `/api/v1/transfers/${tid}/assign`, headers: t.auth, payload: { invoice_id: b.id, force: true } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ status: "paid", amount_received: "25" });
+    await cycle(t);
+    expect(t.invoices.get(b.id)!.sweep_status).toBe("swept");
+    expect(t.chain.balanceOf(a.pay_address, true)).toBe(0n);
+    expect(addressTxs(t, dep).map((x) => x.deployed)).toEqual([1, 0]);
+  });
+
+  it("after a wallet change, old customer addresses still sweep to the old wallet and returning customers get a new one", async () => {
+    const t = await customers();
+    const { body: a } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
+    t.chain.pay(a, "50");
+    await cycle(t);
+    const oldDep = t.invoices.get(a.id)!.deposit_address_id!;
+
+    t.projects.update(t.pid, { merchantAddress: OTHER_WALLET });
+    t.clock.now += 10 * MIN;
+    const { body: b } = await t.createInvoice({ amount: "10", customer_ref: "cust-1" });
+    expect(b.pay_address).not.toBe(a.pay_address);
+    expect(b.forwarder).toMatchObject({ destination: OTHER_WALLET, address_scope: "customer", salt: forwarderSaltForCustomer(t.pid, "cust-1") });
+
+    // The customer pays the old address anyway (a saved address): it is held, and can only go to the old wallet.
+    t.chain.pay(a, "7");
+    t.db.prepare("UPDATE deposit_addresses SET deposit_changed_at = ? WHERE id = ?").run(t.clock.now, oldDep);
+    await cycle(t);
+    const held = (await t.dash(t.admin).get(`/projects/${t.pid}/held`)).json();
+    expect(held.addresses).toMatchObject([{ id: oldDep, destination: MERCHANT, previous_wallet: true, held: "7" }]);
+    expect((await t.dash(t.admin).post(`/projects/${t.pid}/deposit-addresses/${oldDep}/sweep`, {})).statusCode).toBe(200);
+    await cycle(t);
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(57_000_000n);
+    expect(t.chain.balanceOf(OTHER_WALLET, true)).toBe(0n);
+  });
+});
+
+describe("forwarder mode: deferred sweeping and payouts", () => {
+  async function deferred(extra: Record<string, unknown> = {}) {
+    const t = await withAdmin();
+    const pid = t.projects.list()[0]!.id;
+    const res = await t.dash(t.admin).patch(`/projects/${pid}/settings`, { customer_addresses: true, sweep_policy: "deferred", ...extra });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ customer_addresses: true, sweep_policy: "deferred" });
+    return { ...t, pid };
+  }
+
+  it("marks invoices paid at the same confirmations without sweeping, then a payout sweeps every held address", async () => {
+    const t = await deferred();
+    const { body: a } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
+    const { body: b } = await t.createInvoice({ amount: "20" });
+    const { body: c } = await t.createInvoice({ amount: "30", customer_ref: "cust-2" });
+    t.chain.pay(a, "50");
+    t.chain.pay(b, "20");
+    t.chain.pay(c, "30");
+    await cycle(t);
+    for (const id of [a.id, b.id, c.id]) expect(t.invoices.get(id)).toMatchObject({ status: "paid", sweep_status: "skipped", sweep_error: HELD_DEFERRED_MESSAGE });
+    expect(t.chain.broadcasts).toEqual([]);
+    expect((await events(t)).filter((e) => e.type === "invoice.paid")).toHaveLength(3);
+    const pub = (await t.app.inject({ method: "GET", url: `/api/v1/invoices/${a.id}`, headers: t.auth })).json();
+    expect(pub.sweep).toMatchObject({ status: "skipped" });
+
+    const held = (await t.dash(t.admin).get(`/projects/${t.pid}/held`)).json();
+    expect(held).toMatchObject({ sweep_policy: "deferred", total_held: "100", payout_total: "100", payout_addresses: 3, running_payout: null, payouts: [] });
+
+    // A payout is a dangerous action: it needs a fresh password.
+    t.clock.now += 6 * MIN;
+    const refused = await t.dash(t.admin).post(`/projects/${t.pid}/payouts`, {});
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error.code).toBe("reauth_required");
+    expect(t.db.prepare("SELECT COUNT(*) AS n FROM payouts").get()).toEqual({ n: 0 });
+    await t.app.inject({ method: "POST", url: "/dashboard/api/me/reauth", headers: t.admin, payload: { password: ADMIN.password } });
+    const started = await t.dash(t.admin).post(`/projects/${t.pid}/payouts`, {});
+    expect(started.statusCode).toBe(201);
+    const payout = started.json();
+    expect(payout).toMatchObject({ object: "payout", status: "running", trigger: "manual", actor_email: ADMIN.email, addresses_planned: 3, amount_held: "100" });
+    const audit = t.db.prepare("SELECT * FROM audit_log WHERE action = 'project.payout_started'").all();
+    expect(audit).toMatchObject([{ actor_email: ADMIN.email, target: payout.id }]);
+    expect((await t.dash(t.admin).post(`/projects/${t.pid}/payouts`, {})).json().error.code).toBe("payout_running");
+
+    await cycle(t);
+    await t.sweeper.tick();
+    expect(t.chain.broadcasts).toHaveLength(3);
+    for (const id of [a.id, b.id, c.id]) expect(t.invoices.get(id)!.sweep_status).toBe("swept");
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(100_000_000n);
+
+    const report = (await t.dash(t.admin).get(`/projects/${t.pid}/payouts/${payout.id}`)).json();
+    expect(report).toMatchObject({ status: "done", swept: 3, in_flight: 0, amount_moved: "100", total_fee_trx: "36", fee_per_address_trx: "12", total_fee_value: null });
+    expect(report.addresses).toHaveLength(3);
+    for (const row of report.addresses) expect(row).toMatchObject({ status: "success", fee_trx: "12", deployed: true, transactions: 1 });
+    expect((await t.dash(t.admin).post(`/projects/${t.pid}/payouts`, {})).json().error.code).toBe("nothing_held");
+
+    // With the operator's TRX price the cost is also shown in USDT (display only, nothing is deducted).
+    await t.dash(t.admin).put("/admin/settings", { trx_usdt_rate: "0.25" });
+    const priced = (await t.dash(t.admin).get(`/projects/${t.pid}/payouts/${payout.id}`)).json();
+    expect(priced).toMatchObject({ total_fee_value: "9", fee_per_address_value: "3" });
+    expect(t.chain.balanceOf(MERCHANT, true)).toBe(100_000_000n);
+
+    // The next payout of a returning customer is flush only.
+    const { body: d } = await t.createInvoice({ amount: "10", customer_ref: "cust-1" });
+    t.chain.pay(d, "10");
+    await cycle(t);
+    expect(t.invoices.get(d.id)!.sweep_error).toBe(HELD_DEFERRED_MESSAGE);
+    const second = (await t.dash(t.admin).post(`/projects/${t.pid}/payouts`, {})).json();
+    await cycle(t);
+    await t.sweeper.tick();
+    const r2 = (await t.dash(t.admin).get(`/projects/${t.pid}/payouts/${second.id}`)).json();
+    expect(r2.addresses).toMatchObject([{ customer_ref: "cust-1", deployed: false, status: "success" }]);
+  });
+
+  it("starts a payout by itself at the threshold and records it in the audit log", async () => {
+    const t = await deferred({ auto_payout_addresses: 2 });
+    const { body: a } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
+    t.chain.pay(a, "50");
+    await cycle(t);
+    expect(t.db.prepare("SELECT COUNT(*) AS n FROM payouts").get()).toEqual({ n: 0 });
+    const { body: b } = await t.createInvoice({ amount: "50", customer_ref: "cust-2" });
+    t.chain.pay(b, "50");
+    await cycle(t);
+    await cycle(t);
+    const payouts = t.db.prepare("SELECT * FROM payouts").all();
+    expect(payouts).toMatchObject([{ trigger: "auto", addresses: 2 }]);
+    expect(t.db.prepare("SELECT actor_email FROM audit_log WHERE action = 'project.payout_started'").all()).toEqual([{ actor_email: null }]);
+    expect(t.invoices.get(a.id)!.sweep_status).toBe("swept");
+    expect(t.invoices.get(b.id)!.sweep_status).toBe("swept");
+  });
+
+  it("switching back to immediate sweeps what was waiting; immediate projects are unchanged", async () => {
+    const t = await deferred();
+    const { body: a } = await t.createInvoice({ amount: "50" });
+    t.chain.pay(a, "50");
+    await cycle(t);
+    expect(t.invoices.get(a.id)!.sweep_error).toBe(HELD_DEFERRED_MESSAGE);
+    expect((await t.dash(t.admin).patch(`/projects/${t.pid}/settings`, { sweep_policy: "immediate" })).statusCode).toBe(200);
+    await cycle(t);
+    expect(t.invoices.get(a.id)!.sweep_status).toBe("swept");
+    expect(t.db.prepare("SELECT action FROM audit_log WHERE action = 'project.sweep_policy_changed'").all()).toHaveLength(2);
+
+    // A plain immediate project: swept on the first cycle, no payout rows, nothing held.
+    const p = await forwarder();
+    const { body: inv } = await p.createInvoice({ amount: "50" });
+    p.chain.pay(inv, "50");
+    await cycle(p);
+    expect(p.invoices.get(inv.id)!.sweep_status).toBe("swept");
+    expect(p.projects.list()[0]).toMatchObject({ sweep_policy: "immediate", customer_addresses: 0 });
+    expect(p.sweeper.held(p.projects.list()[0]!.id)).toEqual([]);
+  });
+
+  it("changing customer addresses or the sweep policy needs a fresh password", async () => {
+    const t = await withAdmin();
+    const pid = t.projects.list()[0]!.id;
+    t.clock.now += 6 * MIN;
+    for (const body of [{ customer_addresses: true }, { sweep_policy: "deferred" }]) {
+      const res = await t.dash(t.admin).patch(`/projects/${pid}/settings`, body);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe("reauth_required");
+    }
+    // The threshold alone is not dangerous: it only decides when a payout starts.
+    expect((await t.dash(t.admin).patch(`/projects/${pid}/settings`, { auto_payout_amount: "500" })).json()).toMatchObject({ auto_payout_amount: "500" });
+  });
+
+  it("the fee wallet card shows staked resources and what a sweep really costs", async () => {
+    const t = await deferred();
+    const { body: a } = await t.createInvoice({ amount: "50", customer_ref: "cust-1" });
+    t.chain.pay(a, "50");
+    await cycle(t);
+    await t.dash(t.admin).post(`/projects/${t.pid}/payouts`, {});
+    await cycle(t);
+    t.chain.stakedEnergy = 500_000;
+    await t.sweeper.tick();
+    const nile = (await t.dash(t.admin).get("/admin/forwarder")).json().networks.nile;
+    expect(nile.fee_wallet.resources).toMatchObject({ energy_limit: 500_000, free_bandwidth_limit: 600, staked_for_energy_trx: "1000" });
+    expect(nile.fee_wallet.effective_cost).toMatchObject({
+      energy_per_sweep: 150_000,
+      burn_without_energy_trx: "15",
+      next_sweep_burn_trx: "0",
+      covered_by_staked_energy: true,
+      sweeps_per_day_from_stake: 3,
+    });
+    expect(nile.sweep_costs).toMatchObject({ deploy: { sample: 1, avg_trx: "12", avg_energy: 150_000 }, flush: { sample: 0, avg_trx: null } });
   });
 });

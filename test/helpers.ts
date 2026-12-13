@@ -37,6 +37,8 @@ interface FakeTx {
   req: FlushRequest;
   address: string;
   state: "pending" | "success" | "failed" | "dropped";
+  /** Set when mined: this sweep also deployed the clone. */
+  deployed?: boolean;
   /** What reached the destination. */
   moved: bigint;
   /** What reached the fee collector. */
@@ -91,6 +93,12 @@ export class FakeChain implements TransferSource, ForwarderChain {
   collectorBlocked = false;
   feeLensFails = false;
   feeLensCalls = 0;
+  /** Forwarder clones that exist on chain (the first successful sweep of an address deploys it). */
+  deployedClones = new Set<string>();
+  /** Energy a sweep that also deploys the clone uses on top of a flush. */
+  energyPerDeploy = 30_000;
+  /** Staked energy (and its limit) the fee wallet reports. */
+  stakedEnergy = 0;
 
   async incomingTransfers(q: TransferQuery) {
     this.queries.push(q);
@@ -254,6 +262,8 @@ export class FakeChain implements TransferSource, ForwarderChain {
         continue;
       }
       tx.state = "success";
+      tx.deployed = !this.deployedClones.has(tx.address);
+      this.deployedClones.add(tx.address);
       const { amount, fee } = this.outcome(tx.req, tx.address);
       tx.moved = amount;
       tx.fee = fee;
@@ -274,7 +284,15 @@ export class FakeChain implements TransferSource, ForwarderChain {
     if (!tx || tx.state === "dropped" || tx.at < 0) return { state: "unknown" };
     if (tx.state === "pending") return { state: "pending" };
     if (tx.state === "failed") return { state: "failed", reason: "REVERT: TG: token did not move", feeSun: tx.feeSun, energyUsed: this.energyPerFlush };
-    return { state: "success", moved: tx.moved, fee: tx.fee, feeSun: tx.feeSun, energyUsed: this.energyPerFlush, blockTimestamp: this.now() };
+    return {
+      state: "success",
+      moved: tx.moved,
+      fee: tx.fee,
+      feeSun: tx.feeSun,
+      energyUsed: this.energyPerFlush + (tx.deployed ? this.energyPerDeploy : 0),
+      blockTimestamp: this.now(),
+      deployed: tx.deployed,
+    };
   }
 
   async solidTime(): Promise<number> {
@@ -288,10 +306,24 @@ export class FakeChain implements TransferSource, ForwarderChain {
       address: this.feePayer,
       exists: true,
       balanceSun: b,
-      energyAvailable: 0,
+      energyAvailable: this.stakedEnergy,
       energyPriceSun: this.energyPriceSun,
       tokenBalance: 0n,
       level: b < 25_000_000 ? "empty" : b < 100_000_000 ? "low" : "ok",
+      resources: {
+        energyLimit: this.stakedEnergy,
+        energyUsed: 0,
+        bandwidthLimit: 0,
+        bandwidthUsed: 0,
+        freeBandwidthLimit: 600,
+        freeBandwidthUsed: 0,
+        stakedEnergySun: this.stakedEnergy ? 1_000_000_000 : 0,
+        stakedBandwidthSun: 0,
+        delegatedInEnergySun: 0,
+        delegatedInBandwidthSun: 0,
+        delegatedOutEnergySun: 0,
+        delegatedOutBandwidthSun: 0,
+      },
     };
   }
 

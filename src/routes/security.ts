@@ -29,13 +29,21 @@ export function requireReauth(reauth: ReauthService, req: FastifyRequest) {
   }
 }
 
-/** Project settings whose change needs a fresh password: moving the money, or turning the project off. */
-export function dangerousProjectChanges(project: ProjectRow, body: { merchant_address?: string; network?: string; deposit_mode?: string; status?: string }) {
+/**
+ * Project settings whose change needs a fresh password: moving the money, changing how or when it is collected
+ * (deposit mode, addresses per customer, deferred sweeping), or turning the project off.
+ */
+export function dangerousProjectChanges(
+  project: ProjectRow,
+  body: { merchant_address?: string; network?: string; deposit_mode?: string; status?: string; customer_addresses?: boolean; sweep_policy?: string },
+) {
   const out: string[] = [];
   if (body.merchant_address !== undefined && body.merchant_address.trim() !== project.merchant_address) out.push("merchant_address");
   if (body.network !== undefined && body.network !== project.network) out.push("network");
   if (body.deposit_mode !== undefined && body.deposit_mode !== project.deposit_mode) out.push("deposit_mode");
   if (body.status === "disabled" && project.status !== "disabled") out.push("status");
+  if (body.customer_addresses !== undefined && body.customer_addresses !== Boolean(project.customer_addresses)) out.push("customer_addresses");
+  if (body.sweep_policy !== undefined && body.sweep_policy !== project.sweep_policy) out.push("sweep_policy");
   return out;
 }
 
@@ -46,6 +54,10 @@ const PROJECT_FIELDS: [keyof ProjectRow, AuditAction][] = [
   ["status", "project.status_changed"],
   ["sweep_fee", "project.sweep_fee_changed"],
   ["sweep_fee_payer", "project.sweep_fee_payer_changed"],
+  ["customer_addresses", "project.customer_addresses_changed"],
+  ["sweep_policy", "project.sweep_policy_changed"],
+  ["auto_payout_amount", "project.auto_payout_changed"],
+  ["auto_payout_addresses", "project.auto_payout_changed"],
 ];
 
 /** Writes one audit row per audited field that changed between `before` and `after`. */
@@ -138,7 +150,10 @@ export async function adminSecurityRoutes(admin: FastifyInstance, deps: Security
       previous_address: project.merchant_address,
       note:
         project.deposit_mode === "forwarder"
-          ? "New invoices pay the new wallet. Invoices created before this change keep their deposit addresses, which can only sweep to the old wallet."
+          ? "New invoices pay the new wallet. Invoices created before this change keep their deposit addresses, which can only sweep to the old wallet." +
+            (project.customer_addresses
+              ? " Customer addresses work the same way: returning customers get a new address for the new wallet, and anything sent to an old customer address can only be swept to the old wallet."
+              : "")
           : "New invoices pay the new wallet. Invoices created before this change still show the old address.",
     };
   });

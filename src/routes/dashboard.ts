@@ -7,7 +7,8 @@ import { InvoiceError } from "../invoices.js";
 import { AmountError, formatAmount, parseAmount, parseRate, sunToTokenUnits, type Rate } from "../money.js";
 import { projectSweepFee, type ProjectInput, type ProjectRow, type ProjectService } from "../projects.js";
 import { isValidTronAddress } from "../tron/address.js";
-import type { ForwarderChain } from "../tron/forwarder-chain.js";
+import type { FeeWalletResources, FeeWalletStatus, ForwarderChain } from "../tron/forwarder-chain.js";
+import type { PayoutRow } from "../sweeper.js";
 import { generatePassword, type UserService } from "../users.js";
 import { CSRF_HEADER, readCookie, requireAdmin, requireSession, SESSION_COOKIE, sessionCookie } from "./auth.js";
 import { httpUrlSchema, installErrorHandler, projectRoutes, projectToJson, type ProjectApiDeps } from "./project-api.js";
@@ -58,8 +59,32 @@ const AdminSettings = MemberSettings.extend({
     .nullable()
     .optional(),
   sweep_fee_payer: z.enum(["merchant", "customer"]).optional(),
+  /** Forwarder mode: invoices created with customer_ref reuse that customer's deposit address. */
+  customer_addresses: z.boolean().optional(),
+  sweep_policy: z.enum(["immediate", "deferred"]).optional(),
+  /** Token units, e.g. "500". null turns the amount threshold off. */
+  auto_payout_amount: z
+    .string()
+    .trim()
+    .regex(/^(0|[1-9]\d*)(\.\d+)?$/, 'must be a decimal like "500"')
+    .max(40)
+    .nullable()
+    .optional(),
+  auto_payout_addresses: z.number().int().min(1).max(10_000).nullable().optional(),
 });
-const ADMIN_ONLY = ["merchant_address", "network", "allow_simulation", "status", "deposit_mode", "sweep_fee", "sweep_fee_payer"] as const;
+const ADMIN_ONLY = [
+  "merchant_address",
+  "network",
+  "allow_simulation",
+  "status",
+  "deposit_mode",
+  "sweep_fee",
+  "sweep_fee_payer",
+  "customer_addresses",
+  "sweep_policy",
+  "auto_payout_amount",
+  "auto_payout_addresses",
+] as const;
 /** Operator-entered TRX price (token units per TRX) for the fee recommendation. Overrides TRX_USDT_RATE. */
 const RATE_KEY = "settings.trx_usdt_rate";
 const ENV_MANAGED = ["merchant_address", "network", "allow_simulation", "webhook_url", "deposit_mode"] as const;
@@ -75,6 +100,9 @@ const toInput = (b: z.infer<typeof AdminSettings>): ProjectInput => ({
   status: b.status,
   depositMode: b.deposit_mode,
   sweepFeePayer: b.sweep_fee_payer,
+  customerAddresses: b.customer_addresses,
+  sweepPolicy: b.sweep_policy,
+  autoPayoutAddresses: b.auto_payout_addresses,
 });
 
 const Password = z.string().min(12, "must be at least 12 characters").max(200);
@@ -186,7 +214,90 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
             budget_exhausted: sweeper.budgetExhausted(p.id),
             sweep_min_amount: config.forwarder.sweepMinAmount,
             sweep_stray_min_amount: config.forwarder.sweepStrayMinAmount,
+            customer_addresses: Boolean(p.customer_addresses),
+            sweep_policy: p.sweep_policy,
           };
+        });
+
+        /**
+         * Payouts card: every address of the project that holds funds (per invoice or per customer), the held total, a
+         * cost estimate from measured sweeps, the running payout and the recent ones. DB only.
+         */
+        scope.get("/held", async (req) => {
+          const p = req.project!;
+          const net = config.networks[p.network];
+          const d = net.token.decimals;
+          const held = sweeper.held(p.id);
+          const eligible = held.filter((h) => h.eligible && h.sweep_status !== "queued" && h.sweep_status !== "broadcast");
+          const costs = sweepCosts(p.network);
+          const estimateSun =
+            costs.deploy.avg_sun != null && costs.flush.avg_sun != null
+              ? eligible.reduce((s, h) => s + (h.deployed ? costs.flush.avg_sun! : costs.deploy.avg_sun!), 0)
+              : null;
+          const rate = trxRate();
+          const parsedRate = rate.trx_usdt_rate ? parseRate(rate.trx_usdt_rate) : undefined;
+          return {
+            currency: net.token.symbol,
+            sweep_policy: p.sweep_policy,
+            total_held: formatAmount(held.reduce((s, h) => s + h.held, 0), d),
+            payout_total: formatAmount(eligible.reduce((s, h) => s + h.held, 0), d),
+            payout_addresses: eligible.length,
+            /** Sum of measured average costs: a first sweep (deploy + flush) or a flush-only sweep per address. */
+            payout_estimate_trx: estimateSun == null ? null : formatAmount(estimateSun, 6),
+            payout_estimate_value: estimateSun != null && parsedRate ? formatAmount(sunToTokenUnits(BigInt(estimateSun), parsedRate, d), d) : null,
+            addresses: held.map((h) => ({
+              kind: h.kind,
+              id: h.id,
+              address: h.address,
+              destination: h.destination,
+              /** Bound to a wallet the project no longer uses: a payout sends these funds there, not to the current wallet. */
+              previous_wallet: h.destination !== p.merchant_address,
+              customer_ref: h.customer_ref,
+              invoice_id: h.invoice_id,
+              held: formatAmount(h.held, d),
+              sweep_status: h.sweep_status,
+              sweep_error: h.sweep_error,
+              deployed: h.deployed == null ? null : Boolean(h.deployed),
+              eligible: h.eligible,
+            })),
+            running_payout: sweeper.runningPayout(p.id)?.id ?? null,
+            payouts: sweeper.payouts(p.id).map((row) => payoutToJson(p.network, row, parsedRate, false)),
+          };
+        });
+
+        /**
+         * Payout: sweep every eligible held address now. A dangerous action: it spends the operator's TRX and moves the
+         * project's funds (to the wallet bound in each address), so it needs a fresh password and writes an audit row.
+         */
+        scope.post("/payouts", async (req, reply) => {
+          const p = req.project!;
+          requireReauth(reauth, req);
+          const payout = sweeper.startPayout(p.id, { trigger: "manual", actorEmail: req.user!.email });
+          const net = config.networks[p.network];
+          recordAudit(audit, req, {
+            projectId: p.id,
+            action: "project.payout_started",
+            target: payout.id,
+            new: `${payout.addresses} addresses, ${formatAmount(payout.amount_held, net.token.decimals)} ${net.token.symbol}`,
+          });
+          return reply.code(201).send(payoutToJson(p.network, payout, undefined, true));
+        });
+
+        scope.get<{ Params: { id: string } }>("/payouts/:id", async (req, reply) => {
+          const payout = sweeper.payout(req.project!.id, req.params.id);
+          if (!payout) return reply.code(404).send({ error: { code: "not_found", message: "Payout not found." } });
+          const rate = trxRate();
+          return payoutToJson(req.project!.network, payout, rate.trx_usdt_rate ? parseRate(rate.trx_usdt_rate) : undefined, true);
+        });
+
+        /** "Sweep now" for one customer address (its unmatched receipts, or ahead of a payout). force: admins only. */
+        scope.post<{ Params: { id: string } }>("/deposit-addresses/:id/sweep", async (req, reply) => {
+          const { force } = z.object({ force: z.boolean().optional() }).parse(req.body ?? {});
+          if (force && req.user?.role !== "admin") {
+            return reply.code(403).send({ error: { code: "forbidden", message: "Only an admin can force a sweep below the minimum." } });
+          }
+          sweeper.sweepAddressNow(req.project!.id, req.params.id, { force });
+          return { ok: true };
         });
 
         scope.post("/webhook-secret/rotate", async (req) => {
@@ -336,6 +447,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
                   energy_available: fw.energyAvailable,
                   token_balance: fw.tokenBalance.toString(),
                   level: fw.level,
+                  resources: fw.resources ? resourcesToJson(fw.resources) : null,
+                  effective_cost: effectiveCost(n, fw),
                 };
               } catch (err) {
                 feeWallet = { error: (err as Error).message };
@@ -366,6 +479,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
               sweep_fee_default: config.forwarder.sweepFeeDefault,
               /** Average TRX per sweep at the operator's TRX price, rounded up. null without sweeps or without a rate. */
               recommended_sweep_fee: recommended == null ? null : formatAmount(recommended, decimals),
+              /** Measured averages of the last 20 sweeps of each kind: deploy + flush (first sweep) and flush only. */
+              sweep_costs: sweepCosts(n),
               projects: feeReport(n, parsedRate),
             };
           }
@@ -453,6 +568,9 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       // parseAmount rejects more decimals than the token has; the result is an integer of base units.
       input.sweepFee = body.sweep_fee === null ? null : parseAmount(body.sweep_fee, config.networks[body.network ?? project.network].token.decimals);
     }
+    if (body.auto_payout_amount !== undefined) {
+      input.autoPayoutAmount = body.auto_payout_amount === null ? null : parseAmount(body.auto_payout_amount, config.networks[body.network ?? project.network].token.decimals);
+    }
     const mode = body.deposit_mode ?? project.deposit_mode;
     const moved = body.merchant_address !== undefined || body.network !== undefined;
     if (mode === "forwarder" && (project.deposit_mode !== "forwarder" || moved)) {
@@ -473,7 +591,10 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       }
       input.forwarderFactory = result.factory;
     }
-    return projectToJson(projects.update(project.id, input), config);
+    const updated = projects.update(project.id, input);
+    // Leaving deferred sweeping: what waited for a payout is swept now.
+    if (project.sweep_policy === "deferred" && updated.sweep_policy === "immediate") sweeper.releaseDeferred(project.id);
+    return projectToJson(updated, config);
   }
 
   /** applySettings behind the dangerous-action rules: a fresh password for wallet/network/mode/disable, and an audit row. */
@@ -537,6 +658,119 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           covered: spentValue == null ? null : fees >= spentValue,
         };
       });
+  }
+
+  /**
+   * Average measured cost of a sweep on a network, split by whether the transaction also deployed the forwarder
+   * (the first sweep of an address) or only flushed it (a returning customer, or a later sweep). Integers only.
+   */
+  function sweepCosts(network: Network) {
+    const kind = (deployed: 0 | 1) => {
+      const r = deps.db
+        .prepare(
+          `SELECT COALESCE(SUM(fee_sun), 0) AS sun, COALESCE(SUM(energy_used), 0) AS energy, COUNT(*) AS n FROM (
+             SELECT fee_sun, energy_used FROM sweep_txs WHERE network = ? AND status = 'success' AND reason <> 'recover' AND deployed = ?
+             ORDER BY created_at DESC LIMIT 20)`,
+        )
+        .get(network, deployed) as { sun: number; energy: number; n: number };
+      return {
+        sample: r.n,
+        avg_sun: r.n ? Math.ceil(r.sun / r.n) : null,
+        avg_trx: r.n ? formatAmount(Math.ceil(r.sun / r.n), 6) : null,
+        avg_energy: r.n ? Math.ceil(r.energy / r.n) : null,
+      };
+    };
+    return { deploy: kind(1), flush: kind(0) };
+  }
+
+  /**
+   * What the next sweep really costs the fee wallet: nothing in energy while staked (or delegated) energy covers the
+   * average sweep, else the missing energy burned as TRX. Bandwidth is not included (about 0.3 to 0.5 TRX per
+   * transaction once the free daily bandwidth is used up).
+   */
+  function effectiveCost(network: Network, fw: FeeWalletStatus) {
+    const avg = deps.db
+      .prepare(
+        `SELECT COALESCE(SUM(energy_used), 0) AS energy, COUNT(*) AS n FROM (
+           SELECT energy_used FROM sweep_txs WHERE network = ? AND status = 'success' AND reason <> 'recover' AND energy_used IS NOT NULL
+           ORDER BY created_at DESC LIMIT 20)`,
+      )
+      .get(network) as { energy: number; n: number };
+    if (!avg.n) return null;
+    const energy = Math.ceil(avg.energy / avg.n);
+    const missing = Math.max(0, energy - fw.energyAvailable);
+    const limit = fw.resources?.energyLimit ?? 0;
+    return {
+      energy_per_sweep: energy,
+      /** TRX burned for a sweep when the wallet has no energy at all. */
+      burn_without_energy_trx: formatAmount(energy * fw.energyPriceSun, 6),
+      /** TRX the next sweep burns for energy with what is available now (0: covered by staked energy). */
+      next_sweep_burn_trx: formatAmount(missing * fw.energyPriceSun, 6),
+      covered_by_staked_energy: missing === 0,
+      /** Sweeps per day the wallet's energy limit pays for, at the average energy per sweep. */
+      sweeps_per_day_from_stake: limit > 0 ? Math.floor(limit / energy) : 0,
+    };
+  }
+
+  function resourcesToJson(r: FeeWalletResources) {
+    return {
+      energy_limit: r.energyLimit,
+      energy_used: r.energyUsed,
+      bandwidth_limit: r.bandwidthLimit,
+      bandwidth_used: r.bandwidthUsed,
+      free_bandwidth_limit: r.freeBandwidthLimit,
+      free_bandwidth_used: r.freeBandwidthUsed,
+      staked_for_energy_trx: formatAmount(r.stakedEnergySun, 6),
+      staked_for_bandwidth_trx: formatAmount(r.stakedBandwidthSun, 6),
+      delegated_in_energy_trx: formatAmount(r.delegatedInEnergySun, 6),
+      delegated_in_bandwidth_trx: formatAmount(r.delegatedInBandwidthSun, 6),
+      delegated_out_energy_trx: formatAmount(r.delegatedOutEnergySun, 6),
+      delegated_out_bandwidth_trx: formatAmount(r.delegatedOutBandwidthSun, 6),
+    };
+  }
+
+  /**
+   * A payout with its measured cost (TRX actually burned per transaction, from receipts) and, with the operator's TRX
+   * price, that cost in the token. Display only: nothing is deducted from the merchant's funds.
+   */
+  function payoutToJson(network: Network, row: PayoutRow, rate: Rate | undefined, withAddresses: boolean) {
+    const net = config.networks[network];
+    const d = net.token.decimals;
+    const r = sweeper.payoutReport(row);
+    const value = (sun: number | null) => (sun == null || !rate ? null : formatAmount(sunToTokenUnits(BigInt(sun), rate, d), d));
+    return {
+      id: row.id,
+      object: "payout" as const,
+      status: row.status,
+      trigger: row.trigger,
+      actor_email: row.actor_email,
+      created_at: iso(row.created_at),
+      completed_at: iso(row.completed_at),
+      addresses_planned: row.addresses,
+      amount_held: formatAmount(row.amount_held, d),
+      swept: r.swept,
+      in_flight: r.open,
+      amount_moved: formatAmount(r.total_moved, d),
+      total_fee_trx: formatAmount(r.total_fee_sun, 6),
+      total_energy: r.total_energy,
+      fee_per_address_trx: r.fee_per_address_sun == null ? null : formatAmount(r.fee_per_address_sun, 6),
+      /** At the operator's TRX price (TRX_USDT_RATE or the Fee wallet tab). null without a price. Display only. */
+      total_fee_value: value(r.total_fee_sun),
+      fee_per_address_value: value(r.fee_per_address_sun),
+      addresses: withAddresses
+        ? r.addresses.map((a) => ({
+            address: a.address,
+            customer_ref: a.customer_ref,
+            status: a.status,
+            deployed: a.deployed == null ? null : Boolean(a.deployed),
+            transactions: a.txs,
+            tx_urls: a.tx_ids.map((t) => `${net.explorerTxUrl}${t}`),
+            amount_moved: formatAmount(a.moved, d),
+            fee_trx: formatAmount(a.fee_sun, 6),
+            energy_used: a.energy_used,
+          }))
+        : undefined,
+    };
   }
 
   function guardEnvManaged(project: ProjectRow, body: Record<string, unknown>) {

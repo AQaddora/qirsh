@@ -290,13 +290,16 @@ describe("project creation body", () => {
 
 describe("migration", () => {
   it("adds audit_log and session_reauth to an existing database, and is safe to run again", () => {
-    const db = openDatabase(":memory:", { targetVersion: SCHEMA_VERSION - 1 });
+    // Migration 7 (pinned: later migrations are tested on their own).
+    const db = openDatabase(":memory:", { targetVersion: 6 });
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'audit_log'").get()).toBeUndefined();
+    migrate(db, 7);
+    expect(db.pragma("user_version", { simple: true })).toBe(7);
+    // Renumbering at a merge could replay it: every statement is IF NOT EXISTS.
+    db.pragma("user_version = 6");
+    expect(() => migrate(db, 7)).not.toThrow();
     migrate(db);
     expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
-    // Renumbering at a merge could replay it: every statement is IF NOT EXISTS.
-    db.pragma(`user_version = ${SCHEMA_VERSION - 1}`);
-    expect(() => migrate(db)).not.toThrow();
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('audit_log','session_reauth') ORDER BY name").all()).toEqual([
       { name: "audit_log" },
       { name: "session_reauth" },

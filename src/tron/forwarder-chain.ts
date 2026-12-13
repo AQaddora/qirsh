@@ -69,7 +69,8 @@ export interface PreparedFlush {
 export type TxStatus =
   | { state: "pending" }
   /** `moved` reached the destination, `fee` reached the fee collector; the address lost moved + fee. */
-  | { state: "success"; moved: bigint; fee: bigint; feeSun: number; energyUsed: number; blockTimestamp: number }
+  /** `deployed`: the receipt holds the factory's ForwarderDeployed log for this address (a first sweep), else false. */
+  | { state: "success"; moved: bigint; fee: bigint; feeSun: number; energyUsed: number; blockTimestamp: number; deployed?: boolean }
   | { state: "failed"; reason: string; feeSun: number; energyUsed: number }
   | { state: "unknown" };
 
@@ -82,6 +83,29 @@ export interface FeeWalletStatus {
   /** Balance of the network's payment token. Should be 0: the fee wallet is not a place to keep funds. */
   tokenBalance: bigint;
   level: "ok" | "low" | "empty";
+  /** Staked and delegated resources (Stake 2.0). Absent when the node did not report them. */
+  resources?: FeeWalletResources;
+}
+
+export interface FeeWalletResources {
+  /** Energy per day from staking and delegations to this wallet, and what is used of it now. */
+  energyLimit: number;
+  energyUsed: number;
+  /** Staked bandwidth per day, and what is used of it. */
+  bandwidthLimit: number;
+  bandwidthUsed: number;
+  /** Free bandwidth every activated account gets per day (about 600 bytes), and what is used of it. */
+  freeBandwidthLimit: number;
+  freeBandwidthUsed: number;
+  /** TRX the wallet staked for itself, per resource, in sun. */
+  stakedEnergySun: number;
+  stakedBandwidthSun: number;
+  /** TRX behind resources other accounts delegated to this wallet, in sun. */
+  delegatedInEnergySun: number;
+  delegatedInBandwidthSun: number;
+  /** TRX behind resources this wallet delegated away, in sun. */
+  delegatedOutEnergySun: number;
+  delegatedOutBandwidthSun: number;
 }
 
 export interface ForwarderChain {
@@ -116,6 +140,8 @@ export class FactoryVerificationError extends Error {
 
 /** keccak256("Flushed(address,address,address,uint256,uint256)"): data is (amount to destination, fee to collector). */
 export const FLUSHED_TOPIC = toHex(keccak_256(new TextEncoder().encode("Flushed(address,address,address,uint256,uint256)")));
+/** keccak256 of the factory's ForwarderDeployed event: topic 1 is the deposit address. */
+export const DEPLOYED_TOPIC = toHex(keccak_256(new TextEncoder().encode("ForwarderDeployed(address,address,address,address,uint256,bytes32)")));
 const ZERO_WORD = "0".repeat(64);
 const ZERO_ADDRESS = new Uint8Array(20);
 
@@ -323,7 +349,9 @@ export class TronForwarderChain implements ForwarderChain {
     const ok = log !== undefined && /^[0-9a-f]{128}/.test(log.data);
     const moved = ok ? decodeUint(log.data.slice(0, 64)) : 0n;
     const fee = ok ? decodeUint(log.data.slice(64, 128)) : 0n;
-    return { state: "success", moved, fee, feeSun: info.feeSun, energyUsed: info.energyUsed, blockTimestamp: info.blockTimestamp };
+    // A first sweep deploys the forwarder in the same transaction; later sweeps of the address are flush-only.
+    const deployed = info.logs.some((l) => l.address === expect.factory && l.topics[0] === DEPLOYED_TOPIC && l.topics[1] === forwarderWord);
+    return { state: "success", moved, fee, feeSun: info.feeSun, energyUsed: info.energyUsed, blockTimestamp: info.blockTimestamp, deployed };
   }
 
   async solidTime(network: Network): Promise<number> {
@@ -350,6 +378,20 @@ export class TronForwarderChain implements ForwarderChain {
       energyPriceSun: price,
       tokenBalance,
       level: feeWalletLevel(account.exists, account.balanceSun, resource.energyAvailable * price, this.config),
+      resources: {
+        energyLimit: resource.energyLimit,
+        energyUsed: resource.energyUsed,
+        bandwidthLimit: resource.netLimit,
+        bandwidthUsed: resource.netUsed,
+        freeBandwidthLimit: resource.freeNetLimit,
+        freeBandwidthUsed: resource.freeNetUsed,
+        stakedEnergySun: account.staked.energySun,
+        stakedBandwidthSun: account.staked.bandwidthSun,
+        delegatedInEnergySun: account.delegatedIn.energySun,
+        delegatedInBandwidthSun: account.delegatedIn.bandwidthSun,
+        delegatedOutEnergySun: account.delegatedOut.energySun,
+        delegatedOutBandwidthSun: account.delegatedOut.bandwidthSun,
+      },
     };
     this.feeCache.set(network, { at: this.now(), value });
     return value;

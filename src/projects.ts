@@ -27,9 +27,18 @@ export interface ProjectRow {
   sweep_fee: number | null;
   /** Who pays the sweep fee: deducted from what the wallet receives, or added to what the customer pays. */
   sweep_fee_payer: SweepFeePayer;
+  /** 1: in forwarder mode, an invoice created with a customer_ref gets that customer's reusable deposit address. */
+  customer_addresses: number;
+  /** When paid deposits are swept: right away (default) or at the next payout. */
+  sweep_policy: SweepPolicy;
+  /** Deferred mode: start a payout when the held total reaches this many base units. NULL = off. */
+  auto_payout_amount: number | null;
+  /** Deferred mode: start a payout when this many addresses hold funds. NULL = off. */
+  auto_payout_addresses: number | null;
 }
 
 export type SweepFeePayer = "merchant" | "customer";
+export type SweepPolicy = "immediate" | "deferred";
 
 export interface ApiKeyRow {
   id: string;
@@ -56,6 +65,11 @@ export interface ProjectInput {
   /** Base units; null resets to SWEEP_FEE_DEFAULT. */
   sweepFee?: number | null;
   sweepFeePayer?: SweepFeePayer;
+  customerAddresses?: boolean;
+  sweepPolicy?: SweepPolicy;
+  /** Base units; null turns it off. */
+  autoPayoutAmount?: number | null;
+  autoPayoutAddresses?: number | null;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -132,15 +146,21 @@ export class ProjectService {
       forwarder_factory: input.forwarderFactory ?? null,
       sweep_fee: input.sweepFee ?? null,
       sweep_fee_payer: input.sweepFeePayer ?? "merchant",
+      customer_addresses: input.customerAddresses ? 1 : 0,
+      sweep_policy: input.sweepPolicy ?? "immediate",
+      auto_payout_amount: input.autoPayoutAmount ?? null,
+      auto_payout_addresses: input.autoPayoutAddresses ?? null,
     };
     this.validate(row);
     this.guardUnique(() =>
       this.db
         .prepare(
           `INSERT INTO projects (id, name, network, merchant_address, webhook_url, webhook_secret, brand_color, invoice_ttl_minutes,
-             allow_simulation, status, env_managed, created_at, updated_at, deposit_mode, forwarder_factory, sweep_fee, sweep_fee_payer)
+             allow_simulation, status, env_managed, created_at, updated_at, deposit_mode, forwarder_factory, sweep_fee, sweep_fee_payer,
+             customer_addresses, sweep_policy, auto_payout_amount, auto_payout_addresses)
            VALUES (@id, @name, @network, @merchant_address, @webhook_url, @webhook_secret, @brand_color, @invoice_ttl_minutes,
-             @allow_simulation, @status, @env_managed, @created_at, @updated_at, @deposit_mode, @forwarder_factory, @sweep_fee, @sweep_fee_payer)`,
+             @allow_simulation, @status, @env_managed, @created_at, @updated_at, @deposit_mode, @forwarder_factory, @sweep_fee, @sweep_fee_payer,
+             @customer_addresses, @sweep_policy, @auto_payout_amount, @auto_payout_addresses)`,
         )
         .run(row),
     );
@@ -165,6 +185,10 @@ export class ProjectService {
       forwarder_factory: input.forwarderFactory === undefined ? current.forwarder_factory : input.forwarderFactory,
       sweep_fee: input.sweepFee === undefined ? current.sweep_fee : input.sweepFee,
       sweep_fee_payer: input.sweepFeePayer ?? current.sweep_fee_payer,
+      customer_addresses: input.customerAddresses === undefined ? current.customer_addresses : input.customerAddresses ? 1 : 0,
+      sweep_policy: input.sweepPolicy ?? current.sweep_policy,
+      auto_payout_amount: input.autoPayoutAmount === undefined ? current.auto_payout_amount : input.autoPayoutAmount,
+      auto_payout_addresses: input.autoPayoutAddresses === undefined ? current.auto_payout_addresses : input.autoPayoutAddresses,
     };
     if (next.deposit_mode === "forwarder" && next.network !== current.network && input.forwarderFactory === undefined) {
       // A factory belongs to one network: moving a forwarder project needs that network's factory.
@@ -185,7 +209,8 @@ export class ProjectService {
           `UPDATE projects SET name=@name, network=@network, merchant_address=@merchant_address, webhook_url=@webhook_url,
              brand_color=@brand_color, invoice_ttl_minutes=@invoice_ttl_minutes, allow_simulation=@allow_simulation,
              status=@status, updated_at=@updated_at, deposit_mode=@deposit_mode, forwarder_factory=@forwarder_factory,
-             sweep_fee=@sweep_fee, sweep_fee_payer=@sweep_fee_payer WHERE id=@id`,
+             sweep_fee=@sweep_fee, sweep_fee_payer=@sweep_fee_payer, customer_addresses=@customer_addresses, sweep_policy=@sweep_policy,
+             auto_payout_amount=@auto_payout_amount, auto_payout_addresses=@auto_payout_addresses WHERE id=@id`,
         )
         .run(next),
     );
@@ -211,6 +236,13 @@ export class ProjectService {
     if (p.deposit_mode !== "amount" && p.deposit_mode !== "forwarder") throw new InvoiceError("deposit_mode must be amount or forwarder.");
     if (p.sweep_fee != null && !(Number.isSafeInteger(p.sweep_fee) && p.sweep_fee >= 0)) throw new InvoiceError("sweep_fee must be zero or a positive amount.");
     if (p.sweep_fee_payer !== "merchant" && p.sweep_fee_payer !== "customer") throw new InvoiceError("sweep_fee_payer must be merchant or customer.");
+    if (p.sweep_policy !== "immediate" && p.sweep_policy !== "deferred") throw new InvoiceError("sweep_policy must be immediate or deferred.");
+    if (p.auto_payout_amount != null && !(Number.isSafeInteger(p.auto_payout_amount) && p.auto_payout_amount > 0)) {
+      throw new InvoiceError("auto_payout_amount must be a positive amount, or null.");
+    }
+    if (p.auto_payout_addresses != null && !(Number.isSafeInteger(p.auto_payout_addresses) && p.auto_payout_addresses >= 1 && p.auto_payout_addresses <= 10_000)) {
+      throw new InvoiceError("auto_payout_addresses must be between 1 and 10000, or null.");
+    }
     if (p.merchant_address === this.config.networks[p.network].feeCollector) {
       throw new InvoiceError("The project wallet must not be the operator's fee collector address.", 409, "wallet_is_fee_collector");
     }

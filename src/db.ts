@@ -281,6 +281,115 @@ const MIGRATIONS: string[] = [
     reauth_until INTEGER NOT NULL
   );
   `,
+  `
+  -- v8: a deposit address per customer, deferred sweeping and payouts. Every default keeps today's behaviour.
+  ALTER TABLE projects ADD COLUMN customer_addresses INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE projects ADD COLUMN sweep_policy TEXT NOT NULL DEFAULT 'immediate' CHECK (sweep_policy IN ('immediate','deferred'));
+  -- Automatic payout in deferred mode: when the held total reaches this (base units) or this many addresses hold funds.
+  ALTER TABLE projects ADD COLUMN auto_payout_amount INTEGER;
+  ALTER TABLE projects ADD COLUMN auto_payout_addresses INTEGER;
+
+  -- Payouts: one press of the Payout button (or one automatic payout) sweeps every held address of a project.
+  CREATE TABLE payouts (
+    id           TEXT PRIMARY KEY,
+    project_id   TEXT NOT NULL REFERENCES projects(id),
+    network      TEXT NOT NULL,
+    trigger      TEXT NOT NULL CHECK (trigger IN ('manual','auto')),
+    status       TEXT NOT NULL CHECK (status IN ('running','done')),
+    actor_email  TEXT,
+    addresses    INTEGER NOT NULL,
+    amount_held  INTEGER NOT NULL,                       -- base units held when the payout started
+    created_at   INTEGER NOT NULL,
+    completed_at INTEGER
+  );
+  CREATE INDEX idx_payouts_project ON payouts(project_id, created_at);
+
+  -- A deposit address per (project, customer, wallet, factory). The wallet and factory are part of the address, so a
+  -- project that changes its wallet gets new addresses; the old ones keep sweeping to the old wallet only.
+  CREATE TABLE deposit_addresses (
+    id                    TEXT PRIMARY KEY,
+    project_id            TEXT NOT NULL REFERENCES projects(id),
+    network               TEXT NOT NULL,
+    customer_ref          TEXT NOT NULL,
+    pay_address           TEXT NOT NULL,
+    token_contract        TEXT NOT NULL,
+    forwarder_factory     TEXT NOT NULL,
+    forwarder_salt        TEXT NOT NULL,
+    forwarder_destination TEXT NOT NULL,
+    forwarder_version     INTEGER NOT NULL,
+    created_at            INTEGER NOT NULL,
+    last_invoice_at       INTEGER,
+    amount_received       INTEGER NOT NULL DEFAULT 0,
+    amount_detected       INTEGER NOT NULL DEFAULT 0,
+    amount_swept          INTEGER NOT NULL DEFAULT 0,
+    deposit_balance       INTEGER NOT NULL DEFAULT 0,
+    deposit_changed_at    INTEGER,
+    deposit_scanned_at    INTEGER,
+    deposit_cursor        INTEGER,
+    deployed              INTEGER NOT NULL DEFAULT 0,
+    sweep_status          TEXT CHECK (sweep_status IN ('queued','broadcast','swept','failed','skipped')),
+    sweep_tx_id           TEXT,
+    sweep_attempts        INTEGER NOT NULL DEFAULT 0,
+    sweep_next_attempt_at INTEGER,
+    sweep_error           TEXT,
+    swept_at              INTEGER,
+    payout_id             TEXT
+  );
+  CREATE UNIQUE INDEX idx_deposit_addresses_address ON deposit_addresses(network, pay_address);
+  CREATE UNIQUE INDEX idx_deposit_addresses_terms ON deposit_addresses(project_id, network, customer_ref, forwarder_destination, forwarder_factory);
+  CREATE INDEX idx_deposit_addresses_sweep ON deposit_addresses(sweep_status, sweep_next_attempt_at) WHERE sweep_status IN ('queued','broadcast');
+
+  ALTER TABLE invoices ADD COLUMN customer_ref TEXT;
+  ALTER TABLE invoices ADD COLUMN deposit_address_id TEXT REFERENCES deposit_addresses(id);
+  ALTER TABLE invoices ADD COLUMN payout_id TEXT;
+  -- A per-invoice deposit address still belongs to exactly one invoice. A customer address is shared over time,
+  -- by at most one open invoice at once.
+  DROP INDEX idx_invoices_deposit;
+  CREATE UNIQUE INDEX idx_invoices_deposit ON invoices(network, pay_address) WHERE deposit_mode = 'forwarder' AND deposit_address_id IS NULL;
+  CREATE UNIQUE INDEX idx_invoices_customer_open ON invoices(deposit_address_id) WHERE deposit_address_id IS NOT NULL AND status IN ('pending','confirming');
+  CREATE INDEX idx_invoices_customer ON invoices(deposit_address_id, created_at) WHERE deposit_address_id IS NOT NULL;
+
+  -- Transfers to a customer address. invoice_id is NULL for an unmatched receipt.
+  ALTER TABLE transfers ADD COLUMN deposit_address_id TEXT;
+  CREATE INDEX idx_transfers_deposit_address ON transfers(deposit_address_id, block_timestamp) WHERE deposit_address_id IS NOT NULL;
+
+  -- sweep_txs: a sweep belongs to an invoice (per-invoice address) or to a customer address, and may be part of a payout.
+  CREATE TABLE sweep_txs_v8 (
+    tx_id              TEXT PRIMARY KEY,
+    invoice_id         TEXT REFERENCES invoices(id),
+    deposit_address_id TEXT REFERENCES deposit_addresses(id),
+    payout_id          TEXT,
+    project_id         TEXT NOT NULL,
+    network            TEXT NOT NULL,
+    asset              TEXT NOT NULL,
+    reason             TEXT NOT NULL CHECK (reason IN ('paid','stray','manual','recover','payout')),
+    status             TEXT NOT NULL CHECK (status IN ('signed','broadcast','success','failed','dropped')),
+    amount_expected    TEXT,
+    amount_moved       TEXT,
+    fee_limit_sun      INTEGER NOT NULL,
+    expiration         INTEGER NOT NULL,
+    energy_used        INTEGER,
+    fee_sun            INTEGER,
+    error              TEXT,
+    created_at         INTEGER NOT NULL,
+    resolved_at        INTEGER,
+    fee_taken          TEXT,
+    deployed           INTEGER,                         -- 1 when the receipt shows the forwarder was deployed in this tx
+    CHECK ((invoice_id IS NULL) <> (deposit_address_id IS NULL))
+  );
+  INSERT INTO sweep_txs_v8 (tx_id, invoice_id, project_id, network, asset, reason, status, amount_expected, amount_moved, fee_limit_sun,
+    expiration, energy_used, fee_sun, error, created_at, resolved_at, fee_taken)
+  SELECT tx_id, invoice_id, project_id, network, asset, reason, status, amount_expected, amount_moved, fee_limit_sun,
+    expiration, energy_used, fee_sun, error, created_at, resolved_at, fee_taken FROM sweep_txs;
+  DROP TABLE sweep_txs;
+  ALTER TABLE sweep_txs_v8 RENAME TO sweep_txs;
+  CREATE INDEX idx_sweep_txs_invoice ON sweep_txs(invoice_id, created_at);
+  CREATE INDEX idx_sweep_txs_address ON sweep_txs(deposit_address_id, created_at) WHERE deposit_address_id IS NOT NULL;
+  CREATE INDEX idx_sweep_txs_payout ON sweep_txs(payout_id) WHERE payout_id IS NOT NULL;
+  -- At most one open transaction per deposit address and asset.
+  CREATE UNIQUE INDEX idx_sweep_txs_inflight ON sweep_txs(invoice_id, asset) WHERE status IN ('signed','broadcast') AND invoice_id IS NOT NULL;
+  CREATE UNIQUE INDEX idx_sweep_txs_address_inflight ON sweep_txs(deposit_address_id, asset) WHERE status IN ('signed','broadcast') AND deposit_address_id IS NOT NULL;
+  `,
 ];
 
 /** Schema version this build migrates to. */
