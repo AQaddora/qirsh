@@ -1,10 +1,46 @@
 import type { Config, Network } from "./config.js";
 import type { DB } from "./db.js";
-import { InvoiceError } from "./invoices.js";
+import { newId } from "./ids.js";
+import { InvoiceError, type SweepStatus } from "./invoices.js";
 import { formatAmount } from "./money.js";
 import { projectSweepFee, type ProjectRow, type SweepFeePayer } from "./projects.js";
-import { FORWARDER_VERSION, forwarderAddress, forwarderSaltForInvoice, type ForwarderTerms } from "./tron/create2.js";
+import { FORWARDER_VERSION, forwarderAddress, forwarderSaltForCustomer, forwarderSaltForInvoice, type ForwarderTerms } from "./tron/create2.js";
 import type { ForwarderChain } from "./tron/forwarder-chain.js";
+
+/** A customer's reusable deposit address (table deposit_addresses). Its books are the address's, not an invoice's. */
+export interface DepositAddressRow {
+  id: string;
+  project_id: string;
+  network: Network;
+  customer_ref: string;
+  pay_address: string;
+  token_contract: string;
+  /** Snapshot taken when the address was created. Sweeps use only these. */
+  forwarder_factory: string;
+  forwarder_salt: string;
+  forwarder_destination: string;
+  forwarder_version: number;
+  created_at: number;
+  last_invoice_at: number | null;
+  /** Confirmed total sent to the address, matched or not. */
+  amount_received: number;
+  amount_detected: number;
+  /** Confirmed total that left the address. */
+  amount_swept: number;
+  deposit_balance: number;
+  deposit_changed_at: number | null;
+  deposit_scanned_at: number | null;
+  deposit_cursor: number | null;
+  /** 1 once a sweep receipt showed the forwarder contract deployed. Later sweeps are flush-only. */
+  deployed: number;
+  sweep_status: SweepStatus | null;
+  sweep_tx_id: string | null;
+  sweep_attempts: number;
+  sweep_next_attempt_at: number | null;
+  sweep_error: string | null;
+  swept_at: number | null;
+  payout_id: string | null;
+}
 
 export interface FactoryRow {
   network: Network;
@@ -165,11 +201,48 @@ export class ForwarderService {
     }
   }
 
-  /** True when `address` is a deposit address this gateway handed out. */
+  /** True when `address` is a deposit address this gateway handed out (per invoice or per customer). */
   isDepositAddress(network: Network, address: string): boolean {
     return Boolean(
-      this.db.prepare("SELECT 1 FROM invoices WHERE deposit_mode = 'forwarder' AND network = ? AND pay_address = ? LIMIT 1").get(network, address),
+      this.db.prepare("SELECT 1 FROM invoices WHERE deposit_mode = 'forwarder' AND network = ? AND pay_address = ? LIMIT 1").get(network, address) ??
+        this.db.prepare("SELECT 1 FROM deposit_addresses WHERE network = ? AND pay_address = ? LIMIT 1").get(network, address),
     );
+  }
+
+  /**
+   * The reusable deposit address of one customer of a project, for the project's current wallet and factory. Created
+   * on first use. Sync, DB only; must run inside the invoice's transaction.
+   *
+   * Customer addresses never carry a sweep fee (design: docs/design/forwarders.md section 12). A v2 address caps its
+   * fee once over its whole life, so a reused address could charge it only on the first sweep, and the fee would
+   * make the address differ from the fee-less one. Fee-less terms are the same for every customer of a wallet,
+   * which also lets a payout flush many of them with one shared set of terms.
+   */
+  customerAddress(project: ProjectRow, customerRef: string): DepositAddressRow {
+    const factory = project.forwarder_factory ? this.current(project.network, project.forwarder_factory) : undefined;
+    if (!factory) {
+      throw new InvoiceError("Deposit addresses are unavailable for this project right now. Try again shortly.", 503, "forwarder_unavailable");
+    }
+    const destination = project.merchant_address;
+    const existing = this.db
+      .prepare("SELECT * FROM deposit_addresses WHERE project_id = ? AND network = ? AND customer_ref = ? AND forwarder_destination = ? AND forwarder_factory = ?")
+      .get(project.id, project.network, customerRef, destination, factory.address) as DepositAddressRow | undefined;
+    if (existing) return existing;
+    const salt = forwarderSaltForCustomer(project.id, customerRef);
+    const payAddress = forwarderAddress({ factory: factory.address, cloneCodeHash: factory.clone_code_hash, destination, collector: null, feeToken: null, fee: 0n, salt });
+    const id = newId("dep");
+    this.db
+      .prepare(
+        `INSERT INTO deposit_addresses (id, project_id, network, customer_ref, pay_address, token_contract, forwarder_factory, forwarder_salt,
+           forwarder_destination, forwarder_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, project.id, project.network, customerRef, payAddress, this.config.networks[project.network].token.contract, factory.address, salt, destination, factory.version, this.now());
+    return this.db.prepare("SELECT * FROM deposit_addresses WHERE id = ?").get(id) as DepositAddressRow;
+  }
+
+  depositAddress(id: string): DepositAddressRow | undefined {
+    return this.db.prepare("SELECT * FROM deposit_addresses WHERE id = ?").get(id) as DepositAddressRow | undefined;
   }
 
   /**

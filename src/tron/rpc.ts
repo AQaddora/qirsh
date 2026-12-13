@@ -96,6 +96,36 @@ export function decodeNodeMessage(message: unknown): string | undefined {
   return message;
 }
 
+/** Sun amounts per resource. */
+export interface ResourceSun {
+  energySun: number;
+  bandwidthSun: number;
+}
+
+export interface AccountInfo {
+  exists: boolean;
+  balanceSun: number;
+  /** TRX this account staked for itself (frozenV2). */
+  staked: ResourceSun;
+  /** Staked TRX whose resources this account delegated to others. */
+  delegatedOut: ResourceSun;
+  /** Resources other accounts delegated to this one, as the TRX behind them. */
+  delegatedIn: ResourceSun;
+}
+
+export interface AccountResources {
+  energyAvailable: number;
+  bandwidthAvailable: number;
+  /** Energy from staking and delegations (per day, regenerating), and what is used of it now. */
+  energyLimit: number;
+  energyUsed: number;
+  /** Staked bandwidth, and the daily free bandwidth every activated account gets. */
+  netLimit: number;
+  netUsed: number;
+  freeNetLimit: number;
+  freeNetUsed: number;
+}
+
 function num(v: unknown, what: string, fallback = 0): number {
   if (v === undefined || v === null) return fallback;
   if (typeof v !== "number" || !Number.isSafeInteger(v)) throw new TronRpcError(`Unexpected ${what} from node`, "bad_response", true);
@@ -351,21 +381,53 @@ export class TronRpc {
     return info;
   }
 
-  /** /wallet/getaccount. A never-activated address answers {}. */
-  async account(address: string): Promise<{ exists: boolean; balanceSun: number }> {
+  /** /wallet/getaccount. A never-activated address answers {}. Staked and delegated amounts are in sun (Stake 2.0). */
+  async account(address: string): Promise<AccountInfo> {
     const json = await this.read("/wallet/getaccount", { address });
-    if (Object.keys(json).length === 0) return { exists: false, balanceSun: 0 };
-    return { exists: true, balanceSun: num(json.balance, "balance") };
+    const none = { energySun: 0, bandwidthSun: 0 };
+    if (Object.keys(json).length === 0) return { exists: false, balanceSun: 0, staked: none, delegatedOut: none, delegatedIn: none };
+    const staked = { energySun: 0, bandwidthSun: 0 };
+    for (const f of Array.isArray(json.frozenV2) ? json.frozenV2 : []) {
+      if (!isObject(f)) continue;
+      const amount = num(f.amount, "frozenV2.amount");
+      if (f.type === "ENERGY") staked.energySun += amount;
+      else if (f.type === undefined || f.type === "BANDWIDTH") staked.bandwidthSun += amount;
+    }
+    const res = isObject(json.account_resource) ? json.account_resource : {};
+    return {
+      exists: true,
+      balanceSun: num(json.balance, "balance"),
+      staked,
+      delegatedOut: {
+        energySun: num(res.delegated_frozenV2_balance_for_energy, "delegated energy"),
+        bandwidthSun: num(json.delegated_frozenV2_balance_for_bandwidth, "delegated bandwidth"),
+      },
+      delegatedIn: {
+        energySun: num(res.acquired_delegated_frozenV2_balance_for_energy, "acquired energy"),
+        bandwidthSun: num(json.acquired_delegated_frozenV2_balance_for_bandwidth, "acquired bandwidth"),
+      },
+    };
   }
 
-  /** /wallet/getaccountresource: what the account can spend without burning TRX. */
-  async accountResource(address: string): Promise<{ energyAvailable: number; bandwidthAvailable: number }> {
+  /** /wallet/getaccountresource: what the account can spend without burning TRX, and its limits. */
+  async accountResource(address: string): Promise<AccountResources> {
     const j = await this.read("/wallet/getaccountresource", { address });
     const pos = (n: number) => Math.max(0, n);
+    const energyLimit = num(j.EnergyLimit, "EnergyLimit");
+    const energyUsed = num(j.EnergyUsed, "EnergyUsed");
+    const netLimit = num(j.NetLimit, "NetLimit");
+    const netUsed = num(j.NetUsed, "NetUsed");
+    const freeNetLimit = num(j.freeNetLimit, "freeNetLimit");
+    const freeNetUsed = num(j.freeNetUsed, "freeNetUsed");
     return {
-      energyAvailable: pos(num(j.EnergyLimit, "EnergyLimit") - num(j.EnergyUsed, "EnergyUsed")),
-      bandwidthAvailable:
-        pos(num(j.freeNetLimit, "freeNetLimit") - num(j.freeNetUsed, "freeNetUsed")) + pos(num(j.NetLimit, "NetLimit") - num(j.NetUsed, "NetUsed")),
+      energyAvailable: pos(energyLimit - energyUsed),
+      bandwidthAvailable: pos(freeNetLimit - freeNetUsed) + pos(netLimit - netUsed),
+      energyLimit,
+      energyUsed,
+      netLimit,
+      netUsed,
+      freeNetLimit,
+      freeNetUsed,
     };
   }
 

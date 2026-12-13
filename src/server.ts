@@ -85,8 +85,13 @@ export async function buildApp(opts: AppOptions) {
     if (event === "invoice.paid" || event === "invoice.expired") sweeper.reconcile(invoice.id);
   });
   watcher.onDepositChange((invoiceId) => sweeper.reconcile(invoiceId));
+  watcher.onAddressChange((depositAddressId) => sweeper.reconcileAddress(depositAddressId));
 
   const audit = new AuditLog(db, opts.now);
+  // An automatic payout has no person behind it: the audit row says so.
+  sweeper.onAutoPayout((p) =>
+    audit.record({ actor: null, projectId: p.project_id, action: "project.payout_started", target: p.id, new: `auto: ${p.addresses} addresses` }),
+  );
   const reauth = new ReauthService(db, opts.now);
   const deps = { config, db, invoices, webhooks, watcher, projects, users, sweeper, forwarders, forwarderChain, audit, reauth };
   await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });

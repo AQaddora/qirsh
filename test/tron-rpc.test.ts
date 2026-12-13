@@ -74,7 +74,7 @@ describe("TronRpc constant calls", () => {
 describe("TronRpc transport", () => {
   it("retries reads on 429 and 5xx, then gives up", async () => {
     const ok = rpcWith({ "/wallet/getaccount": (_b, n) => (n < 3 ? new Response("slow down", { status: n === 1 ? 429 : 503 }) : json({ balance: 5 })) });
-    expect(await ok.rpc.account(OWNER)).toEqual({ exists: true, balanceSun: 5 });
+    expect(await ok.rpc.account(OWNER)).toMatchObject({ exists: true, balanceSun: 5 });
     expect(ok.calls).toHaveLength(3);
 
     const bad = rpcWith({ "/wallet/getaccount": () => new Response("slow down", { status: 429 }) });
@@ -100,7 +100,7 @@ describe("TronRpc transport", () => {
         return json({});
       }) as typeof fetch,
     });
-    expect(await rpc.account(OWNER)).toEqual({ exists: false, balanceSun: 0 });
+    expect(await rpc.account(OWNER)).toMatchObject({ exists: false, balanceSun: 0 });
     expect(n).toBe(2);
   });
 
@@ -229,7 +229,19 @@ describe("TronRpc reads", () => {
     let paramCalls = 0;
     let clock = 0;
     const node = fakeNode({
-      "/wallet/getaccount": (b) => json(b?.address === OWNER ? { address: OWNER, balance: 250_000_000 } : {}),
+      "/wallet/getaccount": (b) =>
+        json(
+          b?.address === OWNER
+            ? {
+                address: OWNER,
+                balance: 250_000_000,
+                frozenV2: [{ amount: 7_000_000 }, { type: "ENERGY", amount: 500_000_000 }, { type: "TRON_POWER" }],
+                delegated_frozenV2_balance_for_bandwidth: 1_000_000,
+                acquired_delegated_frozenV2_balance_for_bandwidth: 2_000_000,
+                account_resource: { delegated_frozenV2_balance_for_energy: 3_000_000, acquired_delegated_frozenV2_balance_for_energy: 40_000_000 },
+              }
+            : {},
+        ),
       "/wallet/getaccountresource": () => json({ freeNetLimit: 600, freeNetUsed: 100, NetLimit: 50, NetUsed: 80, EnergyLimit: 90_000, EnergyUsed: 10_000 }),
       "/wallet/getcontractinfo": (b) => json(b?.value === FACTORY ? { runtimecode: "6080ABCD", smart_contract: {} } : {}),
       "/wallet/getchainparameters": () => {
@@ -239,9 +251,24 @@ describe("TronRpc reads", () => {
       "/walletsolidity/getnowblock": () => json({ blockID: "x", block_header: { raw_data: { number: 61_000_000, timestamp: 1796464800000 } } }),
     });
     const rpc = new TronRpc("https://nile.example", { fetch: node.fetchImpl, minIntervalMs: 0, now: () => clock });
-    expect(await rpc.account(OWNER)).toEqual({ exists: true, balanceSun: 250_000_000 });
-    expect(await rpc.account(FACTORY)).toEqual({ exists: false, balanceSun: 0 });
-    expect(await rpc.accountResource(OWNER)).toEqual({ energyAvailable: 80_000, bandwidthAvailable: 500 });
+    expect(await rpc.account(OWNER)).toEqual({
+      exists: true,
+      balanceSun: 250_000_000,
+      staked: { energySun: 500_000_000, bandwidthSun: 7_000_000 },
+      delegatedOut: { energySun: 3_000_000, bandwidthSun: 1_000_000 },
+      delegatedIn: { energySun: 40_000_000, bandwidthSun: 2_000_000 },
+    });
+    expect(await rpc.account(FACTORY)).toMatchObject({ exists: false, balanceSun: 0, staked: { energySun: 0, bandwidthSun: 0 } });
+    expect(await rpc.accountResource(OWNER)).toEqual({
+      energyAvailable: 80_000,
+      bandwidthAvailable: 500,
+      energyLimit: 90_000,
+      energyUsed: 10_000,
+      netLimit: 50,
+      netUsed: 80,
+      freeNetLimit: 600,
+      freeNetUsed: 100,
+    });
     expect(await rpc.contractInfo(FACTORY)).toEqual({ runtimeCode: "6080abcd" });
     expect(await rpc.contractInfo(OWNER)).toBeUndefined();
     expect(await rpc.energyPriceSun()).toBe(100);

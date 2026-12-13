@@ -15,6 +15,8 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
     project_id: inv.project_id,
     status: inv.status,
     order_id: inv.order_id ?? inv.order_ref,
+    /** The store's customer reference sent on create, or null. */
+    customer_ref: inv.customer_ref,
     amount: formatAmount(inv.amount_base, d),
     amount_due: formatAmount(inv.amount_due, d),
     /**
@@ -71,6 +73,11 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
             fee_token: fee > 0 ? inv.token_contract : null,
             /** The bound fee in base units (the uint256 the factory takes). */
             fee_units: String(fee),
+            /**
+             * "invoice": the address belongs to this invoice (salt from the invoice id). "customer": it is the reusable
+             * address of customer_ref in this project (salt from project_id and customer_ref) and never carries a fee.
+             */
+            address_scope: (inv.deposit_address_id ? "customer" : "invoice") as "invoice" | "customer",
           }
         : null,
   };

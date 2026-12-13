@@ -77,6 +77,7 @@ export function adminPage(config: Config) {
     <nav class="tabs" role="tablist" id="project-tabs">
       <button class="tab active" data-tab="invoices">Invoices</button>
       <button class="tab" data-tab="transfers">Transfers</button>
+      <button class="tab" data-tab="payouts">Payouts</button>
       <button class="tab" data-tab="webhooks">Webhooks</button>
       <button class="tab" data-tab="settings">Settings</button>
       <button class="tab" data-tab="integrate">Integrate</button>
@@ -103,12 +104,17 @@ export function adminPage(config: Config) {
     </section>
 
     <section class="panel" data-panel="transfers" hidden>
-      <p class="panel-note">Incoming transfers seen on-chain for this project's wallet. <b>Unmatched</b> transfers didn't fit any invoice (wrong amount or too late). Reconcile them manually.</p>
+      <p class="panel-note">Incoming transfers seen on-chain for this project's wallet and its customer addresses. <b>Unmatched</b> transfers didn't fit any invoice (wrong amount, too late, or sent to a customer address with no open invoice). Reconcile them manually: a receipt at a customer address can only be attached to an invoice of the same address, and stays held there until then.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Transaction</th><th>From</th><th class="r">Amount</th><th>Invoice</th><th>Time</th></tr></thead>
         <tbody id="transfers"></tbody>
       </table></div>
       <p class="empty" id="transfers-empty" hidden>No transfers seen yet.</p>
+    </section>
+
+    <section class="panel panel-pad" data-panel="payouts" hidden>
+      <div class="card-form" id="payouts-card"><p class="dim small">Loading…</p></div>
+      <div class="card-form" id="payout-report" hidden></div>
     </section>
 
     <section class="panel" data-panel="webhooks" hidden>
@@ -171,7 +177,20 @@ export function adminPage(config: Config) {
             <ul class="checks-list" id="forwarder-checks"></ul>
             <dl class="kv" id="forwarder-kv"></dl>
             <p class="note small" id="forwarder-notice"></p>
-            <p class="dim small">Each payment costs the fee wallet about 11 to 13 TRX to sweep. Small balances that did not pay an invoice are held at their address until someone presses <b>Sweep now</b>.</p>
+            <p class="dim small">Measured on Nile without staked energy, a sweep cost the fee wallet 7.3 TRX for a new address without a fee, about 11 TRX with a fee, and 2.9 TRX for a returning customer's address (flush only). See the cost table in the docs. Small balances that did not pay an invoice are held at their address until someone presses <b>Sweep now</b>.</p>
+            <div class="fee-settings" id="collect-settings">
+              <h4>Addresses and sweeping</h4>
+              <p class="dim small" id="collect-note"></p>
+              <div data-admin-only hidden>
+                <label class="check"><input type="checkbox" id="customer-addresses"> One address per customer (invoices created with <code>customer_ref</code>)</label>
+                <label class="fl">Sweeping<select id="sweep-policy"><option value="immediate">Right after each payment (default)</option><option value="deferred">Hold paid funds until a payout</option></select></label>
+                <div class="row2">
+                  <label class="fl">Automatic payout at held total<input id="auto-payout-amount" inputmode="decimal" maxlength="40" placeholder="off"></label>
+                  <label class="fl">or at held addresses<input id="auto-payout-addresses" type="number" min="1" max="10000" placeholder="off"></label>
+                </div>
+                <div class="form-actions"><button type="button" class="btn btn-sm btn-ghost" data-action="save-collection">Save</button></div>
+              </div>
+            </div>
             <div class="fee-settings" id="fee-settings">
               <h4>Network fee</h4>
               <p class="dim small" id="fee-note"></p>
@@ -181,7 +200,7 @@ export function adminPage(config: Config) {
               </div>
               <div class="form-actions" data-admin-only hidden><button type="button" class="btn btn-sm btn-ghost" data-action="save-fee">Save fee</button></div>
             </div>
-            <p class="dim small" id="forwarder-wallet-note" hidden>Changing the wallet only affects new invoices: existing invoices keep paying the wallet they were created with.</p>
+            <p class="dim small" id="forwarder-wallet-note" hidden>Changing the wallet only affects new invoices: existing invoices and customer addresses keep paying the wallet they were created with. Returning customers get a new address for the new wallet.</p>
           </div>
           <div class="form-actions" data-admin-only hidden><button type="button" class="btn btn-sm btn-primary" data-action="save-mode" id="save-mode">Save</button></div>
         </div>

@@ -7,6 +7,7 @@ import { newId } from "../ids.js";
 import { InvoiceError, type InvoiceService } from "../invoices.js";
 import { AmountError, formatAmount } from "../money.js";
 import { invoiceToJson } from "../serialize.js";
+import { CUSTOMER_REF_PATTERN } from "../tron/create2.js";
 import { SUPPORTED_LOCALES } from "../views/i18n.js";
 import type { Sweeper } from "../sweeper.js";
 import type { PaymentWatcher } from "../watcher.js";
@@ -29,6 +30,8 @@ const CreateInvoiceBody = z.object({
   cancel_url: httpUrl.optional(),
   ttl_minutes: z.number().int().min(5).max(1440).optional(),
   locale: z.enum(SUPPORTED_LOCALES).optional(),
+  /** A stable id for the customer in the store (not an email). With customer addresses on, the customer's reusable address. */
+  customer_ref: z.string().regex(CUSTOMER_REF_PATTERN, "must be 1-128 printable ASCII characters without spaces at either end").optional(),
 });
 
 export const httpUrlSchema = httpUrl;
@@ -92,6 +95,7 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
       cancelUrl: body.cancel_url,
       ttlMinutes: body.ttl_minutes,
       locale: body.locale,
+      customerRef: body.customer_ref,
     });
     return reply.code(created ? 201 : 200).send(invoiceToJson(invoice, config));
   });
@@ -173,6 +177,9 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
         fee_limit_trx: formatAmount(t.fee_limit_sun, 6),
         fee_trx: t.fee_sun == null ? null : formatAmount(t.fee_sun, 6),
         energy_used: t.energy_used,
+        /** true when this transaction also deployed the forwarder (a first sweep), false when it was flush-only, null if unknown. */
+        deployed: t.deployed == null ? null : Boolean(t.deployed),
+        payout_id: t.payout_id,
         error: t.error,
         created_at: new Date(t.created_at).toISOString(),
         resolved_at: t.resolved_at == null ? null : new Date(t.resolved_at).toISOString(),
@@ -185,18 +192,32 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
     return { ...invoices.stats(project), currency: netOf(project).token.symbol };
   });
 
-  /** Transfers to the project's current wallet, plus any that settled one of its invoices. */
+  /**
+   * Transfers to the project's current wallet, plus any that settled one of its invoices, plus every receipt at its
+   * customer addresses (an unmatched one there is a late or extra payment, held for an operator).
+   */
   app.get("/transfers", async (req) => {
     const project = projectOf(req);
     const { unmatched } = z.object({ unmatched: z.enum(["true", "false"]).optional() }).parse(req.query);
     const rows = db
       .prepare(
-        `SELECT * FROM transfers
-         WHERE ((network = ? AND to_address = ?) OR invoice_id IN (SELECT id FROM invoices WHERE project_id = ?))
-           ${unmatched === "true" ? "AND invoice_id IS NULL AND confirmed = 1" : ""}
-         ORDER BY block_timestamp DESC LIMIT 100`,
+        `SELECT t.*, d.customer_ref AS customer_ref FROM transfers t LEFT JOIN deposit_addresses d ON d.id = t.deposit_address_id
+         WHERE ((t.network = ? AND t.to_address = ?) OR t.invoice_id IN (SELECT id FROM invoices WHERE project_id = ?) OR d.project_id = ?)
+           ${unmatched === "true" ? "AND t.invoice_id IS NULL AND t.confirmed = 1" : ""}
+         ORDER BY t.block_timestamp DESC LIMIT 100`,
       )
-      .all(project.network, project.merchant_address, project.id) as Array<{ id: string; tx_id: string; from_address: string; to_address: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }>;
+      .all(project.network, project.merchant_address, project.id, project.id) as Array<{
+      id: string;
+      tx_id: string;
+      from_address: string;
+      to_address: string;
+      amount: number;
+      block_timestamp: number;
+      confirmed: number;
+      invoice_id: string | null;
+      deposit_address_id: string | null;
+      customer_ref: string | null;
+    }>;
     const net = netOf(project);
     return {
       object: "list",
@@ -210,6 +231,8 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
         confirmed: Boolean(t.confirmed),
         invoice_id: t.invoice_id,
         block_time: new Date(t.block_timestamp).toISOString(),
+        /** Set when the transfer arrived at a customer's reusable deposit address. */
+        customer_address: t.deposit_address_id ? { id: t.deposit_address_id, customer_ref: t.customer_ref } : null,
       })),
     };
   });
@@ -307,5 +330,12 @@ export function projectToJson(p: ProjectRow, config: Config) {
     sweep_fee_payer: p.sweep_fee_payer,
     /** The operator's wallet that receives sweep fees on this network, or null (no fees). */
     fee_collector: net.feeCollector ?? null,
+    /** Forwarder mode: an invoice created with customer_ref gets that customer's reusable deposit address (no sweep fee). */
+    customer_addresses: Boolean(p.customer_addresses),
+    /** "immediate": paid deposits are swept right away. "deferred": they wait at their addresses for a payout. */
+    sweep_policy: p.sweep_policy,
+    /** Deferred mode: a payout starts by itself at this held total (token units) or this many held addresses. null = off. */
+    auto_payout_amount: p.auto_payout_amount == null ? null : formatAmount(p.auto_payout_amount, net.token.decimals),
+    auto_payout_addresses: p.auto_payout_addresses,
   };
 }

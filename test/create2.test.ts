@@ -10,6 +10,7 @@ import {
   create2Address,
   forwarderAddress,
   forwarderCreate2Salt,
+  forwarderSaltForCustomer,
   forwarderSaltForInvoice,
 } from "../src/tron/create2.js";
 import {
@@ -172,6 +173,23 @@ describe("forwarder addresses", () => {
       "TPuPesTbEzRnU8HVm8LfW8hdWwMSnpnw8i",
     );
     expect(forwarderSaltForInvoice("inv_0000000000000000000001")).not.toBe(salt);
+  });
+
+  it("derives a customer's salt from the project and the customer ref, in its own domain", () => {
+    const salt = forwarderSaltForCustomer("proj_1", "cust-1");
+    const expected = "0x" + hex(keccak_256(new TextEncoder().encode("Qirsh customer deposit salt v1:proj_1\ncust-1")));
+    expect(salt).toBe(expected);
+    // Never equal to an invoice salt, another project's or another customer's.
+    expect(salt).not.toBe(forwarderSaltForInvoice("proj_1"));
+    expect(forwarderSaltForCustomer("proj_2", "cust-1")).not.toBe(salt);
+    expect(forwarderSaltForCustomer("proj_1", "cust-2")).not.toBe(salt);
+    // The separator keeps "a" + "b\nc" apart from "a\nb" + "c": a project id cannot hold a newline.
+    expect(() => forwarderSaltForCustomer("proj\n1", "c")).toThrow();
+    expect(() => forwarderSaltForCustomer("proj_1", "")).toThrow();
+    expect(() => forwarderSaltForCustomer("proj_1", "a b ")).toThrow();
+    expect(forwarderAddress({ factory, cloneCodeHash: codeHash, destination, ...noFee, salt })).not.toBe(
+      forwarderAddress({ factory, cloneCodeHash: codeHash, destination, ...noFee, salt: forwarderSaltForInvoice("inv_0000000000000000000000") }),
+    );
   });
 
   it("accepts upper-case hex and rejects malformed parameters", () => {

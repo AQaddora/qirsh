@@ -158,3 +158,24 @@ export function forwarderSaltForInvoice(invoiceId: string): string {
   if (typeof invoiceId !== "string" || invoiceId.length === 0) throw new Error("invoiceId must be a non-empty string");
   return "0x" + bytesToHex(keccak_256(new TextEncoder().encode(SALT_DOMAIN + invoiceId)));
 }
+
+/**
+ * Domain separator for customer salts (a deposit address per customer). Different from SALT_DOMAIN, so a customer
+ * salt can never equal an invoice salt. The contract never sees how a salt was made: this is not a contract change.
+ */
+const CUSTOMER_SALT_DOMAIN = "Qirsh customer deposit salt v1:";
+
+/** What a store may send as `customer_ref`: 1 to 128 printable ASCII characters, no spaces at either end. */
+export const CUSTOMER_REF_PATTERN = /^[\x21-\x7e](?:[\x20-\x7e]{0,126}[\x21-\x7e])?$/;
+
+/**
+ * 0x + 64 hex: keccak256(utf8("Qirsh customer deposit salt v1:" + projectId + "\n" + customerRef)).
+ * Project ids never contain a newline and the customer reference is printable ASCII, so the encoding is unambiguous.
+ * Like invoice salts it is public on purpose: the project id and the customer reference are enough to find and
+ * flush the address without the database.
+ */
+export function forwarderSaltForCustomer(projectId: string, customerRef: string): string {
+  if (typeof projectId !== "string" || !/^[A-Za-z0-9_]{1,64}$/.test(projectId)) throw new Error("projectId must be 1-64 letters, digits or _");
+  if (typeof customerRef !== "string" || !CUSTOMER_REF_PATTERN.test(customerRef)) throw new Error("customerRef must be 1-128 printable ASCII characters");
+  return "0x" + bytesToHex(keccak_256(new TextEncoder().encode(`${CUSTOMER_SALT_DOMAIN}${projectId}\n${customerRef}`)));
+}

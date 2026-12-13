@@ -68,6 +68,13 @@ export interface InvoiceRow {
   fee_collector: string | null;
   /** Fee the address has paid to the collector so far. */
   fee_paid: number;
+  // --- customer addresses and payouts (v8)
+  /** The store's stable reference for the customer, as sent on create. Stored in every mode. */
+  customer_ref: string | null;
+  /** Set when the invoice is paid to its customer's reusable address (deposit_addresses). Sweeps then belong to the address. */
+  deposit_address_id: string | null;
+  /** The payout that is sweeping this invoice's per-invoice address, while it runs. */
+  payout_id: string | null;
 }
 
 export interface CreateInvoiceInput {
@@ -79,6 +86,8 @@ export interface CreateInvoiceInput {
   cancelUrl?: string;
   ttlMinutes?: number;
   locale?: string;
+  /** Stable customer reference. With customer addresses on (forwarder mode), the customer's reusable deposit address. */
+  customerRef?: string;
 }
 
 /** How long after expiry a late (but in-time on-chain) payment can still settle an invoice. */
@@ -180,7 +189,29 @@ export class InvoiceService {
         }
         if (!this.forwarders) throw new InvoiceError("Deposit addresses are unavailable right now.", 503, "forwarder_unavailable");
       }
-      const forwarder = forwarderMode ? this.forwarders!.allocate(project, id) : undefined;
+      // A deposit address per customer: reused across that customer's invoices, one open invoice at a time. While the
+      // address is busy the invoice falls back to its own address, so a payment is never matched ambiguously.
+      let depositAddressId: string | null = null;
+      let forwarder: ReturnType<ForwarderService["allocate"]> | undefined;
+      if (forwarderMode && input.customerRef && project.customer_addresses) {
+        const addr = this.forwarders!.customerAddress(project, input.customerRef);
+        if (!this.customerAddressBusy(addr.id, now)) {
+          depositAddressId = addr.id;
+          forwarder = {
+            payAddress: addr.pay_address,
+            factory: addr.forwarder_factory,
+            salt: addr.forwarder_salt,
+            destination: addr.forwarder_destination,
+            version: addr.forwarder_version,
+            collector: null,
+            feeToken: null,
+            fee: 0,
+            payer: project.sweep_fee_payer,
+          };
+          this.db.prepare("UPDATE deposit_addresses SET last_invoice_at = ? WHERE id = ?").run(now, addr.id);
+        }
+      }
+      if (forwarderMode && !forwarder) forwarder = this.forwarders!.allocate(project, id);
       const fee = forwarder?.fee ?? 0;
       if (forwarder && fee > 0 && forwarder.payer === "merchant") {
         // The fee comes out of what the wallet receives, so the invoice must be worth sweeping after it.
@@ -230,23 +261,41 @@ export class InvoiceService {
         fee_amount: fee,
         fee_payer: fee > 0 ? forwarder!.payer : null,
         fee_collector: fee > 0 ? forwarder!.collector : null,
+        customer_ref: input.customerRef ?? null,
+        deposit_address_id: depositAddressId,
       };
       this.db
         .prepare(
           `INSERT INTO invoices (id, project_id, network, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
              metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at,
              amount_paid, locale, settled_manually, order_ref, deposit_mode, forwarder_factory, forwarder_salt, forwarder_destination,
-             forwarder_version, fee_amount, fee_payer, fee_collector)
+             forwarder_version, fee_amount, fee_payer, fee_collector, customer_ref, deposit_address_id)
            VALUES (@id, @project_id, @network, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
              @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at,
              @amount_paid, @locale, @settled_manually, @order_ref, @deposit_mode, @forwarder_factory, @forwarder_salt, @forwarder_destination,
-             @forwarder_version, @fee_amount, @fee_payer, @fee_collector)`,
+             @forwarder_version, @fee_amount, @fee_payer, @fee_collector, @customer_ref, @deposit_address_id)`,
         )
         .run(row);
       const invoice = this.get(id)!;
       this.emit(invoice, "invoice.created");
       return { invoice, created: true };
     })();
+  }
+
+  /**
+   * A customer address takes a new invoice only when no earlier invoice there could still be paid: none is open, and
+   * none expired unpaid within the late-settlement window (a late payment for it would otherwise look like a payment
+   * for the new one). Paid invoices never block.
+   */
+  customerAddressBusy(depositAddressId: string, now = this.now()): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM invoices WHERE deposit_address_id = ?
+             AND (status IN ('pending','confirming') OR (status = 'expired' AND tx_id IS NULL AND expires_at > ?)) LIMIT 1`,
+        )
+        .get(depositAddressId, now - LATE_SETTLEMENT_WINDOW_MS),
+    );
   }
 
   /** Picks a random free amount in (base, base + slots]. Must run inside a transaction. */
@@ -443,9 +492,12 @@ export class InvoiceService {
          SELECT DISTINCT network, forwarder_destination AS address, token_contract AS tokenContract FROM invoices
          WHERE deposit_mode = 'forwarder' AND forwarder_destination IS NOT NULL AND (
            status IN ('pending','confirming') OR amount_received > amount_swept OR sweep_status IN ('queued','broadcast')
-           OR COALESCE(paid_at, expires_at) > ?)`,
+           OR COALESCE(paid_at, expires_at) > ?)
+         UNION
+         SELECT DISTINCT network, forwarder_destination AS address, token_contract AS tokenContract FROM deposit_addresses
+         WHERE amount_received > amount_swept OR sweep_status IN ('queued','broadcast') OR COALESCE(deposit_changed_at, created_at) > ?`,
       )
-      .all(now - LATE_SETTLEMENT_WINDOW_MS, now - 7 * 24 * 60 * 60_000) as { network: Network; address: string; tokenContract: string }[];
+      .all(now - LATE_SETTLEMENT_WINDOW_MS, now - 7 * 24 * 60 * 60_000, now - 7 * 24 * 60 * 60_000) as { network: Network; address: string; tokenContract: string }[];
   }
 
   /**

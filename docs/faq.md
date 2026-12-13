@@ -10,7 +10,7 @@ They cannot move funds out of your wallet: the server never has its keys. Funds 
 
 ## What does it cost?
 
-The software is free (MIT). In unique-amount mode there are no per-payment costs for the merchant: the customer pays the TRON network fee for their own transfer. In forwarder mode each sweep costs the fee wallet roughly 11 to 13 TRX at today's energy price (an estimate that has not been measured on Nile yet), less with staked energy. A hosted operator may charge for the service, or charge a network fee in USDT per forwarder invoice to cover those sweeps ([Network fees](network-fees.md)). The fee is set per project, shown on every invoice, and either deducted from what the wallet receives or added to what the customer pays.
+The software is free (MIT). In unique-amount mode there are no per-payment costs for the merchant: the customer pays the TRON network fee for their own transfer. In forwarder mode each sweep costs the fee wallet TRX: on Nile, 7.3 TRX for a new address without a fee, about 11 TRX with a fee, and 2.9 TRX for a returning customer's address, less with staked energy ([measured costs](network-fees.md#what-a-sweep-costs)). A hosted operator may charge for the service, or charge a network fee in USDT per forwarder invoice to cover those sweeps ([Network fees](network-fees.md)). The fee is set per project, shown on every invoice, and either deducted from what the wallet receives or added to what the customer pays.
 
 ## What is the network fee, and who gets it?
 

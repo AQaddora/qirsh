@@ -44,7 +44,7 @@ The first admin comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD`, or from `npm run 
 
 ### Dangerous actions and the activity log
 
-Some actions can redirect money or lock people out: changing a project's wallet, network or deposit mode, disabling a project, rotating a webhook secret, revoking a project's last API key, changing a user's role, disabling a user or resetting their password. They need the user to type their password again; one confirmation covers 5 minutes in that browser session. Each of them, each new project, each change to a project's network fee and each wrong password on a confirmation is written to the **activity log**: who, when, from which IP, which project, and the old and new values. Admins see the whole log under Admin → *Activity*; members see their own project's entries. The log never holds secrets.
+Some actions can redirect money or lock people out: changing a project's wallet, network or deposit mode, turning customer addresses on or off, changing the sweep policy, starting a payout, disabling a project, rotating a webhook secret, revoking a project's last API key, changing a user's role, disabling a user or resetting their password. They need the user to type their password again; one confirmation covers 5 minutes in that browser session. Each of them, each new project, each change to a project's network fee and each wrong password on a confirmation is written to the **activity log**: who, when, from which IP, which project, and the old and new values. Admins see the whole log under Admin → *Activity*; members see their own project's entries. The log never holds secrets.
 
 ## API keys and the webhook secret
 
@@ -92,7 +92,7 @@ Each project uses one of two ways to match payments. A project created in the da
 | Customer sends | `49.907423`, exactly | `49.90` |
 | Customer pays to | The project wallet | A deposit address made for this invoice |
 | Keys on the server | None | One fee-payer key, which pays TRX for sweeps |
-| Cost per payment | Nothing | One sweep, an estimated 11 to 13 TRX, paid by the operator's fee wallet. The operator may charge a network fee in USDT for it |
+| Cost per payment | Nothing | One sweep, paid in TRX by the operator's fee wallet (see [Network fees](network-fees.md#what-a-sweep-costs) for measured costs). Customer addresses and deferred payouts lower it. The operator may charge a network fee in USDT for it |
 | Wrong amount | Unmatched, assigned by hand | Still belongs to the invoice; partial payments can be topped up |
 | Setup | A wallet address | A wallet, a funded fee wallet and a verified factory contract |
 
@@ -155,6 +155,19 @@ The operator can recover the TRX spent on sweeps by charging a **network fee** i
 The fee is set per project (`sweep_fee`, default `SWEEP_FEE_DEFAULT`) together with who pays it (`sweep_fee_payer`): the merchant, by receiving the payment minus the fee, or the customer, by paying the fee on top. The fee, the collector and the project wallet are hashed into each deposit address when the invoice is created. So a deposit address pays at most its bound fee, once, to its bound collector, and everything else only to the project wallet. Later changes to the settings affect new invoices only.
 
 Invoices show the fee in `network_fee` and what the wallet receives in `amount_net`. Stores still fulfil on `invoice.paid` and compare `amount_paid` with their own price. See [Network fees](network-fees.md).
+
+## Customer addresses and payouts
+
+Two optional project settings, both for forwarder mode, lower what sweeps cost. Both are off by default, and a project that leaves them off behaves exactly as before.
+
+**Customer addresses.** The store sends a stable `customer_ref` when it creates an invoice. With customer addresses on, that customer gets one deposit address and keeps it. The first sweep of the address deploys its small contract and flushes it. Every later sweep only flushes it, which costs less. The address is derived from the project id and the customer ref (salt domain `Qirsh customer deposit salt v1:`), so anyone can recompute it.
+
+- One open invoice per address. While an invoice at the customer's address can still be paid (pending, confirming, or expired less than an hour ago), a second invoice for the same customer gets its own per-invoice address instead. It is never refused.
+- A payment at the address is matched to the invoice whose payment window holds its block time. Money that arrives when no invoice is open is an **unmatched receipt**. It shows on the *Transfers* tab and stays held at the address. An operator can attach it to an invoice of the same address, sweep it with **Sweep now**, or leave it for the next payout. Nothing is matched by guessing.
+- Customer addresses carry no network fee. A fee is bound into an address and charged at most once over its life, so a reused address could only pay it once. The operator's TRX cost per payment is lower instead.
+- After a wallet change, a returning customer gets a new address for the new wallet. Old customer addresses can only ever be swept to the wallet they were made for. The *Payouts* tab marks them "previous wallet".
+
+**Deferred sweeping.** With `sweep_policy: deferred`, a paid invoice is marked paid at the same confirmations and `invoice.paid` is sent as usual, but its funds stay at the deposit address. The *Payouts* tab shows what is held per address. **Pay out** (a dangerous action: password re-entry and an activity row) sweeps every held address, one transaction each, and reports the TRX each one really cost. An optional threshold starts a payout by itself. `invoice.swept` is sent when a payout reaches the wallet.
 
 ## Webhooks
 
