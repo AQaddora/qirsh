@@ -4,6 +4,13 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ## Unreleased
 
+### Added
+
+- `/llms.txt` with the landing page: a plain-text map of the docs for language models and AI search.
+- `/sitemap.xml` with every public page and its last change date, and a `Sitemap:` line in `/robots.txt`.
+- schema.org JSON-LD on the landing page (the software, the project and the person who started it), and a footer link to his site.
+- The static export also writes `sitemap.xml`, `llms.txt`, a `404.html` (so static hosts answer unknown paths with 404) and an IndexNow key file; `npm run site:indexnow` pings IndexNow with the sitemap's URLs.
+
 ## 0.1.0 - 2026-12-06
 
 First public release. Tested on the Nile testnet from a phone: exact, partial, over- and fee-paid payments in forwarder mode, and unique amounts.

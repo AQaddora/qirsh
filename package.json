@@ -21,7 +21,8 @@
     "docs:check": "node scripts/build-docs.mjs --check",
     "wallet-kit:build": "node scripts/build-wallet-kit.mjs",
     "wallet-kit:check": "node scripts/build-wallet-kit.mjs --check",
-    "site:export": "tsx scripts/export-site.ts"
+    "site:export": "tsx scripts/export-site.ts",
+    "site:indexnow": "tsx scripts/indexnow.ts"
   },
   "keywords": [
     "tron",

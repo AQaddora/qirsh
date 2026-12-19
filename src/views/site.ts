@@ -1,8 +1,12 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import type { Config } from "../config.js";
 import { arabicName, esc, layout, qirshCoin } from "./html.js";
 
 export const REPO_URL = "https://github.com/AQaddora/qirsh";
+/** The project's own site and the person who started it (the same @id aqaddoura.com uses for him). */
+export const PROJECT_SITE = "https://qirsh.online";
+const PACKAGE_VERSION: string = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
+export const FOUNDER = { id: "https://aqaddoura.com/#person", name: "Ahmed Qaddoura", url: "https://aqaddoura.com/" };
 
 /** Docs pages listed in /llms.txt, in the order of docs/README.md. */
 const LLMS_DOCS: [slug: string, title: string, what: string][] = [
@@ -46,6 +50,96 @@ export function llmsTxt(config: Config): string {
     `- [Security policy](${REPO_URL}/blob/main/SECURITY.md)`,
     ``,
   ].join("\n");
+}
+
+/**
+ * Robots rules. Search engines and AI crawlers may read the site; checkouts, the dashboard and the API stay out.
+ * One "*" group covers every crawler (a named group would replace these rules for that bot, not add to them).
+ */
+export function robotsTxt(config: Config): string {
+  return [
+    "# Search engines and AI crawlers are welcome on the site and the docs.",
+    "User-agent: *",
+    "Disallow: /pay/",
+    "Disallow: /admin",
+    "Disallow: /api/",
+    "Disallow: /dashboard/",
+    "Allow: /",
+    "",
+    `Sitemap: ${config.publicUrl}/sitemap.xml`,
+    "",
+  ].join("\n");
+}
+
+/** A page in the sitemap: its path and the file whose modification time is its lastmod. */
+export interface SitemapEntry {
+  path: string;
+  lastmod: Date;
+}
+
+/** YYYY-MM-DD in UTC. */
+const day = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Modification time of a file, or now if it cannot be read. */
+export function fileDate(file: URL): Date {
+  try {
+    return statSync(file).mtime;
+  } catch {
+    return new Date();
+  }
+}
+
+/** /sitemap.xml: every public page with its last change date. Paths are fixed strings from the server, URLs absolute. */
+export function sitemapXml(config: Config, entries: SitemapEntry[]): string {
+  const xmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const urls = entries.map(
+    (e) => `  <url><loc>${xmlEsc(config.publicUrl + e.path)}</loc><lastmod>${day(e.lastmod)}</lastmod></url>`,
+  );
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
+}
+
+/**
+ * Structured data for the landing page (schema.org JSON-LD): the software, the project behind it and its founder.
+ * It is a data block, not a script, so the CSP does not apply. "<" is escaped so no value can close the element.
+ */
+export function landingJsonLd(config: Config, description: string): string {
+  const url = `${config.publicUrl}/`;
+  const graph = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "@id": `${url}#software`,
+        name: "Qirsh",
+        alternateName: "قرش",
+        url,
+        description,
+        applicationCategory: "FinanceApplication",
+        applicationSubCategory: "DeveloperApplication",
+        operatingSystem: "Linux, macOS, Windows (Node.js 22 or Docker)",
+        softwareVersion: PACKAGE_VERSION,
+        license: "https://opensource.org/licenses/MIT",
+        isAccessibleForFree: true,
+        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+        image: `${config.publicUrl}/assets/og.png`,
+        screenshot: `${config.publicUrl}/docs/screenshots/checkout.png`,
+        sameAs: [REPO_URL],
+        author: { "@id": FOUNDER.id },
+        publisher: { "@id": `${PROJECT_SITE}/#organization` },
+      },
+      {
+        "@type": "Organization",
+        "@id": `${PROJECT_SITE}/#organization`,
+        name: "Qirsh",
+        url: `${PROJECT_SITE}/`,
+        logo: `${PROJECT_SITE}/assets/favicon.svg`,
+        sameAs: [REPO_URL],
+        founder: { "@id": FOUNDER.id },
+      },
+      { "@type": "Person", "@id": FOUNDER.id, name: FOUNDER.name, url: FOUNDER.url },
+    ],
+  };
+  return `<script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
 }
 
 /** A small olive sprig, drawn in currentColor. */
@@ -119,7 +213,7 @@ export function siteFooter(config: Config) {
   const operator = config.site.operator.name;
   return `<footer class="site-foot"><div class="wrap">
   <div class="foot-grid">
-    <div class="foot-brand">${logo(config)}<p>Self-hosted, non-custodial USDT (TRC-20) payments. Open source under the MIT license.</p><p class="foot-origin">${OLIVE_SPRIG}Open source from Palestine. Qirsh (قرش) is named after the old coin of the region.</p></div>
+    <div class="foot-brand">${logo(config)}<p>Self-hosted, non-custodial USDT (TRC-20) payments. Open source under the MIT license.</p><p class="foot-origin">${OLIVE_SPRIG}Open source from Palestine. Qirsh (قرش) is named after the old coin of the region. Started by <a href="${FOUNDER.url}">${FOUNDER.name}</a>.</p></div>
     <nav aria-label="Footer">
       <div><b>Product</b><a href="/docs/concepts">How it works</a><a href="/docs/integration">Integrate</a><a href="/docs/api">API reference</a><a href="/admin">Sign in</a></div>
       <div><b>Self-host</b><a href="/docs/quick-start">Quick start</a><a href="/docs/hosting">Hosting</a><a href="/docs/configuration">Configuration</a><a href="${REPO_URL}" rel="noopener noreferrer">Source code</a></div>
@@ -128,6 +222,19 @@ export function siteFooter(config: Config) {
   </div>
   <p class="foot-small">This instance is run by ${esc(operator)}, who is responsible for it. The Qirsh software is open source and provided as is under the MIT license, with no warranty. Tether, USDT, TRON, TronLink and TronGrid are trademarks of their owners. Qirsh is not affiliated with or endorsed by them.</p>
 </div></footer>`;
+}
+
+/** The site's 404 page (static export: 404.html). */
+export function siteNotFoundPage(config: Config) {
+  const body = `<a class="skip" href="#content">Skip to content</a>
+${siteHeader(config, `<a href="/docs">Docs</a><a class="keep" href="/admin">Sign in</a>`)}
+<main id="content" class="legal-main prose">
+  <h1>Page not found</h1>
+  <p>There is nothing at this address. It may have moved, or the link has a typo.</p>
+  <ul class="legal-list"><li><a href="/">Home</a></li><li><a href="/docs">Documentation</a></li><li><a href="/docs/quick-start">Quick start</a></li></ul>
+</main>
+${siteFooter(config)}`;
+  return layout(config, { title: `Page not found · ${config.brand.name}`, css: ["site.css"], body });
 }
 
 export function legalPage(config: Config, slug: LegalSlug, doc: LegalDoc) {
