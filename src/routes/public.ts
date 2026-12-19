@@ -11,7 +11,18 @@ import { adminPage } from "../views/admin.js";
 import { checkoutPage, notFoundPage, type CheckoutContext } from "../views/checkout.js";
 import { resolveLocale, translator } from "../views/i18n.js";
 import { landingPage } from "../views/landing.js";
-import { LEGAL_PAGES, legalIndexPage, legalPage, loadLegalDocs, type LegalSlug } from "../views/site.js";
+import {
+  LEGAL_PAGES,
+  fileDate,
+  legalIndexPage,
+  legalPage,
+  llmsTxt,
+  loadLegalDocs,
+  robotsTxt,
+  sitemapXml,
+  type LegalSlug,
+  type SitemapEntry,
+} from "../views/site.js";
 
 const PUBLIC_DIR = new URL("../../public/", import.meta.url);
 /** Built docs pages (scripts/build-docs.mjs) and the images they use. */
@@ -105,9 +116,31 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
     config.site.landingPage ? reply.type("text/html; charset=utf-8").send(landingPage(config)) : reply.redirect("/admin"),
   );
   app.get("/robots.txt", async (_req, reply) =>
-    reply
-      .type("text/plain; charset=utf-8")
-      .send("User-agent: *\nDisallow: /pay/\nDisallow: /admin\nDisallow: /api/\nDisallow: /dashboard/\nAllow: /\n"),
+    reply.type("text/plain; charset=utf-8").send(robotsTxt(config)),
+  );
+
+  // Every public page with the date its built file last changed. Checkouts and the dashboard are never listed.
+  const sitemapEntries = (): SitemapEntry[] => {
+    const docs = [...docsPages.keys()].sort().map((f) => ({
+      path: f === "index.html" ? "/docs" : `/docs/${f.slice(0, -5)}`,
+      lastmod: fileDate(new URL(f, DOCS_HTML_DIR)),
+    }));
+    const legal = config.site.legalPages
+      ? [{ path: "/legal", lastmod: fileDate(LEGAL_HTML_DIR) }, ...[...legalDocs.keys()].map((slug) => ({ path: `/legal/${slug}`, lastmod: fileDate(new URL(`${slug}.html`, LEGAL_HTML_DIR)) }))]
+      : [];
+    const newest = new Date(Math.max(...docs.map((d) => d.lastmod.getTime()), 0));
+    const home = config.site.landingPage ? [{ path: "/", lastmod: newest }] : [];
+    return [...home, ...docs, ...legal];
+  };
+  app.get("/sitemap.xml", async (_req, reply) =>
+    reply.type("application/xml; charset=utf-8").header("cache-control", "public, max-age=3600").send(sitemapXml(config, sitemapEntries())),
+  );
+
+  // llms.txt (llmstxt.org) goes with the landing page: an operator who turns the landing off gets a 404 here too.
+  app.get("/llms.txt", async (_req, reply) =>
+    config.site.landingPage
+      ? reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=3600").send(llmsTxt(config))
+      : reply.code(404).type("text/plain; charset=utf-8").send("Not found"),
   );
 
   // Documentation, built from docs/*.md into public/docs/ by `npm run docs:build`.

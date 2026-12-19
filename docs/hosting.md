@@ -265,7 +265,15 @@ The landing page and docs can also be published without a running gateway, for e
 SITE_URL=https://example.org SIGN_IN_URL=https://pay.example.org/admin npm run site:export
 ```
 
-This writes `dist-site/` with `index.html`, `docs/*.html`, the assets and a `_headers` file with the same security headers the gateway sends. Links to the legal pages point at the templates in the repository, because those pages belong to whoever runs an instance. Set `LEGAL_PAGES=true` to export them filled from the usual `OPERATOR_*` variables instead.
+This writes `dist-site/` with `index.html`, `docs/*.html`, the assets, `sitemap.xml`, `robots.txt`, `llms.txt`, a `404.html` and a `_headers` file with the same security headers the gateway sends. Static hosts such as Cloudflare Pages answer unknown paths with `404.html` and a 404 status; without it they serve the home page with 200, which search engines count as a soft 404. Links to the legal pages point at the templates in the repository, because those pages belong to whoever runs an instance. Set `LEGAL_PAGES=true` to export them filled from the usual `OPERATOR_*` variables instead.
+
+To tell Bing and the other [IndexNow](https://www.indexnow.org) search engines about new pages, set `INDEXNOW_KEY` to a random string of 32 hex characters when you export. The export writes it to `/<key>.txt`, where the engines check it. After you publish, send the sitemap's URLs:
+
+```bash
+SITE_URL=https://example.org INDEXNOW_KEY=<the same key> npm run site:indexnow
+```
+
+The key is public by design. The gateway itself serves `/sitemap.xml` and `/robots.txt` too, and the landing page carries schema.org JSON-LD for the software.
 
 ## Scaling
 

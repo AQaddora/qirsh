@@ -1,6 +1,6 @@
 import type { Config } from "../config.js";
 import { esc, layout } from "./html.js";
-import { OLIVE_SPRIG, REPO_URL, siteFooter, siteHeader } from "./site.js";
+import { OLIVE_SPRIG, REPO_URL, landingJsonLd, siteFooter, siteHeader } from "./site.js";
 
 const tick = `<svg class="check-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>`;
 const minus = `<svg class="check-ico minus" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg>`;
@@ -78,6 +78,7 @@ export function landingPage(config: Config) {
     `<meta name="twitter:title" content="${esc(title)}">`,
     `<meta name="twitter:description" content="${esc(description)}">`,
     `<meta name="twitter:image" content="${esc(url)}/assets/og.png">`,
+    landingJsonLd(config, description),
   ].join("\n");
 
   const curl = `<span class="c"># 1. Your backend creates the invoice (price from your database)</span>

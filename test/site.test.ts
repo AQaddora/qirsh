@@ -1,13 +1,25 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ENV_VARIABLES } from "../src/config.js";
-import { CONTACT_FALLBACK, LEGAL_PAGES } from "../src/views/site.js";
+import { CONTACT_FALLBACK, FOUNDER, LEGAL_PAGES } from "../src/views/site.js";
+import { QIRSH_ONLINE_INDEXNOW_KEY, indexNowBody, sitemapUrls } from "../scripts/indexnow.js";
 import { setup } from "./helpers.js";
 
 const ROOT = new URL("../", import.meta.url);
-/** A <script> element without a src attribute: the CSP would block it, so none may exist. */
-const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)[^>]*>/i;
+/**
+ * A <script> element without a src attribute: the CSP would block it, so none may exist. JSON-LD blocks
+ * (type="application/ld+json") are data, never executed, so they are allowed.
+ */
+const INLINE_SCRIPT = /<script(?![^>]*\s(?:src=|type="application\/ld\+json"))[^>]*>/i;
+
+/** The JSON-LD graph of a page, parsed. */
+function jsonLd(html: string): Array<Record<string, unknown>> {
+  const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+  return blocks.flatMap((m) => (JSON.parse(m[1]!) as { "@graph": Array<Record<string, unknown>> })["@graph"]);
+}
 
 function expectStrictHtml(res: { headers: Record<string, unknown>; body: string }) {
   expect(String(res.headers["content-type"])).toMatch(/^text\/html/);
@@ -51,6 +63,31 @@ describe("landing page", () => {
     expect(res.body).not.toContain("<img src=x");
     expect(res.body).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(res.body).toContain("&quot;Bad&quot; &lt;b&gt;Op&lt;/b&gt;");
+  });
+
+  it("carries JSON-LD for the software, the project and its founder, and links the founder's site", async () => {
+    const t = await setup();
+    const res = await t.app.inject({ method: "GET", url: "/" });
+    const graph = jsonLd(res.body);
+    const byType = (type: string) => graph.find((n) => n["@type"] === type)!;
+    const app = byType("SoftwareApplication");
+    expect(app.name).toBe("Qirsh");
+    expect(app.url).toBe("https://pay.example.com/");
+    expect(app.applicationCategory).toBe("FinanceApplication");
+    expect(app.operatingSystem).toBeTruthy();
+    expect(app.offers).toEqual({ "@type": "Offer", price: "0", priceCurrency: "USD" });
+    expect(app.author).toEqual({ "@id": "https://aqaddoura.com/#person" });
+    expect(byType("Organization").founder).toEqual({ "@id": "https://aqaddoura.com/#person" });
+    expect(byType("Person")).toMatchObject({ "@id": FOUNDER.id, name: "Ahmed Qaddoura", url: "https://aqaddoura.com/" });
+    expect(res.body).toContain('<a href="https://aqaddoura.com/">Ahmed Qaddoura</a>');
+  });
+
+  it("keeps config values from closing the JSON-LD block", async () => {
+    const t = await setup({ PUBLIC_URL: "https://pay.example.com/</script><b>x" });
+    const body = (await t.app.inject({ method: "GET", url: "/" })).body;
+    const block = body.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]!;
+    expect(block).not.toContain("<");
+    expect(() => JSON.parse(block)).not.toThrow();
   });
 
   it("rejects a bad LANDING_PAGE value at boot", async () => {
@@ -158,11 +195,112 @@ describe("docs site", () => {
     expect(missing).toEqual([]);
   });
 
-  it("serves robots.txt that keeps checkouts and the dashboard out of search engines", async () => {
+  it("serves llms.txt with absolute docs links, and only with the landing page", async () => {
+    const t = await setup();
+    const res = await t.app.inject({ method: "GET", url: "/llms.txt" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/plain");
+    expect(res.body.startsWith("# Qirsh\n")).toBe(true);
+    expect(res.body).toContain("https://pay.example.com/docs/quick-start");
+    for (const [, path] of res.body.matchAll(/\(https:\/\/pay\.example\.com(\/docs\/[a-z-]+)\)/g)) {
+      expect((await t.app.inject({ method: "GET", url: path! })).statusCode, path).toBe(200);
+    }
+    const off = await setup({ LANDING_PAGE: "false" });
+    expect((await off.app.inject({ method: "GET", url: "/llms.txt" })).statusCode).toBe(404);
+  });
+
+  it("serves robots.txt that keeps checkouts and the dashboard out of search engines and points to the sitemap", async () => {
     const t = await setup();
     const res = await t.app.inject({ method: "GET", url: "/robots.txt" });
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain("Disallow: /pay/");
-    expect(res.body).toContain("Disallow: /admin");
+    expect(res.headers["content-type"]).toContain("text/plain");
+    for (const rule of ["User-agent: *", "Disallow: /pay/", "Disallow: /admin", "Disallow: /api/", "Disallow: /dashboard/", "Allow: /"]) {
+      expect(res.body).toContain(`${rule}\n`);
+    }
+    expect(res.body).toContain("Sitemap: https://pay.example.com/sitemap.xml\n");
+    // A named group for one bot would replace the "*" rules for it; AI crawlers fall under "*" like everyone else.
+    expect(res.body.match(/^User-agent:/gm)).toHaveLength(1);
+  });
+
+  it("serves a sitemap of every public page, each one answering 200", async () => {
+    const t = await setup();
+    const res = await t.app.inject({ method: "GET", url: "/sitemap.xml" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/xml");
+    expect(res.body.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+    expect(res.body).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    const urls = sitemapUrls(res.body);
+    expect(urls).toContain("https://pay.example.com/");
+    expect(urls).toContain("https://pay.example.com/docs");
+    expect(urls).toContain("https://pay.example.com/docs/quick-start");
+    for (const slug of ["terms", "privacy"]) expect(urls).toContain(`https://pay.example.com/legal/${slug}`);
+    expect(urls.filter((u) => /^\/(pay|admin|api|dashboard)(\/|$)/.test(new URL(u).pathname))).toEqual([]);
+    expect(res.body.match(/<lastmod>/g)).toHaveLength(urls.length);
+    for (const [, date] of res.body.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)) expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    for (const url of urls) {
+      expect((await t.app.inject({ method: "GET", url: new URL(url).pathname })).statusCode, url).toBe(200);
+    }
+  });
+
+  it("leaves the home page and legal pages out of the sitemap when they are off", async () => {
+    const t = await setup({ LANDING_PAGE: "false", LEGAL_PAGES: "false" });
+    const urls = sitemapUrls((await t.app.inject({ method: "GET", url: "/sitemap.xml" })).body);
+    expect(urls).not.toContain("https://pay.example.com/");
+    expect(urls.some((u) => u.includes("/legal"))).toBe(false);
+    expect(urls).toContain("https://pay.example.com/docs/api");
+  });
+});
+
+describe("IndexNow", () => {
+  it("builds a request for the site's own URLs with the key location", () => {
+    const body = indexNowBody("https://qirsh.online", QIRSH_ONLINE_INDEXNOW_KEY, [
+      "https://qirsh.online/",
+      "https://qirsh.online/docs/api",
+      "https://elsewhere.example/page",
+    ]);
+    expect(body).toEqual({
+      host: "qirsh.online",
+      key: QIRSH_ONLINE_INDEXNOW_KEY,
+      keyLocation: `https://qirsh.online/${QIRSH_ONLINE_INDEXNOW_KEY}.txt`,
+      urlList: ["https://qirsh.online/", "https://qirsh.online/docs/api"],
+    });
+    expect(QIRSH_ONLINE_INDEXNOW_KEY).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("reads the URLs from a sitemap", () => {
+    expect(sitemapUrls("<urlset><url><loc>https://a.example/?x=1&amp;y=2</loc></url><url><loc>https://a.example/b</loc></url></urlset>"))
+      .toEqual(["https://a.example/?x=1&y=2", "https://a.example/b"]);
+  });
+});
+
+describe("static site export", () => {
+  it("writes the pages, sitemap, robots, llms.txt, a 404 page and the IndexNow key file", () => {
+    const out = mkdtempSync(join(tmpdir(), "qirsh-site-"));
+    try {
+      execFileSync(process.execPath, ["--import", "tsx", "scripts/export-site.ts", out], {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: { ...process.env, SITE_URL: "https://qirsh.online", SIGN_IN_URL: "https://pay.example.com/admin" },
+      });
+      const read = (f: string) => readFileSync(join(out, f), "utf8");
+      expect(read("robots.txt")).toContain("Sitemap: https://qirsh.online/sitemap.xml");
+      const urls = sitemapUrls(read("sitemap.xml"));
+      expect(urls).toContain("https://qirsh.online/");
+      expect(urls.some((u) => u.includes("/legal"))).toBe(false);
+      // Every page in the sitemap was exported.
+      for (const u of urls) {
+        const path = new URL(u).pathname;
+        expect(existsSync(join(out, path === "/" ? "index.html" : path === "/docs" ? "docs/index.html" : `${path.slice(1)}.html`)), u).toBe(true);
+      }
+      expect(read("llms.txt").startsWith("# Qirsh\n")).toBe(true);
+      const notFound = read("404.html");
+      expect(notFound).toContain("Page not found");
+      expect(notFound).toContain('<meta name="robots" content="noindex">');
+      expect(notFound).toContain('href="https://pay.example.com/admin"');
+      expect(read(`${QIRSH_ONLINE_INDEXNOW_KEY}.txt`)).toBe(QIRSH_ONLINE_INDEXNOW_KEY);
+      expect(jsonLd(read("index.html")).map((n) => n["@type"])).toEqual(["SoftwareApplication", "Organization", "Person"]);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 });
