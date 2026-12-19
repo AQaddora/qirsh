@@ -4,6 +4,50 @@ import { arabicName, esc, layout, qirshCoin } from "./html.js";
 
 export const REPO_URL = "https://github.com/AQaddora/qirsh";
 
+/** Docs pages listed in /llms.txt, in the order of docs/README.md. */
+const LLMS_DOCS: [slug: string, title: string, what: string][] = [
+  ["concepts", "Concepts", "projects, users, invoices, statuses, the two deposit modes, sweeps and webhooks"],
+  ["quick-start", "Quick start", "a working gateway on the Nile testnet in about five minutes"],
+  ["integration", "Integration guide", "the shortest path from creating an invoice to a fulfilled order"],
+  ["api", "API reference", "every endpoint, with request and response examples"],
+  ["webhooks", "Webhooks", "events, the signature header, and verification code in Node, PHP and Python"],
+  ["sdk", "Node SDK", "the zero-dependency client"],
+  ["hosting", "Hosting guide", "Docker, Node with systemd, nginx or Caddy with HTTPS, backups and upgrades"],
+  ["configuration", "Configuration", "every environment variable, its default and its limits"],
+  ["operator-guide", "Operator guide", "the admin console, project wallets, users, API keys and forwarder setup"],
+  ["network-fees", "Network fees", "the per-project USDT fee that covers forwarder sweeps"],
+  ["testing", "Testing", "simulated payments, real Nile transfers and edge cases"],
+  ["faq", "FAQ", "custody, operator trust, costs and fees"],
+  ["troubleshooting", "Troubleshooting", "common problems and fixes"],
+];
+
+/** /llms.txt (llmstxt.org): a plain-text map of the gateway for language models and AI search. Served with the landing page. */
+export function llmsTxt(config: Config): string {
+  const base = config.publicUrl;
+  return [
+    `# Qirsh`,
+    ``,
+    `> Qirsh is an open-source, self-hosted payment gateway for USDT on TRON (TRC-20). A store's backend creates an invoice, the customer pays on a hosted checkout page, and the store gets a signed webhook when the payment is final. The money goes to the store's own wallet; in the default mode the server holds no keys at all.`,
+    ``,
+    `- License: MIT. Source: ${REPO_URL}`,
+    `- One container with a SQLite file; Node 22 or newer.`,
+    `- Two ways to match payments, chosen per project: a unique amount on one wallet, or a deposit address per invoice that a contract sweeps to the wallet.`,
+    `- Invoices settle only when the transfer is solidified. Webhooks are HMAC-signed and retried.`,
+    `- Hosted checkout in English and Arabic, an admin console, a REST API and a Node SDK.`,
+    `- Named after the qirsh, the old coin of Palestine and the region. Started by Ahmed Qaddoura: https://aqaddoura.com/blog/qirsh-why-and-how`,
+    ``,
+    `## Docs`,
+    ``,
+    ...LLMS_DOCS.map(([slug, title, what]) => `- [${title}](${base}/docs/${slug}): ${what}`),
+    ``,
+    `## Optional`,
+    ``,
+    `- [Source code and README](${REPO_URL})`,
+    `- [Security policy](${REPO_URL}/blob/main/SECURITY.md)`,
+    ``,
+  ].join("\n");
+}
+
 /** A small olive sprig, drawn in currentColor. */
 export const OLIVE_SPRIG = `<svg class="sprig" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21C9 16 14 10 21 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><g fill="currentColor"><path transform="translate(7 17.6) rotate(-95)" d="M0 0C2.4-2.6 5.6-2.6 8 0 5.6 2.6 2.4 2.6 0 0z"/><path transform="translate(8.4 16.2) rotate(-5)" d="M0 0C2.4-2.6 5.6-2.6 8 0 5.6 2.6 2.4 2.6 0 0z"/><path transform="translate(12.6 11.6) rotate(-100)" d="M0 0C2.25-2.6 5.25-2.6 7.5 0 5.25 2.6 2.25 2.6 0 0z"/><path transform="translate(14 10.2) rotate(-10)" d="M0 0C2.25-2.6 5.25-2.6 7.5 0 5.25 2.6 2.25 2.6 0 0z"/><path transform="translate(18.6 5.4) rotate(-60)" d="M0 0C1.5-2.6 3.5-2.6 5 0 3.5 2.6 1.5 2.6 0 0z"/><circle cx="9.8" cy="19.6" r="1.9"/></g></svg>`;
 

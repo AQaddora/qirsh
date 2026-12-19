@@ -11,7 +11,7 @@ import { adminPage } from "../views/admin.js";
 import { checkoutPage, notFoundPage, type CheckoutContext } from "../views/checkout.js";
 import { resolveLocale, translator } from "../views/i18n.js";
 import { landingPage } from "../views/landing.js";
-import { LEGAL_PAGES, legalIndexPage, legalPage, loadLegalDocs, type LegalSlug } from "../views/site.js";
+import { LEGAL_PAGES, legalIndexPage, legalPage, llmsTxt, loadLegalDocs, type LegalSlug } from "../views/site.js";
 
 const PUBLIC_DIR = new URL("../../public/", import.meta.url);
 /** Built docs pages (scripts/build-docs.mjs) and the images they use. */
@@ -108,6 +108,13 @@ export async function publicRoutes(app: FastifyInstance, { config, invoices, pro
     reply
       .type("text/plain; charset=utf-8")
       .send("User-agent: *\nDisallow: /pay/\nDisallow: /admin\nDisallow: /api/\nDisallow: /dashboard/\nAllow: /\n"),
+  );
+
+  // llms.txt (llmstxt.org) goes with the landing page: an operator who turns the landing off gets a 404 here too.
+  app.get("/llms.txt", async (_req, reply) =>
+    config.site.landingPage
+      ? reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=3600").send(llmsTxt(config))
+      : reply.code(404).type("text/plain; charset=utf-8").send("Not found"),
   );
 
   // Documentation, built from docs/*.md into public/docs/ by `npm run docs:build`.

@@ -158,6 +158,20 @@ describe("docs site", () => {
     expect(missing).toEqual([]);
   });
 
+  it("serves llms.txt with absolute docs links, and only with the landing page", async () => {
+    const t = await setup();
+    const res = await t.app.inject({ method: "GET", url: "/llms.txt" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/plain");
+    expect(res.body.startsWith("# Qirsh\n")).toBe(true);
+    expect(res.body).toContain("https://pay.example.com/docs/quick-start");
+    for (const [, path] of res.body.matchAll(/\(https:\/\/pay\.example\.com(\/docs\/[a-z-]+)\)/g)) {
+      expect((await t.app.inject({ method: "GET", url: path! })).statusCode, path).toBe(200);
+    }
+    const off = await setup({ LANDING_PAGE: "false" });
+    expect((await off.app.inject({ method: "GET", url: "/llms.txt" })).statusCode).toBe(404);
+  });
+
   it("serves robots.txt that keeps checkouts and the dashboard out of search engines", async () => {
     const t = await setup();
     const res = await t.app.inject({ method: "GET", url: "/robots.txt" });
