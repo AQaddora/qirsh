@@ -6,6 +6,7 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ### Added
 
+- HD mode, first slice (#19, not wired in yet): per-invoice deposit addresses derived from a project's account xpub (`m/44'/195'/<account>'/0/<index>`), an index allocator that never hands out an index twice (migration 8: `hd_accounts`, `hd_addresses`), a sweep planner that lends the fee wallet's energy with `DelegateResource` or falls back to a TRX top-up, and an HD signer that checks every step against its own policy before signing. `@scure/bip32` and `@scure/bip39` move from dev to runtime dependencies for it.
 - `/llms.txt` with the landing page: a plain-text map of the docs for language models and AI search.
 - `/sitemap.xml` with every public page and its last change date, and a `Sitemap:` line in `/robots.txt`.
 - schema.org JSON-LD on the landing page (the software, the project and the person who started it), and a footer link to his site.

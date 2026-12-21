@@ -427,3 +427,129 @@ export function verifyDeployTx(tx: UnsignedTx & { contract_address: string }, ex
     contractAddress,
   }) as unknown as VerifiedDeployTx;
 }
+
+// ------------------------------------------------------------------ HD mode (issue #19)
+//
+// HD mode signs four more transaction shapes, all rebuilt byte for byte like a trigger above:
+// a TRX transfer from the fee wallet (activation or top-up) or from a deposit address back to the fee wallet,
+// DelegateResource / UnDelegateResource of ENERGY from the fee wallet to a deposit address (never locked), and a TRC-20
+// transfer(address,uint256) from a deposit address (verifyTriggerTx with HD_TOKEN_SELECTORS).
+
+export const TRANSFER_CONTRACT_TYPE = 1;
+export const DELEGATE_RESOURCE_TYPE = 57;
+export const UNDELEGATE_RESOURCE_TYPE = 58;
+export const TRANSFER_TYPE_URL = "type.googleapis.com/protocol.TransferContract";
+export const DELEGATE_TYPE_URL = "type.googleapis.com/protocol.DelegateResourceContract";
+export const UNDELEGATE_TYPE_URL = "type.googleapis.com/protocol.UnDelegateResourceContract";
+/** core/contract/common.proto ResourceCode. */
+export const RESOURCE_ENERGY = 1;
+/** The only call a deposit address may make: the token's transfer. */
+export const HD_TOKEN_SELECTORS: ReadonlySet<string> = new Set([selectorHex("transfer(address,uint256)")]);
+
+export type HdSystemTx =
+  | { kind: "trx"; owner: string; to: string; amountSun: number }
+  | { kind: "delegate"; owner: string; receiver: string; balanceSun: number }
+  | { kind: "undelegate"; owner: string; receiver: string; balanceSun: number };
+
+interface SystemHeader {
+  refBlockBytes: Uint8Array;
+  refBlockHash: Uint8Array;
+  expiration: number;
+  timestamp: number;
+}
+
+/** Canonical `Transaction.raw` for one system contract (no fee_limit, no memo, nothing else). */
+export function encodeSystemRaw(h: SystemHeader, t: HdSystemTx): Uint8Array {
+  let type: number;
+  let typeUrl: string;
+  let param: Uint8Array;
+  if (t.kind === "trx") {
+    type = TRANSFER_CONTRACT_TYPE;
+    typeUrl = TRANSFER_TYPE_URL;
+    param = encodeMessage([
+      [1, base58CheckDecode(t.owner)],
+      [2, base58CheckDecode(t.to)],
+      [3, BigInt(t.amountSun)],
+    ]);
+  } else {
+    type = t.kind === "delegate" ? DELEGATE_RESOURCE_TYPE : UNDELEGATE_RESOURCE_TYPE;
+    typeUrl = t.kind === "delegate" ? DELEGATE_TYPE_URL : UNDELEGATE_TYPE_URL;
+    // lock (5) and lock_period (6) are absent: an unlocked delegation, which the fee wallet can take back at once.
+    param = encodeMessage([
+      [1, base58CheckDecode(t.owner)],
+      [2, BigInt(RESOURCE_ENERGY)],
+      [3, BigInt(t.balanceSun)],
+      [4, base58CheckDecode(t.receiver)],
+    ]);
+  }
+  const any = encodeMessage([
+    [1, utf8(typeUrl)],
+    [2, param],
+  ]);
+  const contract = encodeMessage([
+    [1, BigInt(type)],
+    [2, any],
+  ]);
+  return encodeMessage([
+    [1, h.refBlockBytes],
+    [4, h.refBlockHash],
+    [8, BigInt(h.expiration)],
+    [11, contract],
+    [14, BigInt(h.timestamp)],
+  ]);
+}
+
+export interface SystemExpectation {
+  tx: HdSystemTx;
+  /** Hard cap on amountSun / balanceSun, from the signer's own policy. */
+  maxSun: number;
+  now: number;
+}
+
+const verifiedOwners = new WeakMap<object, string>();
+
+/** The owner (signing address) a verified HD transaction was checked against. */
+export function verifiedOwner(tx: VerifiedTx): string | undefined {
+  return verifiedOwners.get(tx);
+}
+
+/** Accepts a node-built TransferContract / DelegateResource / UnDelegateResource only when it is exactly `expect.tx`. */
+export function verifySystemTx(tx: UnsignedTx, expect: SystemExpectation): VerifiedTx {
+  const { raw, txID } = checkTxId(tx);
+  const t = expect.tx;
+  const amount = t.kind === "trx" ? t.amountSun : t.balanceSun;
+  if (!Number.isSafeInteger(expect.maxSun) || expect.maxSun <= 0) fail("maxSun must be a positive integer");
+  if (!Number.isSafeInteger(amount) || amount <= 0) fail("amount must be a positive integer of sun");
+  if (amount > expect.maxSun) fail(`amount ${amount} sun is above the cap ${expect.maxSun}`);
+  if (t.kind === "delegate" && amount < 1_000_000) fail("a delegation is at least 1 TRX");
+  const other = t.kind === "trx" ? t.to : t.receiver;
+  if (other === t.owner) fail("owner and receiver are the same address");
+
+  const h = decodeRawHeader(raw);
+  if (h.feeLimit !== 0n) fail("a system contract carries no fee limit");
+  let rebuilt: Uint8Array;
+  try {
+    rebuilt = encodeSystemRaw(h, t);
+  } catch (err) {
+    fail(`cannot rebuild the expected transaction: ${(err as Error).message}`);
+  }
+  if (!bytesEqual(rebuilt, raw)) fail("transaction differs from the one we asked for");
+  checkTimes(h, expect.now);
+
+  const out = brand({
+    txID,
+    raw_data_hex: toHex(raw),
+    raw_data: safeClone(tx.raw_data),
+    visible: true as const,
+    expiration: h.expiration,
+  }) as unknown as VerifiedTx;
+  verifiedOwners.set(out, t.owner);
+  return out;
+}
+
+/** verifyTriggerTx for a deposit address's token transfer, recording its owner for the HD signer. */
+export function verifyHdTokenTransfer(tx: UnsignedTx, expect: Omit<TriggerExpectation, "allowedSelectors">): VerifiedTx {
+  const out = verifyTriggerTx(tx, { ...expect, allowedSelectors: HD_TOKEN_SELECTORS });
+  verifiedOwners.set(out, expect.owner);
+  return out;
+}
