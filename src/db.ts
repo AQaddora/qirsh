@@ -281,6 +281,15 @@ const MIGRATIONS: string[] = [
     reauth_until INTEGER NOT NULL
   );
   `,
+  `
+  ALTER TABLE invoices ADD COLUMN chain TEXT NOT NULL DEFAULT 'tron';
+  ALTER TABLE transfers ADD COLUMN chain TEXT NOT NULL DEFAULT 'tron';
+
+  UPDATE webhook_events
+  SET payload = json_insert(payload, '$.chain', 'tron', '$.data.invoice.chain', 'tron')
+  WHERE status IN ('pending', 'failed') AND type GLOB 'invoice.*'
+    AND CASE WHEN json_valid(payload) THEN json_type(payload, '$.data.invoice') = 'object' END;
+  `,
 ];
 
 /** Schema version this build migrates to. */

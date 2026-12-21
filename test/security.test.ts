@@ -1,6 +1,6 @@
 // Dangerous-action protections: password re-entry (reauth), the admin wallet change, and the audit log.
 import { describe, expect, it } from "vitest";
-import { migrate, openDatabase, SCHEMA_VERSION } from "../src/db.js";
+import { migrate, openDatabase } from "../src/db.js";
 import { generateWallet } from "../scripts/wallet-kit.js";
 import { FEE_PAYER, MERCHANT, setup } from "./helpers.js";
 
@@ -290,13 +290,13 @@ describe("project creation body", () => {
 
 describe("migration", () => {
   it("adds audit_log and session_reauth to an existing database, and is safe to run again", () => {
-    const db = openDatabase(":memory:", { targetVersion: SCHEMA_VERSION - 1 });
+    const db = openDatabase(":memory:", { targetVersion: 6 });
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'audit_log'").get()).toBeUndefined();
-    migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+    migrate(db, 7);
+    expect(db.pragma("user_version", { simple: true })).toBe(7);
     // Renumbering at a merge could replay it: every statement is IF NOT EXISTS.
-    db.pragma(`user_version = ${SCHEMA_VERSION - 1}`);
-    expect(() => migrate(db)).not.toThrow();
+    db.pragma("user_version = 6");
+    expect(() => migrate(db, 7)).not.toThrow();
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('audit_log','session_reauth') ORDER BY name").all()).toEqual([
       { name: "audit_log" },
       { name: "session_reauth" },

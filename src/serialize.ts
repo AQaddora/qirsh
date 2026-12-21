@@ -1,3 +1,4 @@
+import { invoiceChain } from "./chains.js";
 import type { Config } from "./config.js";
 import type { InvoiceRow } from "./invoices.js";
 import { formatAmount } from "./money.js";
@@ -6,8 +7,9 @@ const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString
 
 /** The invoice as returned to the merchant's backend (authenticated API + webhooks). */
 export function invoiceToJson(inv: InvoiceRow, config: Config) {
-  const net = config.networks[inv.network];
-  const d = net.token.decimals;
+  const net = invoiceChain(config, inv.chain, inv.network);
+  if (!net) throw new Error("Missing invoice chain");
+  const d = net.ledgerDecimals;
   const fee = inv.deposit_mode === "forwarder" && inv.fee_amount > 0 && inv.fee_collector ? inv.fee_amount : 0;
   return {
     id: inv.id,
@@ -25,7 +27,8 @@ export function invoiceToJson(inv: InvoiceRow, config: Config) {
     /** What the project wallet receives for this invoice: amount_paid (amount_due until it is paid) minus the network fee. */
     amount_net: formatAmount(Math.max(0, (inv.amount_paid ?? inv.amount_due) - fee), d),
     currency: net.token.symbol,
-    network: inv.network === "mainnet" ? "tron" : `tron-${inv.network}`,
+    chain: inv.chain,
+    network: inv.network === "mainnet" ? inv.chain : `${inv.chain}-${inv.network}`,
     token_contract: inv.token_contract,
     pay_address: inv.pay_address,
     checkout_url: `${config.publicUrl}/pay/${inv.id}`,
@@ -81,7 +84,7 @@ export type InvoiceJson = ReturnType<typeof invoiceToJson>;
 /** The subset safe to show the paying customer (no metadata, no internal ids). */
 export function invoiceToPublicJson(inv: InvoiceRow, config: Config) {
   const full = invoiceToJson(inv, config);
-  const d = config.networks[inv.network].token.decimals;
+  const d = invoiceChain(config, inv.chain, inv.network)!.ledgerDecimals;
   return {
     id: full.id,
     status: full.status,
@@ -89,6 +92,7 @@ export function invoiceToPublicJson(inv: InvoiceRow, config: Config) {
     /** Shown on the checkout only when the customer pays it (it is part of amount_due). */
     network_fee: full.network_fee?.payer === "customer" ? { amount: full.network_fee.amount } : null,
     currency: full.currency,
+    chain: full.chain,
     network: full.network,
     pay_address: full.pay_address,
     description: full.description,

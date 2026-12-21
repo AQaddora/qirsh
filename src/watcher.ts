@@ -1,7 +1,8 @@
+import { invoiceChain } from "./chains.js";
 import type { Config, Network } from "./config.js";
 import type { DB } from "./db.js";
 import { LATE_SETTLEMENT_WINDOW_MS, type InvoiceRow, type InvoiceService } from "./invoices.js";
-import { unitsFromChain } from "./money.js";
+import { ledgerUnits, unitsFromChain } from "./money.js";
 import type { ProjectService } from "./projects.js";
 import type { ForwarderChain } from "./tron/forwarder-chain.js";
 import type { Trc20Transfer, TransferSource } from "./tron/trongrid.js";
@@ -17,7 +18,7 @@ const CURSOR_OVERLAP_MS = 10 * 60_000;
 /** Solidification takes ~1 min; never move the cursor closer to "now" than this. */
 const CONFIRMATION_LAG_MS = 3 * 60_000;
 /** Persisted scan position per wallet: each poll reads confirmed transfers from (cursor - overlap). */
-const cursorKey = (w: Wallet) => `watcher.cursor:${w.network}:${w.address}`;
+const cursorKey = (w: Wallet) => w.chain === "tron" ? `watcher.cursor:${w.network}:${w.address}` : `watcher.cursor:${w.chain}:${w.network}:${w.address}`;
 
 // --- forwarder deposit addresses (design section 6.3)
 const MIN = 60_000;
@@ -36,6 +37,7 @@ type Tier = "hot" | "warm" | "cold" | "archive";
 const TERMINAL_AT = "(CASE WHEN status = 'paid' THEN paid_at WHEN status = 'expired' THEN expires_at END)";
 
 export interface Wallet {
+  chain: string;
   network: Network;
   address: string;
   tokenContract: string;
@@ -132,7 +134,7 @@ export class PaymentWatcher {
     return (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM invoices WHERE deposit_mode = 'forwarder'
+          `SELECT COUNT(*) AS n FROM invoices WHERE chain = 'tron' AND deposit_mode = 'forwarder'
              AND deposit_balance <> amount_received - amount_swept AND COALESCE(sweep_status, '') <> 'broadcast'
              AND COALESCE(deposit_changed_at, created_at) < ?`,
         )
@@ -145,10 +147,10 @@ export class PaymentWatcher {
     const all = new Map<string, Wallet>();
     for (const p of this.projects.list()) {
       if (p.status !== "active") continue;
-      const w = { network: p.network, address: p.merchant_address, tokenContract: this.config.networks[p.network].token.contract };
-      all.set(`${w.network}:${w.address}:${w.tokenContract}`, w);
+      const w = { chain: "tron", network: p.network, address: p.merchant_address, tokenContract: this.config.networks[p.network].token.contract };
+      all.set(`${w.chain}:${w.network}:${w.address}:${w.tokenContract}`, w);
     }
-    for (const w of this.invoices.walletsWithSettleableInvoices()) all.set(`${w.network}:${w.address}:${w.tokenContract}`, w);
+    for (const w of this.invoices.walletsWithSettleableInvoices()) all.set(`${w.chain}:${w.network}:${w.address}:${w.tokenContract}`, w);
     return [...all.values()];
   }
 
@@ -189,10 +191,13 @@ export class PaymentWatcher {
 
   /** Polls one wallet. Returns true when a backlog remains (more transfers than one fetch). */
   private async pollWallet(wallet: Wallet): Promise<boolean> {
-    const source = this.sourceFor(wallet.network);
+    const port = invoiceChain(this.config, wallet.chain, wallet.network);
+    if (!port) throw new Error("Missing invoice chain");
+    const source = wallet.chain === "tron" ? this.sourceFor(wallet.network) : port.source;
+    if (!source) throw new Error("Missing chain transfer source");
     const base = { address: wallet.address, tokenContract: wallet.tokenContract };
 
-    if (this.invoices.hasOpenInvoices(wallet.address, wallet.tokenContract)) {
+    if (this.invoices.hasOpenInvoices(wallet.chain, wallet.network, wallet.address, wallet.tokenContract)) {
       const unconfirmed = await source
         .incomingTransfers({ ...base, minTimestamp: this.now() - 30 * 60_000, confirmed: false })
         .catch((err) => {
@@ -226,17 +231,17 @@ export class PaymentWatcher {
   assignTransfer(projectId: string, transferId: string, invoiceId: string, force = false): AssignResult {
     return this.db.transaction((): AssignResult => {
       const t = this.db.prepare("SELECT * FROM transfers WHERE id = ?").get(transferId) as
-        | { tx_id: string; from_address: string; to_address: string; network: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }
+        | { chain: string; token_contract: string; tx_id: string; from_address: string; to_address: string; network: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }
         | undefined;
       const inv = this.invoices.get(invoiceId);
       // A transfer can only settle an invoice of the same project, paid to the same wallet.
       if (inv?.deposit_mode === "forwarder") {
         return { ok: false, code: "invalid_state", message: "This invoice has its own deposit address. Use Accept instead." };
       }
-      if (!t || !inv || inv.project_id !== projectId || t.to_address !== inv.pay_address || t.network !== inv.network) {
+      if (!t || !inv || inv.project_id !== projectId || t.to_address !== inv.pay_address || t.network !== inv.network ||
+          t.chain !== inv.chain || t.token_contract !== inv.token_contract) {
         return { ok: false, code: "not_found", message: "Transfer not found for this invoice's wallet." };
       }
-      if (!t) return { ok: false, code: "not_found", message: "Transfer not found." };
       if (!t.confirmed) return { ok: false, code: "invalid_state", message: "Transfer is not confirmed yet." };
       if (t.invoice_id) return { ok: false, code: "invalid_state", message: "Transfer is already assigned." };
       if (inv.status === "paid") return { ok: false, code: "invalid_state", message: "Invoice not found or already paid." };
@@ -258,34 +263,49 @@ export class PaymentWatcher {
     })();
   }
 
+  private transferRecord(chain: string, network: Network, t: Trc20Transfer) {
+    const find = (id: string) => this.db.prepare("SELECT confirmed, invoice_id, chain, network, token_contract FROM transfers WHERE id = ?").get(id) as
+      | { confirmed: number; invoice_id: string | null; chain: string; network: string; token_contract: string }
+      | undefined;
+    const scopedId = `${chain}:${network}:${t.tokenContract}:${t.id}`;
+    if (chain === "tron") {
+      const legacy = find(t.id);
+      if (!legacy || (legacy.chain === chain && legacy.network === network && legacy.token_contract === t.tokenContract)) {
+        return { id: t.id, existing: legacy };
+      }
+    }
+    return { id: scopedId, existing: find(scopedId) };
+  }
+
   private process(wallet: Wallet, t: Trc20Transfer, confirmed: boolean) {
+    if (t.to !== wallet.address || t.tokenContract !== wallet.tokenContract || !/^\d+$/.test(t.value)) return;
+    const port = invoiceChain(this.config, wallet.chain, wallet.network)!;
     let amount: number;
     try {
-      amount = unitsFromChain(t.value);
+      amount = ledgerUnits(BigInt(t.value), port.token.decimals, port.ledgerDecimals);
     } catch {
       return;
     }
     // A transfer *from* a deposit address is a flush arriving at the wallet (ours or anyone's). It is never matched
     // or listed as unmatched (that would credit one payment twice); it only forces a history scan of that address.
     const deposit = this.db
-      .prepare("SELECT id FROM invoices WHERE deposit_mode = 'forwarder' AND network = ? AND pay_address = ?")
-      .get(wallet.network, t.from) as { id: string } | undefined;
+      .prepare("SELECT id FROM invoices WHERE chain = ? AND deposit_mode = 'forwarder' AND network = ? AND pay_address = ?")
+      .get(wallet.chain, wallet.network, t.from) as { id: string } | undefined;
     if (deposit) {
-      if (!confirmed || this.seenFlushArrivals.has(t.id)) return;
+      const key = `${wallet.chain}:${wallet.network}:${t.id}`;
+      if (!confirmed || this.seenFlushArrivals.has(key)) return;
       if (this.seenFlushArrivals.size > 10_000) this.seenFlushArrivals.clear();
-      this.seenFlushArrivals.add(t.id);
+      this.seenFlushArrivals.add(key);
       this.db.prepare("UPDATE invoices SET deposit_changed_at = ? WHERE id = ?").run(this.now(), deposit.id);
       this.depositChanged(deposit.id);
       return;
     }
 
-    const existing = this.db.prepare("SELECT confirmed, invoice_id FROM transfers WHERE id = ?").get(t.id) as
-      | { confirmed: number; invoice_id: string | null }
-      | undefined;
+    const { id, existing } = this.transferRecord(wallet.chain, wallet.network, t);
     if (existing && (existing.confirmed || !confirmed)) return; // nothing new to learn
 
     this.db.transaction(() => {
-      const match = this.invoices.findMatch({ to: t.to, amount, tokenContract: t.tokenContract, blockTimestamp: t.blockTimestamp });
+      const match = this.invoices.findMatch({ chain: wallet.chain, network: wallet.network, to: t.to, amount, tokenContract: t.tokenContract, blockTimestamp: t.blockTimestamp });
       let invoiceId = existing?.invoice_id ?? match?.id ?? null;
 
       if (confirmed && invoiceId) {
@@ -304,11 +324,11 @@ export class PaymentWatcher {
 
       this.db
         .prepare(
-          `INSERT INTO transfers (id, tx_id, from_address, to_address, token_contract, amount, block_timestamp, confirmed, invoice_id, created_at, network)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO transfers (id, tx_id, from_address, to_address, token_contract, amount, block_timestamp, confirmed, invoice_id, created_at, network, chain)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET confirmed = excluded.confirmed, invoice_id = excluded.invoice_id`,
         )
-        .run(t.id, t.txId, t.from, t.to, t.tokenContract, amount, t.blockTimestamp, confirmed ? 1 : 0, invoiceId, this.now(), wallet.network);
+        .run(id, t.txId, t.from, t.to, t.tokenContract, amount, t.blockTimestamp, confirmed ? 1 : 0, invoiceId, this.now(), wallet.network, wallet.chain);
 
       if (confirmed && !invoiceId) this.log.warn({ txId: t.txId, amount: t.value }, "received a transfer that matches no invoice");
     })();
@@ -341,7 +361,7 @@ export class PaymentWatcher {
              WHEN ${TERMINAL_AT} >= @warm THEN 'warm'
              WHEN created_at >= @cold THEN 'cold'
              ELSE 'archive' END AS tier
-           FROM invoices WHERE deposit_mode = 'forwarder' AND forwarder_factory IS NOT NULL
+           FROM invoices WHERE chain = 'tron' AND deposit_mode = 'forwarder' AND forwarder_factory IS NOT NULL
          ) WHERE tier IN (${due.map((t) => `'${t}'`).join(",")})`,
       )
       .all({ hotChange: now - 10 * MIN, hotTerminal: now - HOUR, warm: now - 7 * DAY, cold: now - 180 * DAY }) as {
@@ -395,7 +415,7 @@ export class PaymentWatcher {
     // Step 3: history scans of the addresses that need one.
     const candidates = this.db
       .prepare(
-        `SELECT * FROM invoices WHERE deposit_mode = 'forwarder' AND (
+        `SELECT * FROM invoices WHERE chain = 'tron' AND deposit_mode = 'forwarder' AND (
            (deposit_balance <> amount_received - amount_swept AND COALESCE(sweep_status, '') <> 'broadcast')
            OR deposit_changed_at >= @recent
            OR status = 'confirming' OR amount_detected <> amount_received
@@ -475,15 +495,15 @@ export class PaymentWatcher {
     }
     if (amount === 0) return false; // zero-value transfers (address poisoning) are ignored everywhere
     if (t.to !== inv.pay_address || t.tokenContract !== inv.token_contract) return false;
-    const existing = this.db.prepare("SELECT confirmed FROM transfers WHERE id = ?").get(t.id) as { confirmed: number } | undefined;
+    const { id, existing } = this.transferRecord(inv.chain, inv.network, t);
     if (existing && (existing.confirmed || !confirmed)) return false;
     this.db
       .prepare(
-        `INSERT INTO transfers (id, tx_id, from_address, to_address, token_contract, amount, block_timestamp, confirmed, invoice_id, created_at, network)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO transfers (id, tx_id, from_address, to_address, token_contract, amount, block_timestamp, confirmed, invoice_id, created_at, network, chain)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET confirmed = excluded.confirmed, invoice_id = excluded.invoice_id`,
       )
-      .run(t.id, t.txId, t.from, t.to, t.tokenContract, amount, t.blockTimestamp, confirmed ? 1 : 0, inv.id, this.now(), inv.network);
+      .run(id, t.txId, t.from, t.to, t.tokenContract, amount, t.blockTimestamp, confirmed ? 1 : 0, inv.id, this.now(), inv.network, inv.chain);
     return true;
   }
 

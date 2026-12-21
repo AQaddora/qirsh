@@ -6,6 +6,8 @@ All notable changes to Qirsh (formerly TronGate). The format follows [Keep a Cha
 
 ### Added
 
+- Invoices and webhook events now identify the chain. The API and SDK accept an optional `chain` when creating an invoice. It defaults to `tron`, the only chain enabled in production.
+
 - `/llms.txt` with the landing page: a plain-text map of the docs for language models and AI search.
 - `/sitemap.xml` with every public page and its last change date, and a `Sitemap:` line in `/robots.txt`.
 - schema.org JSON-LD on the landing page (the software, the project and the person who started it), and a footer link to his site.

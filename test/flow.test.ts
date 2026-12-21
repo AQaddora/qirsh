@@ -1,6 +1,8 @@
+import { invoiceChain } from "../src/chains.js";
+import { parseBaseUnits } from "../src/money.js";
 import { describe, expect, it } from "vitest";
 import { verifySignature } from "../src/webhooks.js";
-import { API_KEY, COLLECTOR, setup, WEBHOOK_SECRET } from "./helpers.js";
+import { API_KEY, COLLECTOR, FakeChain, setup, WEBHOOK_SECRET } from "./helpers.js";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
@@ -428,5 +430,108 @@ describe("review regressions", () => {
     await t.watcher.tick();
     const rows = t.db.prepare("SELECT id FROM transfers WHERE tx_id = 'tx_batch' ORDER BY id").all() as { id: string }[];
     expect(rows).toHaveLength(2);
+  });
+});
+
+async function twoChains(sharedContract = false) {
+  const t = await setup({ NETWORK: "mainnet" });
+  const bnb = new FakeChain();
+  bnb.now = () => t.clock.now;
+  bnb.feePayer = "bnb-payer";
+  const tronToken = t.config.networks.mainnet.token.contract;
+  const token = sharedContract ? tronToken : "bnb-usdt";
+  t.config.invoiceChains = new Map([["bnb", { mainnet: {
+    source: bnb,
+    token: { contract: token, symbol: "USDT", decimals: 18 },
+    ledgerDecimals: 6,
+    feePayer: bnb.feePayer,
+    explorerTxUrl: "https://bnb.example/tx/",
+  } }]]);
+  return { ...t, bnb, token, tronToken };
+}
+
+describe("invoice chain binding", () => {
+  it("rejects unsupported chains and unrepresentable amounts before inserting", async () => {
+    const t = await setup();
+    for (const chain of ["bnb", "missing", "__proto__", "", null, 1]) {
+      expect((await t.createInvoice({ amount: "1.25", chain })).status).toBe(400);
+    }
+    expect((await t.createInvoice({ amount: "9007199254.740991" })).status).toBe(400);
+    expect(t.db.prepare("SELECT count(*) AS n FROM invoices").get()).toEqual({ n: 0 });
+  });
+
+  it("uses the selected asset, fee payer and source, and credits a replay once", async () => {
+    const t = await twoChains();
+    const tron = (await t.createInvoice({ amount: "1.25" })).body;
+    const bnb = (await t.createInvoice({ amount: "1.25", chain: "bnb", order_id: "B" })).body;
+    expect(tron).toMatchObject({ chain: "tron", token_contract: t.tronToken });
+    expect(bnb).toMatchObject({ chain: "bnb", token_contract: t.token });
+    expect(parseBaseUnits(tron.amount, 6)).toBe(1250000n);
+    expect(parseBaseUnits(bnb.amount, 18)).toBe(1250000000000000000n);
+    expect(invoiceChain(t.config, "bnb", "mainnet")?.feePayer).toBe("bnb-payer");
+    expect(invoiceChain(t.config, "tron", "mainnet")?.feePayer).toBeUndefined();
+    expect((await t.createInvoice({ amount: "1.25", order_id: "B" })).status).toBe(409);
+    expect((await t.createInvoice({ amount: "1.250000000000000001", chain: "bnb" })).status).toBe(400);
+    expect((await t.createInvoice({ amount: 1.2500000000001, chain: "bnb" })).status).toBe(400);
+    t.bnb.send({ token: t.token, value: parseBaseUnits(bnb.amount_due, 18).toString(), at: t.clock.now, txId: "paid" });
+    await t.watcher.tick();
+    expect(t.invoices.get(bnb.id)?.status).toBe("paid");
+    expect(t.invoices.get(tron.id)?.status).toBe("pending");
+    await t.createInvoice({ chain: "bnb", amount: "2" });
+    await t.watcher.tick();
+    expect(t.bnb.queries.filter((q) => q.confirmed)).toHaveLength(2);
+    expect(t.chain.queries.every((q) => q.tokenContract === t.tronToken)).toBe(true);
+    const list = await t.app.inject({ method: "GET", url: "/api/v1/transfers", headers: t.auth });
+    expect(list.json().data).toMatchObject([{ chain: "bnb", tx_url: "https://bnb.example/tx/paid", amount: bnb.amount_due }]);
+    await t.webhooks.flush();
+    await settle();
+    expect(t.delivered.map((d) => JSON.parse(d.body))).toMatchObject([
+      { type: "invoice.paid", chain: "bnb", data: { invoice: { id: bnb.id, chain: "bnb" } } },
+    ]);
+  });
+
+  it("credits nothing on the wrong chain even with the same address, asset and amount", async () => {
+    const t = await twoChains(true);
+    const { body } = await t.createInvoice({ chain: "bnb", amount: "1.25" });
+    const payment = { to: body.pay_address, token: t.token, at: t.clock.now };
+    t.chain.send({ ...payment, value: parseBaseUnits(body.amount_due, 6).toString() });
+    t.bnb.send({ ...payment, value: (parseBaseUnits(body.amount_due, 18) + 1n).toString() });
+    await t.watcher.tick();
+    const inv = t.invoices.get(body.id)!;
+    expect(inv.status).toBe("pending");
+    const transfer = t.db.prepare("SELECT * FROM transfers WHERE chain = 'tron'").get() as { id: string };
+    expect(transfer).toMatchObject({ invoice_id: null });
+    expect(t.watcher.assignTransfer(inv.project_id, transfer.id, inv.id, true).ok).toBe(false);
+    expect(t.db.prepare("SELECT id FROM webhook_events").all()).toEqual([]);
+  });
+
+  it("does not confirm a pending transfer with an identical ID on another network", async () => {
+    const t = await setup();
+    const { body } = await t.createInvoice({ amount: "1.25" });
+    const payment = { value: t.units(body.amount_due), at: t.clock.now, txId: "shared" };
+    t.chain.send({ ...payment, confirmed: false });
+    await t.watcher.tick();
+    expect(t.invoices.get(body.id)?.status).toBe("confirming");
+    t.db.prepare("UPDATE projects SET network = 'mainnet'").run();
+    t.chain.send({ ...payment, token: t.config.networks.mainnet.token.contract });
+    await t.watcher.tick();
+    expect(t.invoices.get(body.id)?.status).toBe("confirming");
+    expect(t.db.prepare("SELECT invoice_id FROM transfers WHERE network = 'mainnet'").get()).toEqual({ invoice_id: null });
+  });
+
+  it("includes TRON on retries of pre-upgrade delivered events", async () => {
+    const t = await setup();
+    const { body } = await t.createInvoice({ amount: "1.25" });
+    t.chain.send({ value: t.units(body.amount_due), at: t.clock.now });
+    await t.watcher.tick();
+    await t.webhooks.flush();
+    await settle();
+    const event = JSON.parse(t.delivered[0]!.body);
+    t.db.prepare("UPDATE webhook_events SET payload = json_remove(payload, '$.chain', '$.data.invoice.chain')").run();
+    expect(t.webhooks.retry(t.invoices.get(body.id)!.project_id, event.id)).toBe(true);
+    await t.webhooks.flush();
+    await settle();
+    expect(JSON.parse(t.delivered[1]!.body)).toEqual(event);
+    expect(event).toMatchObject({ chain: "tron", data: { invoice: { chain: "tron" } } });
   });
 });
