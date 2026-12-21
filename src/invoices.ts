@@ -1,9 +1,10 @@
+import { invoiceChain } from "./chains.js";
 import { randomInt } from "node:crypto";
 import { sweepMinimums, type Config, type Network } from "./config.js";
 import type { DB } from "./db.js";
 import type { ForwarderService } from "./forwarders.js";
 import { newId } from "./ids.js";
-import { formatAmount, parseAmount } from "./money.js";
+import { formatAmount, ledgerUnits, parseBaseUnits } from "./money.js";
 import type { ProjectRow } from "./projects.js";
 
 export type InvoiceStatus = "pending" | "confirming" | "paid" | "expired";
@@ -12,6 +13,7 @@ export type DepositMode = "amount" | "forwarder";
 export type SweepStatus = "queued" | "broadcast" | "swept" | "failed" | "skipped";
 
 export interface InvoiceRow {
+  chain: string;
   id: string;
   project_id: string;
   network: Network;
@@ -71,6 +73,7 @@ export interface InvoiceRow {
 }
 
 export interface CreateInvoiceInput {
+  chain?: string;
   amount: string | number;
   orderId?: string;
   description?: string;
@@ -137,8 +140,13 @@ export class InvoiceService {
    */
   create(project: ProjectRow, input: CreateInvoiceInput): { invoice: InvoiceRow; created: boolean } {
     if (project.status !== "active") throw new InvoiceError("This project is disabled.", 403, "project_disabled");
-    const { token } = this.config.networks[project.network];
-    const amountBase = parseAmount(input.amount, token.decimals);
+    const chain = input.chain === undefined ? "tron" : input.chain;
+    const port = invoiceChain(this.config, chain, project.network);
+    if (!port || (chain !== "tron" && project.deposit_mode === "forwarder")) {
+      throw new InvoiceError("Unsupported chain for this project.", 400, "unsupported_chain");
+    }
+    const { token, ledgerDecimals } = port;
+    const amountBase = ledgerUnits(parseBaseUnits(input.amount, token.decimals), token.decimals, ledgerDecimals);
     if (amountBase <= 0) throw new InvoiceError("Amount must be greater than zero.");
 
     const ttlMs = input.ttlMinutes
@@ -152,6 +160,9 @@ export class InvoiceService {
         const existing = this.getByOrderId(project.id, input.orderId);
         if (existing) {
           if (existing.status !== "expired") {
+            if (existing.chain !== chain) {
+              throw new InvoiceError("Order already has an invoice on another chain.", 409, "chain_conflict");
+            }
             if (existing.amount_base !== amountBase) {
               throw new InvoiceError(
                 `Order "${input.orderId}" already has an open invoice for a different amount.`,
@@ -196,10 +207,11 @@ export class InvoiceService {
       // Customer pays: the fee is added on top. Merchant pays: the customer pays the round amount.
       const forwarderDue = fee > 0 && forwarder?.payer === "customer" ? amountBase + fee : amountBase;
       if (!Number.isSafeInteger(forwarderDue)) throw new InvoiceError("Amount is too large.");
-      const amountDue = forwarder ? forwarderDue : this.allocateUniqueAmount(project.merchant_address, token.contract, amountBase, now);
+      const amountDue = forwarder ? forwarderDue : this.allocateUniqueAmount(chain, project.network, project.merchant_address, token.contract, amountBase, now);
       const row = {
         id,
         project_id: project.id,
+        chain,
         network: project.network,
         order_id: input.orderId ?? null,
         status: "pending",
@@ -233,11 +245,11 @@ export class InvoiceService {
       };
       this.db
         .prepare(
-          `INSERT INTO invoices (id, project_id, network, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
+          `INSERT INTO invoices (id, project_id, chain, network, order_id, status, amount_base, amount_due, token_contract, pay_address, description,
              metadata, success_url, cancel_url, tx_id, from_address, created_at, expires_at, confirming_at, paid_at, updated_at,
              amount_paid, locale, settled_manually, order_ref, deposit_mode, forwarder_factory, forwarder_salt, forwarder_destination,
              forwarder_version, fee_amount, fee_payer, fee_collector)
-           VALUES (@id, @project_id, @network, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
+           VALUES (@id, @project_id, @chain, @network, @order_id, @status, @amount_base, @amount_due, @token_contract, @pay_address, @description,
              @metadata, @success_url, @cancel_url, @tx_id, @from_address, @created_at, @expires_at, @confirming_at, @paid_at, @updated_at,
              @amount_paid, @locale, @settled_manually, @order_ref, @deposit_mode, @forwarder_factory, @forwarder_salt, @forwarder_destination,
              @forwarder_version, @fee_amount, @fee_payer, @fee_collector)`,
@@ -250,17 +262,18 @@ export class InvoiceService {
   }
 
   /** Picks a random free amount in (base, base + slots]. Must run inside a transaction. */
-  private allocateUniqueAmount(payAddress: string, tokenContract: string, amountBase: number, now: number): number {
-    const slots = this.config.uniqueAmountSlots;
+  private allocateUniqueAmount(chain: string, network: Network, payAddress: string, tokenContract: string, amountBase: number, now: number): number {
+    const slots = Math.min(this.config.uniqueAmountSlots, Number.MAX_SAFE_INTEGER - amountBase);
+    if (slots < 1) throw new InvoiceError("Amount is too large for a unique payment amount.");
     const taken = new Set(
       (
         this.db
           .prepare(
             `SELECT amount_due FROM invoices
-             WHERE pay_address = ? AND token_contract = ? AND amount_due > ? AND amount_due <= ? AND deposit_mode = 'amount'
+             WHERE chain = ? AND network = ? AND pay_address = ? AND token_contract = ? AND amount_due > ? AND amount_due <= ? AND deposit_mode = 'amount'
                AND (status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?))`,
           )
-          .all(payAddress, tokenContract, amountBase, amountBase + slots, now - LATE_SETTLEMENT_WINDOW_MS) as {
+          .all(chain, network, payAddress, tokenContract, amountBase, amountBase + slots, now - LATE_SETTLEMENT_WINDOW_MS) as {
           amount_due: number;
         }[]
       ).map((r) => r.amount_due),
@@ -356,16 +369,16 @@ export class InvoiceService {
   }
 
   /** Finds the invoice a transfer pays for. Exact amount + address + token, sent within the payment window. */
-  findMatch(t: { to: string; amount: number; tokenContract: string; blockTimestamp: number }): InvoiceRow | undefined {
+  findMatch(t: { chain: string; network: Network; to: string; amount: number; tokenContract: string; blockTimestamp: number }): InvoiceRow | undefined {
     return this.db
       .prepare(
         `SELECT * FROM invoices
-         WHERE pay_address = ? AND token_contract = ? AND amount_due = ? AND deposit_mode = 'amount'
+         WHERE chain = ? AND network = ? AND pay_address = ? AND token_contract = ? AND amount_due = ? AND deposit_mode = 'amount'
            AND status IN ('pending','confirming','expired') AND tx_id IS NULL
            AND created_at - 120000 <= ? AND expires_at >= ?
          ORDER BY created_at ASC LIMIT 1`,
       )
-      .get(t.to, t.tokenContract, t.amount, t.blockTimestamp, t.blockTimestamp) as InvoiceRow | undefined;
+      .get(t.chain, t.network, t.to, t.tokenContract, t.amount, t.blockTimestamp, t.blockTimestamp) as InvoiceRow | undefined;
   }
 
   markConfirming(id: string): InvoiceRow | undefined {
@@ -419,13 +432,13 @@ export class InvoiceService {
   }
 
   /** True while an invoice on this wallet is waiting for a payment (drives the unconfirmed-transfer lookup). */
-  hasOpenInvoices(payAddress: string, tokenContract: string): boolean {
+  hasOpenInvoices(chain: string, network: Network, payAddress: string, tokenContract: string): boolean {
     return Boolean(
       this.db
         .prepare(
-          "SELECT 1 FROM invoices WHERE pay_address = ? AND token_contract = ? AND deposit_mode = 'amount' AND status IN ('pending','confirming') LIMIT 1",
+          "SELECT 1 FROM invoices WHERE chain = ? AND network = ? AND pay_address = ? AND token_contract = ? AND deposit_mode = 'amount' AND status IN ('pending','confirming') LIMIT 1",
         )
-        .get(payAddress, tokenContract),
+        .get(chain, network, payAddress, tokenContract),
     );
   }
 
@@ -433,19 +446,19 @@ export class InvoiceService {
    * Wallets that still have invoices able to settle (open, or expired within the late-settlement window).
    * The watcher keeps polling these even after a project changes its wallet or is disabled.
    */
-  walletsWithSettleableInvoices(): { network: Network; address: string; tokenContract: string }[] {
+  walletsWithSettleableInvoices(): { chain: string; network: Network; address: string; tokenContract: string }[] {
     const now = this.now();
     return this.db
       .prepare(
-        `SELECT DISTINCT network, pay_address AS address, token_contract AS tokenContract FROM invoices
+        `SELECT DISTINCT chain, network, pay_address AS address, token_contract AS tokenContract FROM invoices
          WHERE deposit_mode = 'amount' AND (status IN ('pending','confirming') OR (status = 'expired' AND expires_at > ?))
          UNION
-         SELECT DISTINCT network, forwarder_destination AS address, token_contract AS tokenContract FROM invoices
+         SELECT DISTINCT chain, network, forwarder_destination AS address, token_contract AS tokenContract FROM invoices
          WHERE deposit_mode = 'forwarder' AND forwarder_destination IS NOT NULL AND (
            status IN ('pending','confirming') OR amount_received > amount_swept OR sweep_status IN ('queued','broadcast')
            OR COALESCE(paid_at, expires_at) > ?)`,
       )
-      .all(now - LATE_SETTLEMENT_WINDOW_MS, now - 7 * 24 * 60 * 60_000) as { network: Network; address: string; tokenContract: string }[];
+      .all(now - LATE_SETTLEMENT_WINDOW_MS, now - 7 * 24 * 60 * 60_000) as { chain: string; network: Network; address: string; tokenContract: string }[];
   }
 
   /**

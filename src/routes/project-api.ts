@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { Config } from "../config.js";
+import { invoiceChain } from "../chains.js";
+import type { Config, Network } from "../config.js";
 import type { DB } from "../db.js";
 import { projectSweepFee, type ProjectRow } from "../projects.js";
 import { newId } from "../ids.js";
@@ -18,6 +19,7 @@ const httpUrl = z
   .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL");
 
 const CreateInvoiceBody = z.object({
+  chain: z.string().optional(),
   amount: z.union([z.string().max(40), z.number().positive()]),
   order_id: z.string().trim().min(1).max(128).optional(),
   description: z.string().max(500).optional(),
@@ -84,6 +86,7 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
   app.post("/invoices", async (req, reply) => {
     const body = CreateInvoiceBody.parse(req.body);
     const { invoice, created } = invoices.create(projectOf(req), {
+      chain: body.chain,
       amount: body.amount,
       orderId: body.order_id,
       description: body.description,
@@ -196,21 +199,25 @@ export async function projectRoutes(app: FastifyInstance, { config, db, invoices
            ${unmatched === "true" ? "AND invoice_id IS NULL AND confirmed = 1" : ""}
          ORDER BY block_timestamp DESC LIMIT 100`,
       )
-      .all(project.network, project.merchant_address, project.id) as Array<{ id: string; tx_id: string; from_address: string; to_address: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }>;
-    const net = netOf(project);
+      .all(project.network, project.merchant_address, project.id) as Array<{ chain: string; network: Network; id: string; tx_id: string; from_address: string; to_address: string; amount: number; block_timestamp: number; confirmed: number; invoice_id: string | null }>;
     return {
       object: "list",
-      data: rows.map((t) => ({
-        id: t.id,
-        tx_id: t.tx_id,
-        tx_url: `${net.explorerTxUrl}${t.tx_id}`,
-        from_address: t.from_address,
-        to_address: t.to_address,
-        amount: formatAmount(t.amount, net.token.decimals),
-        confirmed: Boolean(t.confirmed),
-        invoice_id: t.invoice_id,
-        block_time: new Date(t.block_timestamp).toISOString(),
-      })),
+      data: rows.map((t) => {
+        const net = invoiceChain(config, t.chain, t.network);
+        if (!net) throw new Error("Missing transfer chain");
+        return {
+          chain: t.chain,
+          id: t.id,
+          tx_id: t.tx_id,
+          tx_url: `${net.explorerTxUrl}${t.tx_id}`,
+          from_address: t.from_address,
+          to_address: t.to_address,
+          amount: formatAmount(t.amount, net.ledgerDecimals),
+          confirmed: Boolean(t.confirmed),
+          invoice_id: t.invoice_id,
+          block_time: new Date(t.block_timestamp).toISOString(),
+        };
+      }),
     };
   });
 

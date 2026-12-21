@@ -27,6 +27,7 @@ export interface Invoice {
   amount_net: string;
   currency: string;
   network: string;
+  chain?: string;
   token_contract: string;
   pay_address: string;
   checkout_url: string;
@@ -80,6 +81,7 @@ export interface Invoice {
 }
 
 export interface CreateInvoiceParams {
+  chain?: string;
   /** Decimal string is safest ("19.99"). */
   amount: string | number;
   /** Your order id. Makes creation idempotent: retries return the same open invoice. */
@@ -96,6 +98,7 @@ export interface CreateInvoiceParams {
 export type WebhookEventType = "invoice.confirming" | "invoice.paid" | "invoice.expired" | "invoice.swept";
 
 export interface WebhookEvent {
+  chain?: string;
   id: string;
   type: WebhookEventType;
   created_at: string;

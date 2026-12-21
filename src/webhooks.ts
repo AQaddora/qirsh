@@ -76,6 +76,7 @@ export class WebhookDispatcher {
     const payload = JSON.stringify({
       id,
       type,
+      chain: invoice.chain,
       created_at: new Date(now).toISOString(),
       data: { invoice: invoiceToJson(invoice, this.config) },
     });
@@ -107,7 +108,17 @@ export class WebhookDispatcher {
   /** Re-queues an event (e.g. after fixing the merchant endpoint). */
   retry(projectId: string, id: string): boolean {
     const res = this.db
-      .prepare("UPDATE webhook_events SET status='pending', next_attempt_at=? WHERE id=? AND project_id=?")
+      .prepare(
+        `UPDATE webhook_events SET status='pending', next_attempt_at=?,
+           payload = CASE
+             WHEN status='delivered' AND type GLOB 'invoice.*' AND json_valid(payload)
+               AND json_type(payload, '$.data.invoice') = 'object'
+               AND (json_type(payload, '$.chain') IS NULL OR json_type(payload, '$.data.invoice.chain') IS NULL)
+             THEN json_insert(payload, '$.chain', 'tron', '$.data.invoice.chain', 'tron')
+             ELSE payload
+           END
+         WHERE id=? AND project_id=?`,
+      )
       .run(this.now(), id, projectId);
     if (res.changes) setImmediate(() => void this.flush());
     return res.changes > 0;
@@ -131,7 +142,7 @@ export class WebhookDispatcher {
     const project = this.projects.get(projectId);
     if (!project?.webhook_url) return { ok: false, status: null, error: "No webhook URL configured." };
     const id = newId("evt");
-    const payload = JSON.stringify({ id, type: "ping", created_at: new Date(this.now()).toISOString(), data: { project_id: project.id } });
+    const payload = JSON.stringify({ id, type: "ping", chain: "tron", created_at: new Date(this.now()).toISOString(), data: { project_id: project.id } });
     try {
       if (!this.config.allowPrivateWebhooks && !project.env_managed) await assertPublicUrl(project.webhook_url);
       const res = await this.fetchImpl(project.webhook_url, {

@@ -83,6 +83,7 @@ const tg = new Qirsh({
 </div>
 <p><code>createInvoice</code> takes the same fields as the API: <code>amount</code> (a decimal string is safest), <code>order_id</code>, <code>description</code>, <code>metadata</code>, <code>success_url</code>, <code>cancel_url</code>, <code>ttl_minutes</code> and <code>locale</code> (<code>&quot;en&quot;</code> or <code>&quot;ar&quot;</code>). See <a href="/docs/api#create-an-invoice">Create an invoice</a>.</p>
 <p>For other endpoints (transfers, sweeps, exports) call the <a href="/docs/api">API</a> with <code>fetch</code> directly.</p>
+<p>The optional <code>chain</code> string in <code>createInvoice</code> defaults to <code>&quot;tron&quot;</code>. Production accepts only <code>&quot;tron&quot;</code>. A request for another chain fails at creation. The invoice still reports the project’s <code>network</code> as <code>tron</code>, <code>tron-nile</code> or <code>tron-shasta</code>.</p>
 <h3 id="errors"><a class="anchor" href="#errors" aria-hidden="true" tabindex="-1">#</a>Errors</h3>
 <p>Any non-2xx response throws a <code>QirshError</code> with:</p>
 <ul>
@@ -128,6 +129,7 @@ try {
 </tbody></table>
 </div>
 <p>Pass the raw body exactly as received. Re-serialized JSON will not verify.</p>
+<p>Invoices created before the upgrade also return <code>chain: &quot;tron&quot;</code>. Invoice webhooks include the same value in <code>event.chain</code> and <code>event.data.invoice.chain</code>, including on retries. A test <code>ping</code> carries <code>event.chain</code> and has no invoice. The SDK marks the response fields as optional because older servers omit them.</p>
 <h2 id="types"><a class="anchor" href="#types" aria-hidden="true" tabindex="-1">#</a>Types</h2>
 <p>The file exports TypeScript types for everything it returns: <code>Invoice</code>, <code>InvoiceStatus</code>, <code>CreateInvoiceParams</code>, <code>WebhookEvent</code>, <code>WebhookEventType</code>, <code>Locale</code> and <code>QirshOptions</code>. <code>Invoice</code> includes the forwarder fields (<code>deposit_mode</code>, <code>amount_received</code>, <code>sweep</code>, <code>forwarder</code>) and the network fee fields:</p>
 <div class="table-wrap"><table>

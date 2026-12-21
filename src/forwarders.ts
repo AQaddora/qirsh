@@ -1,3 +1,4 @@
+import { invoiceChain } from "./chains.js";
 import type { Config, Network } from "./config.js";
 import type { DB } from "./db.js";
 import { InvoiceError } from "./invoices.js";
@@ -200,7 +201,7 @@ export class ForwarderService {
     const checks: Requirement[] = [];
     const add = (id: Requirement["id"], ok: boolean, message: string) => checks.push({ id, ok, message });
     const net = this.config.networks[project.network];
-    const feePayer = this.config.forwarder.feePayers[project.network]?.address;
+    const feePayer = invoiceChain(this.config, "tron", project.network)?.feePayer;
     const factoryAddress = net.forwarderFactory;
 
     add("fee_payer", Boolean(feePayer), feePayer ? `Fee wallet ${feePayer}` : `FEE_PAYER_PRIVATE_KEY is not set on the server for ${project.network}.`);
@@ -308,7 +309,7 @@ export class ForwarderService {
     const salt = forwarderSaltForInvoice(invoiceId);
     const destination = project.merchant_address;
     const { collector, feeToken, fee, payer } = this.feeTerms(project);
-    if (collector !== null && (collector === destination || collector === this.config.forwarder.feePayers[project.network]?.address)) {
+    if (collector !== null && (collector === destination || collector === invoiceChain(this.config, "tron", project.network)?.feePayer)) {
       throw new InvoiceError("The fee collector is misconfigured for this project. Deposit addresses are unavailable.", 503, "forwarder_unavailable");
     }
     const payAddress = forwarderAddress({ factory: factory.address, cloneCodeHash: factory.clone_code_hash, destination, collector, feeToken, fee: BigInt(fee), salt });
