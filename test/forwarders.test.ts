@@ -1483,7 +1483,7 @@ describe("forwarder mode: deposit addresses of the previous contract version", (
 
     const db = openDatabase(path);
     expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(7);
+    expect(SCHEMA_VERSION).toBe(8);
     expect(db.prepare("SELECT forwarder_version, fee_amount, fee_paid, fee_payer, fee_collector FROM invoices WHERE id = 'inv_fwd'").get()).toEqual({
       forwarder_version: 1,
       fee_amount: 0,

@@ -281,6 +281,42 @@ const MIGRATIONS: string[] = [
     reauth_until INTEGER NOT NULL
   );
   `,
+  `
+  -- v8: HD deposit addresses (issue #19). The server keeps only the account xpub; keys stay with the signer.
+  -- Every statement is IF NOT EXISTS: forwarder PR #17 also adds a migration 8, so this one may be renumbered and replayed.
+  -- No ON DELETE CASCADE anywhere here: a deleted project or invoice must never free an account or an index for reuse.
+  CREATE TABLE IF NOT EXISTS hd_accounts (
+    project_id  TEXT PRIMARY KEY REFERENCES projects(id),
+    network     TEXT NOT NULL,
+    account     INTEGER NOT NULL CHECK (account BETWEEN 1 AND 2147483647),
+    xpub        TEXT NOT NULL,
+    next_index  INTEGER NOT NULL DEFAULT 0 CHECK (next_index BETWEEN 0 AND 2147483648),
+    created_at  INTEGER NOT NULL,
+    UNIQUE (network, account),
+    UNIQUE (xpub)
+  );
+  CREATE TRIGGER IF NOT EXISTS hd_accounts_append_only BEFORE UPDATE ON hd_accounts
+  WHEN NEW.next_index < OLD.next_index OR NEW.xpub IS NOT OLD.xpub OR NEW.account IS NOT OLD.account
+    OR NEW.network IS NOT OLD.network OR NEW.project_id IS NOT OLD.project_id
+  BEGIN SELECT RAISE(ABORT, 'hd_accounts: xpub, account and network are fixed, and next_index only grows'); END;
+  CREATE TRIGGER IF NOT EXISTS hd_accounts_no_delete BEFORE DELETE ON hd_accounts
+  BEGIN SELECT RAISE(ABORT, 'hd_accounts rows are never deleted'); END;
+
+  -- One row per index ever handed out. invoice_id is informational (no foreign key), so deleting an invoice keeps the row.
+  CREATE TABLE IF NOT EXISTS hd_addresses (
+    project_id  TEXT NOT NULL REFERENCES hd_accounts(project_id),
+    idx         INTEGER NOT NULL CHECK (idx BETWEEN 0 AND 2147483647),
+    address     TEXT NOT NULL UNIQUE,
+    invoice_id  TEXT,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (project_id, idx)
+  );
+  CREATE INDEX IF NOT EXISTS idx_hd_addresses_invoice ON hd_addresses(invoice_id);
+  CREATE TRIGGER IF NOT EXISTS hd_addresses_no_delete BEFORE DELETE ON hd_addresses
+  BEGIN SELECT RAISE(ABORT, 'hd_addresses rows are never deleted'); END;
+  CREATE TRIGGER IF NOT EXISTS hd_addresses_fixed BEFORE UPDATE OF project_id, idx, address ON hd_addresses
+  BEGIN SELECT RAISE(ABORT, 'hd_addresses: project, index and address are fixed'); END;
+  `,
 ];
 
 /** Schema version this build migrates to. */
