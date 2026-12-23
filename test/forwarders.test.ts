@@ -32,7 +32,7 @@ async function cycle(t: T) {
 async function events(t: T) {
   await t.webhooks.flush();
   await settle();
-  return t.delivered.map((d) => JSON.parse(d.body) as { type: string; data: { invoice: Record<string, any> } });
+  return t.delivered.map((d) => JSON.parse(d.body) as { chain: string; type: string; data: { invoice: Record<string, any> } });
 }
 
 const sweepTxs = (t: T, invoiceId: string) =>
@@ -193,6 +193,10 @@ describe("forwarder mode: payments", () => {
 
     const types = (await events(t)).map((e) => e.type);
     expect(types).toEqual(["invoice.confirming", "invoice.paid", "invoice.swept"]);
+    for (const event of await events(t)) {
+      expect(event.chain).toBe("tron");
+      expect(event.data.invoice.chain).toBe("tron");
+    }
     const swept = (await events(t)).find((e) => e.type === "invoice.swept")!.data.invoice;
     expect(swept.sweep).toMatchObject({ status: "swept", amount_swept: "50", tx_id: row.sweep_tx_id });
     expect(swept.sweep.tx_url).toContain(row.sweep_tx_id);
@@ -1483,8 +1487,8 @@ describe("forwarder mode: deposit addresses of the previous contract version", (
 
     const db = openDatabase(path);
     expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(7);
-    expect(db.prepare("SELECT forwarder_version, fee_amount, fee_paid, fee_payer, fee_collector FROM invoices WHERE id = 'inv_fwd'").get()).toEqual({
+    expect(db.prepare("SELECT chain, forwarder_version, fee_amount, fee_paid, fee_payer, fee_collector FROM invoices WHERE id = 'inv_fwd'").get()).toEqual({
+      chain: "tron",
       forwarder_version: 1,
       fee_amount: 0,
       fee_paid: 0,

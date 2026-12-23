@@ -1,3 +1,4 @@
+import type { InvoiceChain } from "./chains.js";
 import { z } from "zod";
 import { parseAmount, parseRate } from "./money.js";
 import { addressFromPrivateKey, isValidTronAddress } from "./tron/address.js";
@@ -246,6 +247,7 @@ export interface LegacyProjectConfig {
 }
 
 export interface Config {
+  invoiceChains?: ReadonlyMap<string, Partial<Record<Network, InvoiceChain>>>;
   /** Default network for new projects. */
   network: Network;
   networks: Record<Network, NetworkInfo>;

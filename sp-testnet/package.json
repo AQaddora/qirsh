@@ -1,0 +1,11 @@
+{
+  "name": "qirsh-sp-testnet",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx server.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": { "ethers": "6.17.0" }
+}

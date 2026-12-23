@@ -6,7 +6,11 @@
 const DECIMAL_RE = /^(0|[1-9]\d*)(\.\d+)?$/;
 
 export function parseAmount(input: string | number, decimals: number): number {
-  const text = typeof input === "number" ? numberToPlainString(input) : input.trim();
+  return toSafeUnits(parseBaseUnits(input, decimals));
+}
+
+export function parseBaseUnits(input: string | number, decimals: number): bigint {
+  const text = typeof input === "number" ? String(input) : input.trim();
   if (!DECIMAL_RE.test(text)) {
     throw new AmountError(`Invalid amount "${input}". Use a positive decimal like "19.99".`);
   }
@@ -15,7 +19,7 @@ export function parseAmount(input: string | number, decimals: number): number {
     throw new AmountError(`Amount "${input}" has more than ${decimals} decimal places.`);
   }
   const units = BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, "0") || "0");
-  return toSafeUnits(units);
+  return units;
 }
 
 export function formatAmount(units: number | bigint, decimals: number): string {
@@ -34,15 +38,15 @@ export function unitsFromChain(value: string): number {
   return toSafeUnits(BigInt(value));
 }
 
+export function ledgerUnits(units: bigint, decimals: number, ledgerDecimals: number): number {
+  const scale = 10n ** BigInt(decimals - ledgerDecimals);
+  if (units % scale !== 0n) throw new AmountError("Amount exceeds ledger precision.");
+  return toSafeUnits(units / scale);
+}
+
 function toSafeUnits(units: bigint): number {
   if (units > BigInt(Number.MAX_SAFE_INTEGER)) throw new AmountError("Amount is too large.");
   return Number(units);
-}
-
-function numberToPlainString(n: number): string {
-  if (!Number.isFinite(n) || n < 0) throw new AmountError(`Invalid amount "${n}"`);
-  // toString() can produce exponents (1e-7); toFixed(12) then trim is precise enough for input parsing.
-  return n.toFixed(12).replace(/\.?0+$/, "");
 }
 
 /** A non-negative decimal string as an exact fraction (no floats): "0.285" -> 285 / 1000. */

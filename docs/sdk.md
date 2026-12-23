@@ -41,6 +41,8 @@ The constructor throws if `baseUrl` or `apiKey` is empty.
 
 For other endpoints (transfers, sweeps, exports) call the [API](api.md) with `fetch` directly.
 
+The optional `chain` string in `createInvoice` defaults to `"tron"`. Production accepts only `"tron"`. A request for another chain fails at creation. The invoice still reports the project’s `network` as `tron`, `tron-nile` or `tron-shasta`.
+
 ### Errors
 
 Any non-2xx response throws a `QirshError` with:
@@ -74,6 +76,8 @@ Timeouts reject with the `AbortSignal` timeout error, not a `QirshError`.
 | `SIGNATURE_HEADER` | `"qirsh-signature"`, the lower-case header name as Node exposes it |
 
 Pass the raw body exactly as received. Re-serialized JSON will not verify.
+
+Invoices created before the upgrade also return `chain: "tron"`. Invoice webhooks include the same value in `event.chain` and `event.data.invoice.chain`, including on retries. A test `ping` carries `event.chain` and has no invoice. The SDK marks the response fields as optional because older servers omit them.
 
 ## Types
 
