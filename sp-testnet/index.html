@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title data-en="Qirsh | Test checkout">Qirsh | 测试收银台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <svg aria-hidden="true" width="38" height="38" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="#007a3d"/><circle cx="32" cy="32" r="29" fill="none" stroke="#f6f1e6" stroke-opacity=".45" stroke-width="1.3"/><path fill="#f6f1e6" d="M30.63 8.63h2.75v2.75h-2.75zM27.88 11.38h8.25v2.75h-8.25zM14.13 14.13h5.5v2.75h-5.5zM27.88 14.13h8.25v2.75h-8.25zM44.38 14.13h5.5v2.75h-5.5zM14.13 16.88h8.25v2.75h-8.25zM25.13 16.88h13.75v2.75h-13.75zM41.63 16.88h8.25v2.75h-8.25zM16.88 19.63h8.25v2.75h-8.25zM27.88 19.63h8.25v2.75h-8.25zM38.88 19.63h8.25v2.75h-8.25zM19.63 22.38h5.5v2.75h-5.5zM27.88 22.38h8.25v2.75h-8.25zM38.88 22.38h5.5v2.75h-5.5zM16.88 25.13h2.75v2.75h-2.75zM30.63 25.13h2.75v2.75h-2.75zM44.38 25.13h2.75v2.75h-2.75zM11.38 27.88h13.75v2.75h-13.75zM38.88 27.88h13.75v2.75h-13.75zM8.63 30.63h19.25v2.75h-19.25zM36.13 30.63h19.25v2.75h-19.25zM11.38 33.38h13.75v2.75h-13.75zM38.88 33.38h13.75v2.75h-13.75zM16.88 36.13h2.75v2.75h-2.75zM30.63 36.13h2.75v2.75h-2.75zM44.38 36.13h2.75v2.75h-2.75zM19.63 38.88h5.5v2.75h-5.5zM27.88 38.88h8.25v2.75h-8.25zM38.88 38.88h5.5v2.75h-5.5zM16.88 41.63h8.25v2.75h-8.25zM27.88 41.63h8.25v2.75h-8.25zM38.88 41.63h8.25v2.75h-8.25zM14.13 44.38h8.25v2.75h-8.25zM25.13 44.38h13.75v2.75h-13.75zM41.63 44.38h8.25v2.75h-8.25zM14.13 47.13h5.5v2.75h-5.5zM27.88 47.13h8.25v2.75h-8.25zM44.38 47.13h5.5v2.75h-5.5zM27.88 49.88h8.25v2.75h-8.25zM30.63 52.63h2.75v2.75h-2.75z"/><path fill="#ce1126" d="M30.63 27.88h2.75v2.75h-2.75zM27.88 30.63h2.75v2.75h-2.75zM33.38 30.63h2.75v2.75h-2.75zM30.63 33.38h2.75v2.75h-2.75z"/></svg>
+    <strong>Qirsh</strong>
+    <span class="network">SP Testnet · 78756</span>
+    <button id="lang">EN</button>
+  </header>
+  <main>
+    <h1 data-en="Test checkout">测试收银台</h1>
+    <p data-en="Use native USDSP test tokens only. Never send real funds. Temporary wallets are lost on refresh.">仅使用原生 USDSP 测试币，勿转入真实资金。临时钱包仅在本页有效，刷新即丢失。</p>
+    <div id="message" role="status" aria-atomic="true"></div>
+    <div class="layout">
+      <section class="payer">
+        <h2><small>01</small><span data-en="Payer wallet">付款钱包</span>
+          <a id="claimTx" target="_blank" rel="noopener noreferrer" hidden data-en="Transaction ↗">领币交易 ↗</a>
+        </h2>
+        <button class="address" id="payer">—</button>
+        <div class="row">
+          <div class="money"><b id="balance">—</b> USDSP</div>
+          <button id="claim" data-en="Claim tokens">领取测试币</button>
+        </div>
+      </section>
+      <section class="invoice">
+        <h2><small>02</small><span data-en="Invoice payment">订单付款</span><span id="status">—</span></h2>
+        <label for="amount" data-en="Invoice amount · Up to 6 decimal places">订单金额 · 最多 6 位小数</label>
+        <div class="row">
+          <div class="amount"><input id="amount" value="1.25" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,6})?" required autocomplete="off"><span>USDSP</span></div>
+          <button id="create" data-en="Create invoice">创建订单</button>
+        </div>
+        <div class="line"><span data-en="Invoice ID">订单号</span><code id="invoiceId">—</code></div>
+        <div class="receipt">
+          <span data-en="Exact amount due">精确应付</span>
+          <div class="money"><b id="due">—</b> USDSP</div>
+          <span data-en="Unique deposit address">独立订单地址</span>
+          <button class="address" id="address">—</button>
+        </div>
+        <div class="row"><button id="pay" data-en="Pay from wallet" disabled>从付款钱包打款</button><button id="check" data-en="Check payment" disabled>查询到账</button></div>
+        <div class="line"><span data-en="Payment webhooks">付款 Webhook 次数</span><strong id="events">0</strong><a id="payTx" target="_blank" rel="noopener noreferrer" hidden data-en="Transaction ↗">付款交易 ↗</a></div>
+        <details>
+          <summary data-en="Verify manually by transaction hash">使用交易哈希手动验款</summary>
+          <div class="row"><input id="txHash" aria-label="Tx hash" placeholder="0x…" autocomplete="off" spellcheck="false"><button id="verify" data-en="Verify" disabled>验款</button></div>
+        </details>
+      </section>
+      <section class="merchant">
+        <h2><small>03</small><span data-en="Merchant wallet">商户钱包</span>
+          <a id="sweepTx" target="_blank" rel="noopener noreferrer" hidden data-en="Transaction ↗">归集交易 ↗</a>
+        </h2>
+        <button class="address" id="treasury">—</button>
+        <div class="row">
+          <div class="money"><b id="received">—</b> USDSP</div>
+          <button id="sweep" data-en="Sweep funds" disabled>归集订单余额</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
